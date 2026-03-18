@@ -1,11 +1,12 @@
 import { getClient, stopClient } from "./copilot/client.js";
-import { initOrchestrator, setMessageLogger, setProactiveNotify, getWorkers } from "./copilot/orchestrator.js";
+import { initOrchestrator, setMessageLogger, setProactiveNotify, getWorkers, runScheduledWorkflow } from "./copilot/orchestrator.js";
 import { startApiServer, broadcastToSSE } from "./api/server.js";
 import { createBot, startBot, stopBot, sendProactiveMessage } from "./telegram/bot.js";
 import { getDb, closeDb } from "./store/db.js";
 import { config } from "./config.js";
 import { spawn } from "child_process";
 import { checkForUpdate } from "./update.js";
+import { startChiefOfStaffScheduler, stopChiefOfStaffScheduler } from "./scheduler/index.js";
 
 function truncate(text: string, max = 200): string {
   const oneLine = text.replace(/\n/g, " ").trim();
@@ -65,6 +66,9 @@ async function main(): Promise<void> {
     console.log("[max] Telegram user ID missing — skipping bot. Run 'max setup' and enter your Telegram user ID (get it from @userinfobot).");
   }
 
+  startChiefOfStaffScheduler((workflow) => runScheduledWorkflow(workflow.slug, workflow.prompt));
+  console.log("[max] Chief-of-staff scheduler ready");
+
   console.log("[max] Max is fully operational.");
 
   // Non-blocking update check
@@ -116,6 +120,7 @@ async function shutdown(): Promise<void> {
   if (config.telegramEnabled) {
     try { await stopBot(); } catch { /* best effort */ }
   }
+  stopChiefOfStaffScheduler();
 
   // Destroy all active worker sessions to free memory
   await Promise.allSettled(
@@ -143,6 +148,7 @@ export async function restartDaemon(): Promise<void> {
     await sendProactiveMessage("Restarting — back in a sec ⏳").catch(() => {});
     try { await stopBot(); } catch { /* best effort */ }
   }
+  stopChiefOfStaffScheduler();
 
   // Destroy all active worker sessions to free memory
   await Promise.allSettled(

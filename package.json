@@ -1,7 +1,7 @@
 {
   "name": "heymax",
   "version": "1.2.1",
-  "description": "Max — a personal AI assistant for developers, built on the GitHub Copilot SDK",
+  "description": "Max — a personal chief-of-staff assistant for Microsoft work, built on the GitHub Copilot SDK",
   "bin": {
     "max": "dist/cli.js"
   },
@@ -25,7 +25,10 @@
     "telegram",
     "orchestrator",
     "ai",
-    "cli"
+    "cli",
+    "microsoft",
+    "productivity",
+    "chief-of-staff"
   ],
   "author": "Burke Holland",
   "license": "MIT",

@@ -1,4 +1,4 @@
-import { approveAll, type CopilotClient, type CopilotSession } from "@github/copilot-sdk";
+import type { CopilotClient, CopilotSession } from "@github/copilot-sdk";
 import { createTools, type WorkerInfo } from "./tools.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { config, DEFAULT_MODEL } from "../config.js";
@@ -8,6 +8,7 @@ import { resetClient } from "./client.js";
 import { logConversation, getState, setState, deleteState, getMemorySummary, getRecentConversation } from "../store/db.js";
 import { SESSIONS_DIR } from "../paths.js";
 import { resolveModel, type Tier, type RouteResult } from "./router.js";
+import { createPermissionHandler } from "../permissions/policy.js";
 
 const MAX_RETRIES = 3;
 const RECONNECT_DELAYS_MS = [1_000, 3_000, 10_000];
@@ -32,6 +33,7 @@ export function setMessageLogger(fn: LogFn): void {
 // Proactive notification — sends unsolicited messages to the user on a specific channel
 type ProactiveNotifyFn = (text: string, channel?: "telegram" | "tui") => void;
 let proactiveNotifyFn: ProactiveNotifyFn | undefined;
+const permissionHandler = createPermissionHandler();
 
 export function setProactiveNotify(fn: ProactiveNotifyFn): void {
   proactiveNotifyFn = fn;
@@ -79,6 +81,7 @@ function getSessionConfig() {
     client: copilotClient!,
     workers,
     onWorkerComplete: feedBackgroundResult,
+    permissionHandler,
   });
   const mcpServers = loadMcpConfig();
   const skillDirectories = getSkillDirectories();
@@ -96,6 +99,20 @@ export function feedBackgroundResult(workerName: string, result: string): void {
     (_text, done) => {
       if (done && proactiveNotifyFn) {
         proactiveNotifyFn(_text, channel);
+      }
+    }
+  );
+}
+
+/** Run a built-in scheduled workflow as a background system message. */
+export async function runScheduledWorkflow(slug: string, prompt: string): Promise<void> {
+  const taggedPrompt = `[Scheduled workflow: ${slug}]\n\n${prompt}`;
+  await sendToOrchestrator(
+    taggedPrompt,
+    { type: "background" },
+    (text, done) => {
+      if (done && proactiveNotifyFn) {
+        proactiveNotifyFn(`Scheduled workflow '${slug}' completed:\n\n${text}`);
       }
     }
   );
@@ -185,7 +202,7 @@ async function createOrResumeSession(): Promise<CopilotSession> {
         tools,
         mcpServers,
         skillDirectories,
-        onPermissionRequest: approveAll,
+        onPermissionRequest: permissionHandler,
         infiniteSessions,
       });
       console.log(`[max] Resumed orchestrator session successfully`);
@@ -206,12 +223,12 @@ async function createOrResumeSession(): Promise<CopilotSession> {
     systemMessage: {
       content: getOrchestratorSystemMessage(memorySummary || undefined, { selfEditEnabled: config.selfEditEnabled }),
     },
-    tools,
-    mcpServers,
-    skillDirectories,
-    onPermissionRequest: approveAll,
-    infiniteSessions,
-  });
+      tools,
+      mcpServers,
+      skillDirectories,
+      onPermissionRequest: permissionHandler,
+      infiniteSessions,
+    });
 
   // Persist the session ID for future restarts
   setState(ORCHESTRATOR_SESSION_KEY, session.sessionId);
@@ -374,7 +391,7 @@ export async function sendToOrchestrator(
     source.type === "tui" ? "tui" : undefined;
 
   // Enqueue and process
-  void (async () => {
+  return (async () => {
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       try {
         const finalContent = await new Promise<string>((resolve, reject) => {

@@ -1,6 +1,15 @@
 import { z } from "zod";
-import { approveAll, defineTool, type CopilotClient, type CopilotSession, type Tool } from "@github/copilot-sdk";
-import { getDb, addMemory, searchMemories, removeMemory } from "../store/db.js";
+import { defineTool, type CopilotClient, type CopilotSession, type PermissionHandler, type Tool } from "@github/copilot-sdk";
+import {
+  PERMISSION_KINDS,
+  PERMISSION_RULE_MODES,
+  addMemory,
+  getDb,
+  listScheduledWorkflows,
+  removeMemory,
+  searchMemories,
+  setScheduledWorkflowEnabled,
+} from "../store/db.js";
 import { readdirSync, readFileSync, statSync } from "fs";
 import { join, sep, resolve } from "path";
 import { homedir } from "os";
@@ -9,6 +18,8 @@ import { config, persistModel } from "../config.js";
 import { SESSIONS_DIR } from "../paths.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
+import { getEffectivePermissionRules, getRecentPermissionEvents, setPermissionRule } from "../permissions/policy.js";
+import { refreshChiefOfStaffScheduler } from "../scheduler/index.js";
 
 function isTimeoutError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -32,6 +43,11 @@ const BLOCKED_WORKER_DIRS = [
 ];
 
 const MAX_CONCURRENT_WORKERS = 5;
+const PERMISSION_RULE_ORDER: Record<(typeof PERMISSION_RULE_MODES)[number], number> = {
+  deny: 0,
+  heuristic: 1,
+  allow: 2,
+};
 
 export interface WorkerInfo {
   name: string;
@@ -49,6 +65,7 @@ export interface ToolDeps {
   client: CopilotClient;
   workers: Map<string, WorkerInfo>;
   onWorkerComplete: (name: string, result: string) => void;
+  permissionHandler: PermissionHandler;
 }
 
 export function createTools(deps: ToolDeps): Tool<any>[] {
@@ -86,7 +103,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           model: config.copilotModel,
           configDir: SESSIONS_DIR,
           workingDirectory: args.working_dir,
-          onPermissionRequest: approveAll,
+          onPermissionRequest: deps.permissionHandler,
         });
 
         const worker: WorkerInfo = {
@@ -311,7 +328,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         try {
           const session = await deps.client.resumeSession(args.session_id, {
             model: config.copilotModel,
-            onPermissionRequest: approveAll,
+            onPermissionRequest: deps.permissionHandler,
           });
 
           const worker: WorkerInfo = {
@@ -471,6 +488,100 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           return `Auto-routing enabled. Tier models:\n• fast: ${tiers.fast}\n• standard: ${tiers.standard}\n• premium: ${tiers.premium}\n\nMax will automatically pick the best model for each message.`;
         }
         return `Auto-routing disabled. Using fixed model: ${config.copilotModel}`;
+      },
+    }),
+
+    defineTool("list_permission_rules", {
+      description:
+        "List the active permission rules Max uses when the Copilot SDK asks to approve shell, write, MCP, or other operations. " +
+        "Use when the user asks what is allowed, blocked, or currently gated.",
+      parameters: z.object({}),
+      handler: async () => {
+        const rules = getEffectivePermissionRules();
+        const lines = rules.map((rule) => {
+          const source = rule.source === "override" ? "override" : "default";
+          const note = rule.note ? ` — ${rule.note}` : "";
+          return `• ${rule.kind}: ${rule.mode} (${source})${note}`;
+        });
+        return `Permission rules:\n${lines.join("\n")}\n\nModes:\n• allow — always approve\n• deny — always block\n• heuristic — allow only when the request looks read-only / low-risk`;
+      },
+    }),
+
+    defineTool("set_permission_rule", {
+      description:
+        "Change the permission rule for a specific request kind (shell, write, mcp, read, url, or custom-tool). " +
+        "Use when the user explicitly wants Max to become more or less permissive.",
+      parameters: z.object({
+        kind: z.enum(PERMISSION_KINDS).describe("Permission kind to update"),
+        mode: z.enum(PERMISSION_RULE_MODES).describe("allow, deny, or heuristic"),
+        note: z.string().optional().describe("Optional note describing why this override exists"),
+      }),
+      handler: async (args) => {
+        const current = getEffectivePermissionRules().find((rule) => rule.kind === args.kind)?.mode ?? "deny";
+        if (PERMISSION_RULE_ORDER[args.mode] > PERMISSION_RULE_ORDER[current]) {
+          return `Blocked: Max can tighten permission rules from inside the model, but cannot relax ${args.kind} from ${current} to ${args.mode} without an external confirmation flow. Current rule unchanged.`;
+        }
+        setPermissionRule(args.kind, args.mode, args.note);
+        return `Permission rule updated: ${args.kind} → ${args.mode}. This takes effect immediately for new requests.`;
+      },
+    }),
+
+    defineTool("list_permission_events", {
+      description:
+        "Show the most recent permission decisions Max made. Use for auditing or debugging why an action was approved or denied.",
+      parameters: z.object({
+        limit: z.number().int().min(1).max(50).optional().describe("Number of recent events to return (default 10)"),
+      }),
+      handler: async (args) => {
+        const events = getRecentPermissionEvents(args.limit || 10);
+        if (events.length === 0) {
+          return "No permission events have been recorded yet.";
+        }
+        const lines = events.map((event) => (
+          `• #${event.id} [${event.kind}] ${event.decision} via ${event.mode} @ ${event.created_at}\n  ${event.summary}`
+        ));
+        return `Recent permission events:\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("list_scheduled_workflows", {
+      description:
+        "List the built-in chief-of-staff workflows Max can run proactively in the background. " +
+        "Use when the user asks what scheduled routines are active or available.",
+      parameters: z.object({}),
+      handler: async () => {
+        const workflows = listScheduledWorkflows();
+        if (workflows.length === 0) {
+          return "No scheduled workflows are configured yet.";
+        }
+
+        const lines = workflows.map((workflow) => {
+          const schedule = workflow.scheduleKind === "daily"
+            ? `daily at ${String(workflow.hour ?? 0).padStart(2, "0")}:${String(workflow.minute ?? 0).padStart(2, "0")}`
+            : `every ${workflow.intervalMinutes ?? 0} minutes`;
+          const next = workflow.nextRunAt ? ` next: ${workflow.nextRunAt}` : "";
+          return `• ${workflow.slug} — ${workflow.enabled ? "enabled" : "disabled"} — ${schedule}${next}\n  ${workflow.description}`;
+        });
+
+        return `Scheduled workflows:\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("set_scheduled_workflow_state", {
+      description:
+        "Enable or disable one of Max's built-in scheduled chief-of-staff workflows. " +
+        "Use when the user wants a routine turned on or off.",
+      parameters: z.object({
+        slug: z.string().describe("Workflow slug from list_scheduled_workflows"),
+        enabled: z.boolean().describe("true to enable, false to disable"),
+      }),
+      handler: async (args) => {
+        const updated = setScheduledWorkflowEnabled(args.slug, args.enabled);
+        if (!updated) {
+          return `No scheduled workflow named '${args.slug}' was found. Use list_scheduled_workflows first.`;
+        }
+        refreshChiefOfStaffScheduler();
+        return `Scheduled workflow '${args.slug}' ${args.enabled ? "enabled" : "disabled"}.`;
       },
     }),
 

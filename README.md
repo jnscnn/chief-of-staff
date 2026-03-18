@@ -1,6 +1,6 @@
 # Max
 
-AI orchestrator powered by [Copilot SDK](https://github.com/github/copilot-sdk) — control multiple Copilot CLI sessions from Telegram or a local terminal.
+Chief-of-staff orchestrator powered by [Copilot SDK](https://github.com/github/copilot-sdk) — run an always-on assistant for Microsoft work from Telegram or a local terminal.
 
 ## Install
 
@@ -48,11 +48,11 @@ max tui
 
 From Telegram or the TUI, just send natural language:
 
-- "Start working on the auth bug in ~/dev/myapp"
-- "What sessions are running?"
-- "Check on the api-tests session"
-- "Kill the auth-fix session"
-- "What's the capital of France?"
+- "Draft my morning briefing from mail, meetings, tasks, and notes."
+- "Triage today's inbox into follow-ups and Todoist tasks."
+- "Prep me for my next customer meeting."
+- "What scheduled workflows are active?"
+- "Show recent permission decisions."
 
 ## Commands
 
@@ -89,7 +89,7 @@ From Telegram or the TUI, just send natural language:
 
 ## How it Works
 
-Max runs a persistent **orchestrator Copilot session** — an always-on AI brain that receives your messages and decides how to handle them. For coding tasks, it spawns **worker Copilot sessions** in specific directories. For simple questions, it answers directly.
+Max runs a persistent **orchestrator Copilot session** — an always-on AI brain that receives your messages and decides how to handle them. For multi-step work, it spawns **worker Copilot sessions** in specific directories. It can also run recurring workflows like daily briefings, inbox triage, and meeting prep while keeping side effects behind permission controls.
 
 You can talk to Max from:
 - **Telegram** — remote access from your phone (authenticated by user ID)
@@ -108,8 +108,8 @@ Telegram ──→ Max Daemon ←── TUI
 
 - **Daemon** (`max start`) — persistent service running Copilot SDK + Telegram bot + HTTP API
 - **TUI** (`max tui`) — lightweight terminal client connecting to the daemon
-- **Orchestrator** — long-running Copilot session with custom tools for session management
-- **Workers** — child Copilot sessions for specific coding tasks
+- **Orchestrator** — long-running Copilot session with custom tools for workflow and session management
+- **Workers** — child Copilot sessions for specific multi-step tasks
 
 ## Development
 

@@ -13,9 +13,26 @@ const configSchema = z.object({
   API_PORT: z.string().optional(),
   COPILOT_MODEL: z.string().optional(),
   WORKER_TIMEOUT: z.string().optional(),
+  CHIEF_OF_STAFF_TODOIST_PROJECT: z.string().optional(),
+  CHIEF_OF_STAFF_TODOIST_PROJECT_ID: z.string().optional(),
+  CHIEF_OF_STAFF_TODOIST_SECTIONS: z.string().optional(),
+  CHIEF_OF_STAFF_QMD_INDEX: z.string().optional(),
+  CHIEF_OF_STAFF_QMD_COLLECTIONS: z.string().optional(),
+  CHIEF_OF_STAFF_PRIMARY_LANGUAGE: z.string().optional(),
+  CHIEF_OF_STAFF_SECONDARY_LANGUAGE: z.string().optional(),
+  CHIEF_OF_STAFF_VAULT_HINT: z.string().optional(),
 });
 
 const raw = configSchema.parse(process.env);
+
+function parseList(value: string | undefined, fallback: string[]): string[] {
+  const parsed = value
+    ?.split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  return parsed && parsed.length > 0 ? parsed : fallback;
+}
 
 const parsedUserId = raw.AUTHORIZED_USER_ID
   ? parseInt(raw.AUTHORIZED_USER_ID, 10)
@@ -39,6 +56,20 @@ if (!Number.isInteger(parsedWorkerTimeout) || parsedWorkerTimeout <= 0) {
 }
 
 export const DEFAULT_MODEL = "claude-sonnet-4.6";
+
+export const chiefOfStaffProfile = {
+  todoistUmbrellaProject: raw.CHIEF_OF_STAFF_TODOIST_PROJECT || "Microsoft",
+  todoistUmbrellaProjectId: raw.CHIEF_OF_STAFF_TODOIST_PROJECT_ID || "6g4X2V2rJgHHXWQv",
+  todoistSections: parseList(raw.CHIEF_OF_STAFF_TODOIST_SECTIONS, ["🔥 This Week", "📋 Backlog", "⏸️ Waiting"]),
+  qmdIndex: raw.CHIEF_OF_STAFF_QMD_INDEX || "jc-microsoft",
+  qmdCollections: parseList(
+    raw.CHIEF_OF_STAFF_QMD_COLLECTIONS,
+    ["inbox", "daily-notes", "projects", "areas", "reference", "people", "archive"]
+  ),
+  primaryLanguage: raw.CHIEF_OF_STAFF_PRIMARY_LANGUAGE || "German",
+  secondaryLanguage: raw.CHIEF_OF_STAFF_SECONDARY_LANGUAGE || "English",
+  vaultHint: raw.CHIEF_OF_STAFF_VAULT_HINT || "G:\\My Drive\\2 Work\\Obsidian\\jc-microsoft",
+} as const;
 
 let _copilotModel = raw.COPILOT_MODEL || DEFAULT_MODEL;
 

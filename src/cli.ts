@@ -18,13 +18,13 @@ function getVersion(): string {
 function printHelp(): void {
   const version = getVersion();
   console.log(`
-max v${version} — AI orchestrator powered by Copilot SDK
+max v${version} — chief-of-staff orchestrator powered by Copilot SDK
 
 Usage:
   max <command>
 
 Commands:
-  start       Start the Max daemon (Telegram bot + HTTP API)
+  start       Start the Max daemon (scheduled workflows + Telegram + HTTP API)
   tui         Connect to the daemon via terminal UI
   setup       Interactive first-run configuration
   update      Check for updates and install the latest version
@@ -34,10 +34,10 @@ Flags (start):
   --self-edit Allow Max to modify his own source code (off by default)
 
 Examples:
-  max start           Start the daemon
+  max start              Start the daemon
   max start --self-edit  Start with self-edit enabled
-  max tui             Open the terminal client
-  max setup           Configure Telegram token and settings
+  max tui                Open the terminal client
+  max setup              Configure Telegram token and settings
 `.trim());
 }
 

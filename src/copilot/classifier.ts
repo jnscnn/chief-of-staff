@@ -1,5 +1,6 @@
-import { approveAll, type CopilotClient, type CopilotSession } from "@github/copilot-sdk";
+import type { CopilotClient, CopilotSession } from "@github/copilot-sdk";
 import type { Tier } from "./router.js";
+import { createPermissionHandler } from "../permissions/policy.js";
 
 // ---------------------------------------------------------------------------
 // Persistent GPT-4.1 classifier session
@@ -21,6 +22,7 @@ Rules:
 
 let classifierSession: CopilotSession | undefined;
 let sessionClient: CopilotClient | undefined;
+const permissionHandler = createPermissionHandler();
 
 async function ensureSession(client: CopilotClient): Promise<CopilotSession> {
   // Recreate if the client changed (e.g. after a reset)
@@ -38,7 +40,7 @@ async function ensureSession(client: CopilotClient): Promise<CopilotSession> {
     model: CLASSIFIER_MODEL,
     streaming: false,
     systemMessage: { content: SYSTEM_PROMPT },
-    onPermissionRequest: approveAll,
+    onPermissionRequest: permissionHandler,
   });
   sessionClient = client;
   return classifierSession;

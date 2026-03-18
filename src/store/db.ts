@@ -3,6 +3,66 @@ import { DB_PATH, ensureMaxHome } from "../paths.js";
 
 let db: Database.Database | undefined;
 let logInsertCount = 0;
+let permissionEventInsertCount = 0;
+
+export const PERMISSION_KINDS = [
+  "shell",
+  "write",
+  "mcp",
+  "read",
+  "url",
+  "custom-tool",
+] as const;
+
+export const PERMISSION_RULE_MODES = ["allow", "deny", "heuristic"] as const;
+export const WORKFLOW_SCHEDULE_KINDS = ["daily", "interval"] as const;
+
+export type PermissionKind = typeof PERMISSION_KINDS[number];
+export type PermissionRuleMode = typeof PERMISSION_RULE_MODES[number];
+export type WorkflowScheduleKind = typeof WORKFLOW_SCHEDULE_KINDS[number];
+
+export interface PermissionRuleRecord {
+  kind: PermissionKind;
+  mode: PermissionRuleMode;
+  note: string | null;
+  updated_at: string;
+}
+
+export interface PermissionEventRecord {
+  id: number;
+  kind: PermissionKind;
+  session_id: string;
+  mode: PermissionRuleMode;
+  decision: string;
+  summary: string;
+  request_json: string;
+  created_at: string;
+}
+
+export interface ScheduledWorkflowSeed {
+  slug: string;
+  description: string;
+  prompt: string;
+  scheduleKind: WorkflowScheduleKind;
+  hour?: number;
+  minute?: number;
+  intervalMinutes?: number;
+  enabled?: boolean;
+}
+
+export interface ScheduledWorkflowRecord {
+  slug: string;
+  description: string;
+  prompt: string;
+  scheduleKind: WorkflowScheduleKind;
+  hour: number | null;
+  minute: number | null;
+  intervalMinutes: number | null;
+  enabled: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  updatedAt: string;
+}
 
 export function getDb(): Database.Database {
   if (!db) {
@@ -46,12 +106,54 @@ export function getDb(): Database.Database {
         last_accessed DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
-    // Migrate: if the table already existed with a stricter CHECK, recreate it
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS permission_rules (
+        kind TEXT PRIMARY KEY CHECK(kind IN ('shell', 'write', 'mcp', 'read', 'url', 'custom-tool')),
+        mode TEXT NOT NULL CHECK(mode IN ('allow', 'deny', 'heuristic')),
+        note TEXT,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS permission_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK(kind IN ('shell', 'write', 'mcp', 'read', 'url', 'custom-tool')),
+        session_id TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK(mode IN ('allow', 'deny', 'heuristic')),
+        decision TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        request_json TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS scheduled_workflows (
+        slug TEXT PRIMARY KEY,
+        description TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        schedule_kind TEXT NOT NULL CHECK(schedule_kind IN ('daily', 'interval')),
+        hour INTEGER,
+        minute INTEGER,
+        interval_minutes INTEGER,
+        enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
+        last_run_at DATETIME,
+        next_run_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_permission_events_created_at
+      ON permission_events (created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_scheduled_workflows_enabled_next_run
+      ON scheduled_workflows (enabled, next_run_at)
+    `);
     try {
       db.prepare(`INSERT INTO conversation_log (role, content, source) VALUES ('system', '__migration_test__', 'test')`).run();
       db.prepare(`DELETE FROM conversation_log WHERE content = '__migration_test__'`).run();
     } catch {
-      // CHECK constraint doesn't allow 'system' — recreate table preserving data
       db.exec(`ALTER TABLE conversation_log RENAME TO conversation_log_old`);
       db.exec(`
         CREATE TABLE conversation_log (
@@ -65,8 +167,8 @@ export function getDb(): Database.Database {
       db.exec(`INSERT INTO conversation_log (role, content, source, ts) SELECT role, content, source, ts FROM conversation_log_old`);
       db.exec(`DROP TABLE conversation_log_old`);
     }
-    // Prune conversation log at startup
     db.prepare(`DELETE FROM conversation_log WHERE id NOT IN (SELECT id FROM conversation_log ORDER BY id DESC LIMIT 200)`).run();
+    db.prepare(`DELETE FROM permission_events WHERE id NOT IN (SELECT id FROM permission_events ORDER BY id DESC LIMIT 5000)`).run();
   }
   return db;
 }
@@ -82,24 +184,20 @@ export function setState(key: string, value: string): void {
   db.prepare(`INSERT OR REPLACE INTO max_state (key, value) VALUES (?, ?)`).run(key, value);
 }
 
-/** Remove a key from persistent state. */
 export function deleteState(key: string): void {
   const db = getDb();
   db.prepare(`DELETE FROM max_state WHERE key = ?`).run(key);
 }
 
-/** Log a conversation turn (user, assistant, or system). */
 export function logConversation(role: "user" | "assistant" | "system", content: string, source: string): void {
   const db = getDb();
   db.prepare(`INSERT INTO conversation_log (role, content, source) VALUES (?, ?, ?)`).run(role, content, source);
-  // Keep last 200 entries to support context recovery after session loss
   logInsertCount++;
   if (logInsertCount % 50 === 0) {
     db.prepare(`DELETE FROM conversation_log WHERE id NOT IN (SELECT id FROM conversation_log ORDER BY id DESC LIMIT 200)`).run();
   }
 }
 
-/** Get recent conversation history formatted for injection into system message. */
 export function getRecentConversation(limit = 20): string {
   const db = getDb();
   const rows = db.prepare(
@@ -108,20 +206,19 @@ export function getRecentConversation(limit = 20): string {
 
   if (rows.length === 0) return "";
 
-  // Reverse so oldest is first (chronological order)
   rows.reverse();
 
   return rows.map((r) => {
-    const tag = r.role === "user" ? `[${r.source}] User`
-      : r.role === "system" ? `[${r.source}] System`
-      : "Max";
-    // Truncate long messages to keep context manageable
+    const tag = r.role === "user"
+      ? `[${r.source}] User`
+      : r.role === "system"
+        ? `[${r.source}] System`
+        : "Max";
     const content = r.content.length > 500 ? r.content.slice(0, 500) + "…" : r.content;
     return `${tag}: ${content}`;
   }).join("\n\n");
 }
 
-/** Add a memory to long-term storage. */
 export function addMemory(
   category: "preference" | "fact" | "project" | "person" | "routine",
   content: string,
@@ -134,7 +231,6 @@ export function addMemory(
   return result.lastInsertRowid as number;
 }
 
-/** Search memories by keyword and/or category. */
 export function searchMemories(
   keyword?: string,
   category?: string,
@@ -160,7 +256,6 @@ export function searchMemories(
     `SELECT id, category, content, source, created_at FROM memories ${where} ORDER BY last_accessed DESC LIMIT ?`
   ).all(...params) as { id: number; category: string; content: string; source: string; created_at: string }[];
 
-  // Update last_accessed for returned memories
   if (rows.length > 0) {
     const placeholders = rows.map(() => "?").join(",");
     db.prepare(`UPDATE memories SET last_accessed = CURRENT_TIMESTAMP WHERE id IN (${placeholders})`).run(...rows.map((r) => r.id));
@@ -169,14 +264,12 @@ export function searchMemories(
   return rows;
 }
 
-/** Remove a memory by ID. */
 export function removeMemory(id: number): boolean {
   const db = getDb();
   const result = db.prepare(`DELETE FROM memories WHERE id = ?`).run(id);
   return result.changes > 0;
 }
 
-/** Get a compact summary of all memories for injection into system message. */
 export function getMemorySummary(): string {
   const db = getDb();
   const rows = db.prepare(
@@ -185,7 +278,6 @@ export function getMemorySummary(): string {
 
   if (rows.length === 0) return "";
 
-  // Group by category
   const grouped: Record<string, { id: number; content: string }[]> = {};
   for (const r of rows) {
     if (!grouped[r.category]) grouped[r.category] = [];
@@ -198,6 +290,174 @@ export function getMemorySummary(): string {
   });
 
   return sections.join("\n");
+}
+
+export function listPermissionRules(): PermissionRuleRecord[] {
+  const db = getDb();
+  return db.prepare(
+    `SELECT kind, mode, note, updated_at FROM permission_rules ORDER BY kind`
+  ).all() as PermissionRuleRecord[];
+}
+
+export function upsertPermissionRule(kind: PermissionKind, mode: PermissionRuleMode, note?: string): void {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO permission_rules (kind, mode, note, updated_at)
+    VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(kind) DO UPDATE SET
+      mode = excluded.mode,
+      note = excluded.note,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(kind, mode, note ?? null);
+}
+
+export function logPermissionEvent(event: {
+  kind: PermissionKind;
+  sessionId: string;
+  mode: PermissionRuleMode;
+  decision: string;
+  summary: string;
+  requestJson: string;
+}): void {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO permission_events (kind, session_id, mode, decision, summary, request_json)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(
+    event.kind,
+    event.sessionId,
+    event.mode,
+    event.decision,
+    event.summary,
+    event.requestJson,
+  );
+  permissionEventInsertCount++;
+  if (permissionEventInsertCount % 50 === 0) {
+    db.prepare(`DELETE FROM permission_events WHERE id NOT IN (SELECT id FROM permission_events ORDER BY id DESC LIMIT 5000)`).run();
+  }
+}
+
+export function listPermissionEvents(limit = 20): PermissionEventRecord[] {
+  const db = getDb();
+  return db.prepare(`
+    SELECT id, kind, session_id, mode, decision, summary, request_json, created_at
+    FROM permission_events
+    ORDER BY id DESC
+    LIMIT ?
+  `).all(limit) as PermissionEventRecord[];
+}
+
+export function seedScheduledWorkflows(seeds: ScheduledWorkflowSeed[]): void {
+  const db = getDb();
+  const statement = db.prepare(`
+    INSERT INTO scheduled_workflows (
+      slug,
+      description,
+      prompt,
+      schedule_kind,
+      hour,
+      minute,
+      interval_minutes,
+      enabled
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(slug) DO UPDATE SET
+      description = excluded.description,
+      prompt = excluded.prompt,
+      schedule_kind = excluded.schedule_kind,
+      hour = excluded.hour,
+      minute = excluded.minute,
+      interval_minutes = excluded.interval_minutes,
+      updated_at = CURRENT_TIMESTAMP
+  `);
+
+  for (const seed of seeds) {
+    statement.run(
+      seed.slug,
+      seed.description,
+      seed.prompt,
+      seed.scheduleKind,
+      seed.hour ?? null,
+      seed.minute ?? null,
+      seed.intervalMinutes ?? null,
+      seed.enabled ? 1 : 0,
+    );
+  }
+}
+
+export function listScheduledWorkflows(): ScheduledWorkflowRecord[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT
+      slug,
+      description,
+      prompt,
+      schedule_kind,
+      hour,
+      minute,
+      interval_minutes,
+      enabled,
+      last_run_at,
+      next_run_at,
+      updated_at
+    FROM scheduled_workflows
+    ORDER BY slug
+  `).all() as Array<{
+    slug: string;
+    description: string;
+    prompt: string;
+    schedule_kind: WorkflowScheduleKind;
+    hour: number | null;
+    minute: number | null;
+    interval_minutes: number | null;
+    enabled: number;
+    last_run_at: string | null;
+    next_run_at: string | null;
+    updated_at: string;
+  }>;
+
+  return rows.map((row) => ({
+    slug: row.slug,
+    description: row.description,
+    prompt: row.prompt,
+    scheduleKind: row.schedule_kind,
+    hour: row.hour,
+    minute: row.minute,
+    intervalMinutes: row.interval_minutes,
+    enabled: row.enabled === 1,
+    lastRunAt: row.last_run_at,
+    nextRunAt: row.next_run_at,
+    updatedAt: row.updated_at,
+  }));
+}
+
+export function setScheduledWorkflowEnabled(slug: string, enabled: boolean): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE scheduled_workflows
+    SET enabled = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE slug = ?
+  `).run(enabled ? 1 : 0, slug);
+  return result.changes > 0;
+}
+
+export function setScheduledWorkflowNextRun(slug: string, nextRunAt: string): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE scheduled_workflows
+    SET next_run_at = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE slug = ?
+  `).run(nextRunAt, slug);
+  return result.changes > 0;
+}
+
+export function markScheduledWorkflowRun(slug: string, lastRunAt: string, nextRunAt: string): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE scheduled_workflows
+    SET last_run_at = ?, next_run_at = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE slug = ?
+  `).run(lastRunAt, nextRunAt, slug);
+  return result.changes > 0;
 }
 
 export function closeDb(): void {

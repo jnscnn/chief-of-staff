@@ -1,0 +1,163 @@
+import {
+  listScheduledWorkflows,
+  markScheduledWorkflowRun,
+  seedScheduledWorkflows,
+  setScheduledWorkflowNextRun,
+  type ScheduledWorkflowRecord,
+  type ScheduledWorkflowSeed,
+} from "../store/db.js";
+
+type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt">) => void | Promise<void>;
+
+const DEFAULT_WORKFLOWS: ScheduledWorkflowSeed[] = [
+  {
+    slug: "daily-briefing",
+    description: "Prepare a morning chief-of-staff briefing across mail, meetings, tasks, and notes.",
+    prompt: [
+      "Run the daily briefing using the `briefings` skill.",
+      "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
+      "Use WorkIQ / M365 for email, calendar, and document context if available.",
+      "Use Todoist for task hygiene, QMD for notes, and OneDrive / SharePoint context when available.",
+      "Summarize urgent items, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
+      "Keep any side effects behind the current permission policy.",
+    ].join(" "),
+    scheduleKind: "daily",
+    hour: 8,
+    minute: 0,
+    enabled: true,
+  },
+  {
+    slug: "inbox-triage",
+    description: "Review new inbox activity and highlight follow-up candidates.",
+    prompt: [
+      "Run inbox triage using the `inbox-triage` skill.",
+      "Use the chief-of-staff profile defaults for task routing and vault context.",
+      "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
+      "Do not mutate remote systems unless the permission policy allows it.",
+    ].join(" "),
+    scheduleKind: "interval",
+    intervalMinutes: 180,
+    enabled: false,
+  },
+  {
+    slug: "task-hygiene",
+    description: "Review Todoist structure, stale tasks, and follow-up drift.",
+    prompt: [
+      "Run task hygiene using the `followup-ops` and `notes-and-scaffolding` skills.",
+      "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
+      "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
+      "Use notes and workplace context when available.",
+    ].join(" "),
+    scheduleKind: "interval",
+    intervalMinutes: 360,
+    enabled: false,
+  },
+  {
+    slug: "meeting-prep-scan",
+    description: "Look ahead for upcoming meetings that need preparation.",
+    prompt: [
+      "Run the meeting-prep scan using the `chief-of-staff` and `followup-ops` skills.",
+      "Use the chief-of-staff profile defaults for notes, tasks, and drafting language.",
+      "Look for upcoming meetings that need agendas, briefing notes, or supporting documents.",
+      "Draft prep suggestions and highlight any missing material.",
+    ].join(" "),
+    scheduleKind: "interval",
+    intervalMinutes: 240,
+    enabled: false,
+  },
+];
+
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const runningWorkflows = new Set<string>();
+let triggerWorkflow: WorkflowTrigger | undefined;
+
+function clearTimers(): void {
+  for (const timer of timers.values()) {
+    clearTimeout(timer);
+  }
+  timers.clear();
+}
+
+function computeNextRun(workflow: ScheduledWorkflowRecord, now = new Date()): Date {
+  if (workflow.scheduleKind === "daily") {
+    const next = new Date(now);
+    next.setHours(workflow.hour ?? 8, workflow.minute ?? 0, 0, 0);
+    if (next.getTime() <= now.getTime()) {
+      next.setDate(next.getDate() + 1);
+    }
+    return next;
+  }
+
+  const intervalMinutes = workflow.intervalMinutes ?? 60;
+  const intervalMs = intervalMinutes * 60_000;
+  if (!workflow.lastRunAt) {
+    return new Date(now.getTime() + intervalMs);
+  }
+
+  const nowMs = now.getTime();
+  const lastRunMs = new Date(workflow.lastRunAt).getTime();
+  let nextMs = lastRunMs + intervalMs;
+  if (nextMs <= nowMs) {
+    const missedIntervals = Math.floor((nowMs - lastRunMs) / intervalMs);
+    nextMs = lastRunMs + (missedIntervals + 1) * intervalMs;
+  }
+  return new Date(nextMs);
+}
+
+function scheduleWorkflow(workflow: ScheduledWorkflowRecord): void {
+  if (!triggerWorkflow || !workflow.enabled || runningWorkflows.has(workflow.slug)) return;
+
+  const nextRun = workflow.nextRunAt ? new Date(workflow.nextRunAt) : computeNextRun(workflow);
+  if (!workflow.nextRunAt) {
+    setScheduledWorkflowNextRun(workflow.slug, nextRun.toISOString());
+  }
+
+  const delay = Math.max(1_000, nextRun.getTime() - Date.now());
+  const timer = setTimeout(async () => {
+    const trigger = triggerWorkflow;
+    timers.delete(workflow.slug);
+    if (!trigger || runningWorkflows.has(workflow.slug)) {
+      refreshChiefOfStaffScheduler();
+      return;
+    }
+
+    const startedAt = new Date();
+    const next = computeNextRun(
+      { ...workflow, lastRunAt: startedAt.toISOString() },
+      new Date(startedAt.getTime() + 1_000),
+    );
+    markScheduledWorkflowRun(workflow.slug, startedAt.toISOString(), next.toISOString());
+
+    runningWorkflows.add(workflow.slug);
+    try {
+      await Promise.resolve().then(() => trigger({ slug: workflow.slug, prompt: workflow.prompt }));
+    } finally {
+      runningWorkflows.delete(workflow.slug);
+      refreshChiefOfStaffScheduler();
+    }
+  }, delay);
+
+  timer.unref?.();
+  timers.set(workflow.slug, timer);
+}
+
+export function refreshChiefOfStaffScheduler(): void {
+  clearTimers();
+  if (!triggerWorkflow) return;
+
+  const workflows = listScheduledWorkflows();
+  for (const workflow of workflows) {
+    scheduleWorkflow(workflow);
+  }
+}
+
+export function startChiefOfStaffScheduler(trigger: WorkflowTrigger): void {
+  triggerWorkflow = trigger;
+  seedScheduledWorkflows(DEFAULT_WORKFLOWS);
+  refreshChiefOfStaffScheduler();
+}
+
+export function stopChiefOfStaffScheduler(): void {
+  clearTimers();
+  triggerWorkflow = undefined;
+}
