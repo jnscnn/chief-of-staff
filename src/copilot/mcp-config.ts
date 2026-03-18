@@ -318,13 +318,48 @@ function readMcpServers(configPath: string): Record<string, MCPServerConfig> {
       return {};
     }
 
-    return parsed.mcpServers as Record<string, MCPServerConfig>;
+    return normalizeMcpServers(parsed.mcpServers, configPath);
   } catch (err) {
     console.warn(
       `[max] Failed to load MCP config from '${configPath}': ${err instanceof Error ? err.message : String(err)}`,
     );
     return {};
   }
+}
+
+function normalizeMcpServers(
+  servers: Record<string, unknown>,
+  configPath: string,
+): Record<string, MCPServerConfig> {
+  const normalized: Record<string, unknown> = {};
+
+  for (const [name, value] of Object.entries(servers)) {
+    if (!isPlainObject(value)) {
+      continue;
+    }
+
+    normalized[name] = normalizeMcpServerConfig(name, value, configPath);
+  }
+
+  return normalized as unknown as Record<string, MCPServerConfig>;
+}
+
+function normalizeMcpServerConfig(
+  name: string,
+  config: Record<string, unknown>,
+  configPath: string,
+): Record<string, unknown> {
+  if (getToolFilter(getCandidateRecords(config)) !== undefined) {
+    return config;
+  }
+
+  console.warn(
+    `[max] MCP server '${name}' in '${configPath}' is missing a tool filter; defaulting to ["*"] for backwards compatibility.`,
+  );
+  return {
+    ...config,
+    tools: ["*"],
+  };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
