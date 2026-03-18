@@ -44,6 +44,7 @@ This skill defines the review-first urgent email workflow used by the reference 
    - ignored / disqualified when useful
 7. In `auto_flag_strict`, only act on candidates that pass the strict gate and can be verified after the fact.
 8. If verification is inconclusive, downgrade the item back to `review-needed`.
+9. If the action should wait for Jonas's explicit approval, stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately.
 
 ## Guardrails
 

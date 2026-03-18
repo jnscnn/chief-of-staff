@@ -41,7 +41,7 @@ Use this skill when Jonas asks to:
    - language
 4. Deduplicate against existing Todoist tasks before proposing anything new.
 5. Present the extracted set for confirmation.
-6. Create only the approved tasks, keeping side effects behind Max's permission policy.
+6. Create only the approved tasks. If Jonas has not explicitly approved execution yet, stage an automation proposal with the exact Todoist plan instead of mutating immediately.
 
 Use:
 
@@ -83,6 +83,7 @@ Use:
    - follow-up summary
 4. Present the draft inline first.
 5. Update Todoist only after the draft is accepted or the next step is explicitly approved.
+6. If the next step is accepted but still pending approval for execution, stage the Todoist or file mutation as an automation proposal first.
 
 ## Guardrails
 

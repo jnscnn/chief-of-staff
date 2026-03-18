@@ -1,10 +1,17 @@
 import { z } from "zod";
 import { defineTool, type CopilotClient, type CopilotSession, type PermissionHandler, type Tool } from "@github/copilot-sdk";
 import {
+  AUTOMATION_PROPOSAL_KINDS,
+  AUTOMATION_PROPOSAL_STATUSES,
   PERMISSION_KINDS,
   PERMISSION_RULE_MODES,
   addMemory,
+  completeAutomationProposal,
+  createAutomationProposal,
+  decideAutomationProposal,
+  getAutomationProposal,
   getDb,
+  listAutomationProposals,
   listScheduledWorkflows,
   removeMemory,
   searchMemories,
@@ -35,6 +42,20 @@ function formatWorkerError(workerName: string, startedAt: number, timeoutMs: num
     return `Worker '${workerName}' timed out after ${elapsed}s (limit: ${limit}s). The task was still running but had to be stopped. To allow more time, set WORKER_TIMEOUT=${timeoutMs * 2} in ~/.max/.env`;
   }
   return `Worker '${workerName}' failed after ${elapsed}s: ${msg}`;
+}
+
+function formatAutomationProposalSummary(proposal: {
+  id: number;
+  status: string;
+  kind: string;
+  action: string;
+  title: string;
+  summary: string;
+  createdAt: string;
+  sourceWorkflow?: string | null;
+}): string {
+  const source = proposal.sourceWorkflow ? ` via ${proposal.sourceWorkflow}` : "";
+  return `• #${proposal.id} [${proposal.status}] ${proposal.kind}/${proposal.action}${source}\n  ${proposal.title}\n  ${proposal.summary}\n  created: ${proposal.createdAt}`;
 }
 
 const BLOCKED_WORKER_DIRS = [
@@ -582,6 +603,133 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         }
         refreshChiefOfStaffScheduler();
         return `Scheduled workflow '${args.slug}' ${args.enabled ? "enabled" : "disabled"}.`;
+      },
+    }),
+
+    defineTool("stage_automation_proposal", {
+      description:
+        "Stage a Todoist, email, file, note, or custom side effect for explicit approval before execution. " +
+        "Use when you have determined a concrete mutation should happen, but Jonas has not approved the action yet.",
+      parameters: z.object({
+        kind: z.enum(AUTOMATION_PROPOSAL_KINDS).describe("Target system for the mutation"),
+        action: z.string().describe("Short action slug like create_task, flag_email, or scaffold_project"),
+        title: z.string().describe("Short review title shown in proposal lists"),
+        summary: z.string().describe("Concise human summary of what would change and why"),
+        details: z.string().optional().describe("Optional richer review notes, bullets, or operator guidance"),
+        payload_json: z.string().optional().describe("Optional machine-readable JSON plan the model can inspect later when applying the approved action"),
+        source_workflow: z.string().optional().describe("Optional workflow slug or skill name that produced the proposal"),
+      }),
+      handler: async (args) => {
+        if (args.payload_json) {
+          try {
+            JSON.parse(args.payload_json);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            return `Invalid payload_json: ${msg}`;
+          }
+        }
+        const id = createAutomationProposal({
+          kind: args.kind,
+          action: args.action,
+          title: args.title,
+          summary: args.summary,
+          details: args.details,
+          payloadJson: args.payload_json,
+          sourceWorkflow: args.source_workflow,
+        });
+        return `Automation proposal #${id} staged [${args.kind}/${args.action}]. Review it with get_automation_proposal or list_automation_proposals before asking Jonas to approve.`;
+      },
+    }),
+
+    defineTool("list_automation_proposals", {
+      description:
+        "List staged automation proposals and their review status. " +
+        "Use when Jonas asks what is waiting for approval or what staged automations exist.",
+      parameters: z.object({
+        status: z.enum(AUTOMATION_PROPOSAL_STATUSES).optional().describe("Optional status filter"),
+        limit: z.number().int().min(1).max(50).optional().describe("Number of proposals to return (default 10)"),
+      }),
+      handler: async (args) => {
+        const proposals = listAutomationProposals(args.status, args.limit || 10);
+        if (proposals.length === 0) {
+          const scope = args.status ? ` with status '${args.status}'` : "";
+          return `No automation proposals found${scope}.`;
+        }
+        const lines = proposals.map((proposal) => formatAutomationProposalSummary(proposal));
+        return `Automation proposals:\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("get_automation_proposal", {
+      description:
+        "Get the full details for one staged automation proposal, including any payload JSON and decision notes. " +
+        "Use before approving, rejecting, or applying a proposal.",
+      parameters: z.object({
+        proposal_id: z.number().int().describe("Automation proposal ID"),
+      }),
+      handler: async (args) => {
+        const proposal = getAutomationProposal(args.proposal_id);
+        if (!proposal) {
+          return `Automation proposal #${args.proposal_id} not found.`;
+        }
+        const details = proposal.details ? `\n\n<details>\n${proposal.details}\n</details>` : "";
+        const payload = proposal.payloadJson ? `\n\n<payload_json>\n${proposal.payloadJson}\n</payload_json>` : "";
+        const decision = proposal.decisionNote ? `\n\n<decision_note>\n${proposal.decisionNote}\n</decision_note>` : "";
+        const result = proposal.resultNote ? `\n\n<result_note>\n${proposal.resultNote}\n</result_note>` : "";
+        const source = proposal.sourceWorkflow ? `\nSource workflow: ${proposal.sourceWorkflow}` : "";
+        const decided = proposal.decidedAt ? `\nDecided at: ${proposal.decidedAt}` : "";
+        const completedLabel = proposal.status === "failed" ? "Failed at" : proposal.status === "applied" ? "Applied at" : "Completed at";
+        const completed = proposal.completedAt ? `\n${completedLabel}: ${proposal.completedAt}` : "";
+        return `Automation proposal #${proposal.id}\nStatus: ${proposal.status}\nTarget: ${proposal.kind}/${proposal.action}\nTitle: ${proposal.title}\nSummary: ${proposal.summary}${source}\nCreated: ${proposal.createdAt}${decided}${completed}${details}${payload}${decision}${result}`;
+      },
+    }),
+
+    defineTool("approve_automation_proposal", {
+      description:
+        "Mark a staged automation proposal as approved after Jonas explicitly confirms it. " +
+        "Use before executing the corresponding Todoist, email, file, or note mutation.",
+      parameters: z.object({
+        proposal_id: z.number().int().describe("Automation proposal ID"),
+        note: z.string().optional().describe("Optional approval note or scope clarification"),
+      }),
+      handler: async (args) => {
+        const updated = decideAutomationProposal(args.proposal_id, "approved", args.note);
+        return updated
+          ? `Automation proposal #${args.proposal_id} approved. You may now execute the approved action and then mark it applied or failed.`
+          : `Automation proposal #${args.proposal_id} could not be approved. It may not exist or may already be decided.`;
+      },
+    }),
+
+    defineTool("reject_automation_proposal", {
+      description:
+        "Reject a staged automation proposal when Jonas does not want the mutation executed. " +
+        "Use to clear pending side effects without deleting the audit trail.",
+      parameters: z.object({
+        proposal_id: z.number().int().describe("Automation proposal ID"),
+        note: z.string().optional().describe("Optional rejection note"),
+      }),
+      handler: async (args) => {
+        const updated = decideAutomationProposal(args.proposal_id, "rejected", args.note);
+        return updated
+          ? `Automation proposal #${args.proposal_id} rejected.`
+          : `Automation proposal #${args.proposal_id} could not be rejected. It may not exist or may already be decided.`;
+      },
+    }),
+
+    defineTool("complete_automation_proposal", {
+      description:
+        "Mark an approved automation proposal as applied or failed after execution. " +
+        "Use immediately after running the approved mutation so the queue stays truthful.",
+      parameters: z.object({
+        proposal_id: z.number().int().describe("Automation proposal ID"),
+        outcome: z.enum(["applied", "failed"]).describe("Execution result"),
+        note: z.string().optional().describe("Optional execution note or failure reason"),
+      }),
+      handler: async (args) => {
+        const updated = completeAutomationProposal(args.proposal_id, args.outcome, args.note);
+        return updated
+          ? `Automation proposal #${args.proposal_id} marked ${args.outcome}.`
+          : `Automation proposal #${args.proposal_id} could not be marked ${args.outcome}. It may not exist or may not be approved yet.`;
       },
     }),
 

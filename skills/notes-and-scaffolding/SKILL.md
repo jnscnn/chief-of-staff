@@ -52,5 +52,5 @@ Use:
 ## Guardrails
 
 - Do not move, rename, or archive files silently.
-- Prefer proposals and staged changes over broad mutation.
+- Prefer proposals and staged changes over broad mutation. Use automation proposals for non-trivial file or note changes that still need Jonas's approval.
 - If the right destination is unclear, pause and ask rather than filing notes into the wrong place.

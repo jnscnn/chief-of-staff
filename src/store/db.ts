@@ -16,10 +16,14 @@ export const PERMISSION_KINDS = [
 
 export const PERMISSION_RULE_MODES = ["allow", "deny", "heuristic"] as const;
 export const WORKFLOW_SCHEDULE_KINDS = ["daily", "interval"] as const;
+export const AUTOMATION_PROPOSAL_KINDS = ["todoist", "email", "files", "notes", "custom"] as const;
+export const AUTOMATION_PROPOSAL_STATUSES = ["pending", "approved", "rejected", "applied", "failed"] as const;
 
 export type PermissionKind = typeof PERMISSION_KINDS[number];
 export type PermissionRuleMode = typeof PERMISSION_RULE_MODES[number];
 export type WorkflowScheduleKind = typeof WORKFLOW_SCHEDULE_KINDS[number];
+export type AutomationProposalKind = typeof AUTOMATION_PROPOSAL_KINDS[number];
+export type AutomationProposalStatus = typeof AUTOMATION_PROPOSAL_STATUSES[number];
 
 export interface PermissionRuleRecord {
   kind: PermissionKind;
@@ -62,6 +66,24 @@ export interface ScheduledWorkflowRecord {
   lastRunAt: string | null;
   nextRunAt: string | null;
   updatedAt: string;
+}
+
+export interface AutomationProposalRecord {
+  id: number;
+  kind: AutomationProposalKind;
+  action: string;
+  title: string;
+  summary: string;
+  details: string | null;
+  payloadJson: string | null;
+  status: AutomationProposalStatus;
+  sourceWorkflow: string | null;
+  decisionNote: string | null;
+  resultNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+  decidedAt: string | null;
+  completedAt: string | null;
 }
 
 export function getDb(): Database.Database {
@@ -143,12 +165,35 @@ export function getDb(): Database.Database {
       )
     `);
     db.exec(`
+      CREATE TABLE IF NOT EXISTS automation_proposals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK(kind IN ('todoist', 'email', 'files', 'notes', 'custom')),
+        action TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        details TEXT,
+        payload_json TEXT,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected', 'applied', 'failed')),
+        source_workflow TEXT,
+        decision_note TEXT,
+        result_note TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        decided_at DATETIME,
+        applied_at DATETIME
+      )
+    `);
+    db.exec(`
       CREATE INDEX IF NOT EXISTS idx_permission_events_created_at
       ON permission_events (created_at DESC)
     `);
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_scheduled_workflows_enabled_next_run
       ON scheduled_workflows (enabled, next_run_at)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_automation_proposals_status_created_at
+      ON automation_proposals (status, created_at DESC)
     `);
     try {
       db.prepare(`INSERT INTO conversation_log (role, content, source) VALUES ('system', '__migration_test__', 'test')`).run();
@@ -457,6 +502,202 @@ export function markScheduledWorkflowRun(slug: string, lastRunAt: string, nextRu
     SET last_run_at = ?, next_run_at = ?, updated_at = CURRENT_TIMESTAMP
     WHERE slug = ?
   `).run(lastRunAt, nextRunAt, slug);
+  return result.changes > 0;
+}
+
+export function createAutomationProposal(proposal: {
+  kind: AutomationProposalKind;
+  action: string;
+  title: string;
+  summary: string;
+  details?: string;
+  payloadJson?: string;
+  sourceWorkflow?: string;
+}): number {
+  const db = getDb();
+  const result = db.prepare(`
+    INSERT INTO automation_proposals (
+      kind,
+      action,
+      title,
+      summary,
+      details,
+      payload_json,
+      source_workflow
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    proposal.kind,
+    proposal.action,
+    proposal.title,
+    proposal.summary,
+    proposal.details ?? null,
+    proposal.payloadJson ?? null,
+    proposal.sourceWorkflow ?? null,
+  );
+  return result.lastInsertRowid as number;
+}
+
+export function listAutomationProposals(
+  status?: AutomationProposalStatus,
+  limit = 20,
+): AutomationProposalRecord[] {
+  const db = getDb();
+  const rows = (status
+    ? db.prepare(`
+        SELECT
+          id,
+          kind,
+          action,
+          title,
+          summary,
+          status,
+          source_workflow,
+          created_at,
+          updated_at
+        FROM automation_proposals
+        WHERE status = ?
+        ORDER BY id DESC
+        LIMIT ?
+      `).all(status, limit)
+    : db.prepare(`
+        SELECT
+          id,
+          kind,
+          action,
+          title,
+          summary,
+          status,
+          source_workflow,
+          created_at,
+          updated_at
+        FROM automation_proposals
+        ORDER BY id DESC
+        LIMIT ?
+      `).all(limit)
+  ) as Array<{
+    id: number;
+    kind: AutomationProposalKind;
+    action: string;
+    title: string;
+    summary: string;
+    status: AutomationProposalStatus;
+    source_workflow: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
+
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    action: row.action,
+    title: row.title,
+    summary: row.summary,
+    details: null,
+    payloadJson: null,
+    status: row.status,
+    sourceWorkflow: row.source_workflow,
+    decisionNote: null,
+    resultNote: null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    decidedAt: null,
+    completedAt: null,
+  }));
+}
+
+export function getAutomationProposal(id: number): AutomationProposalRecord | undefined {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT
+      id,
+      kind,
+      action,
+      title,
+      summary,
+      details,
+      payload_json,
+      status,
+      source_workflow,
+      decision_note,
+      result_note,
+      created_at,
+      updated_at,
+      decided_at,
+      applied_at
+    FROM automation_proposals
+    WHERE id = ?
+  `).get(id) as {
+    id: number;
+    kind: AutomationProposalKind;
+    action: string;
+    title: string;
+    summary: string;
+    details: string | null;
+    payload_json: string | null;
+    status: AutomationProposalStatus;
+    source_workflow: string | null;
+    decision_note: string | null;
+    result_note: string | null;
+    created_at: string;
+    updated_at: string;
+    decided_at: string | null;
+    applied_at: string | null;
+  } | undefined;
+
+  if (!row) return undefined;
+
+  return {
+    id: row.id,
+    kind: row.kind,
+    action: row.action,
+    title: row.title,
+    summary: row.summary,
+    details: row.details,
+    payloadJson: row.payload_json,
+    status: row.status,
+    sourceWorkflow: row.source_workflow,
+    decisionNote: row.decision_note,
+    resultNote: row.result_note,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    decidedAt: row.decided_at,
+    completedAt: row.applied_at,
+  };
+}
+
+export function decideAutomationProposal(
+  id: number,
+  status: Extract<AutomationProposalStatus, "approved" | "rejected">,
+  note?: string,
+): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE automation_proposals
+    SET
+      status = ?,
+      decision_note = ?,
+      decided_at = CURRENT_TIMESTAMP,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status = 'pending'
+  `).run(status, note ?? null, id);
+  return result.changes > 0;
+}
+
+export function completeAutomationProposal(
+  id: number,
+  status: Extract<AutomationProposalStatus, "applied" | "failed">,
+  note?: string,
+): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE automation_proposals
+    SET
+      status = ?,
+      result_note = ?,
+      applied_at = CASE WHEN ? = 'applied' THEN CURRENT_TIMESTAMP ELSE NULL END,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status = 'approved'
+  `).run(status, note ?? null, status, id);
   return result.changes > 0;
 }
 
