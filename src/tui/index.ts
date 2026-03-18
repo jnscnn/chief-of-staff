@@ -3,6 +3,7 @@ import * as http from "http";
 import { exec, execFile } from "child_process";
 import { readFileSync, writeFileSync, appendFileSync, existsSync } from "fs";
 import { HISTORY_PATH, API_TOKEN_PATH, TUI_DEBUG_LOG_PATH, ensureMaxHome } from "../paths.js";
+import type { AutomationProposalRecord } from "../store/db.js";
 
 const API_BASE = process.env.MAX_API_URL || "http://127.0.0.1:7777";
 
@@ -708,6 +709,71 @@ function apiDelete(path: string, cb: (data: any) => void): void {
   req.end();
 }
 
+type ApiErrorResponse = { error: string };
+type ProposalDecision = "approved" | "rejected";
+type ProposalListFilter = AutomationProposalRecord["status"] | "all";
+
+const PROPOSAL_LIST_FILTERS: ProposalListFilter[] = [
+  "pending",
+  "approved",
+  "rejected",
+  "applied",
+  "failed",
+  "all",
+];
+
+function isApiErrorResponse(data: unknown): data is ApiErrorResponse {
+  return typeof data === "object"
+    && data !== null
+    && "error" in data
+    && typeof (data as { error?: unknown }).error === "string";
+}
+
+function parseProposalId(value: string | undefined): number | null {
+  if (!value || !/^[1-9]\d*$/.test(value)) return null;
+  return Number(value);
+}
+
+function formatProposalStatus(status: AutomationProposalRecord["status"]): string {
+  switch (status) {
+    case "pending":
+      return C.yellow("[pending]");
+    case "approved":
+      return C.green("[approved]");
+    case "rejected":
+      return C.red("[rejected]");
+    case "applied":
+      return C.cyan("[applied]");
+    case "failed":
+      return C.red("[failed]");
+  }
+}
+
+function printIndentedBlock(title: string, content: string): void {
+  console.log(`  ${C.bold(title)}`);
+  for (const line of content.split(/\r?\n/)) {
+    console.log(`    ${line}`);
+  }
+  console.log();
+}
+
+function formatProposalPayload(payloadJson: string): string {
+  try {
+    return JSON.stringify(JSON.parse(payloadJson), null, 2);
+  } catch {
+    return payloadJson;
+  }
+}
+
+function showProposalUsage(): void {
+  console.log(C.dim("  Usage:"));
+  console.log(C.dim("    /proposals [pending|approved|rejected|applied|failed|all]"));
+  console.log(C.dim("    /proposals show <id>"));
+  console.log(C.dim("    /proposals approve <id> [note]"));
+  console.log(C.dim("    /proposals reject <id> [note]\n"));
+  rl.prompt();
+}
+
 function sendCancel(): void {
   stopThinking("user-cancel");
   debugLog("cancel-send", { requestId: activeRequestId, isStreaming });
@@ -852,6 +918,120 @@ function cmdAuto(): void {
   });
 }
 
+function cmdProposals(arg: string): void {
+  const trimmed = arg.trim();
+  if (!trimmed || PROPOSAL_LIST_FILTERS.includes(trimmed as ProposalListFilter)) {
+    const filter = (trimmed || "pending") as ProposalListFilter;
+    const query = filter === "all" ? "" : `?status=${encodeURIComponent(filter)}`;
+    apiGet(`/proposals${query}`, (data: AutomationProposalRecord[] | ApiErrorResponse) => {
+      if (isApiErrorResponse(data)) {
+        console.log(C.red(`  Error: ${data.error}\n`));
+        return;
+      }
+      if (!Array.isArray(data) || data.length === 0) {
+        const scope = filter === "all" ? "proposals" : `${filter} proposals`;
+        console.log(C.dim(`  No ${scope}.\n`));
+        return;
+      }
+
+      console.log();
+      for (const proposal of data) {
+        const source = proposal.sourceWorkflow ? ` • ${proposal.sourceWorkflow}` : "";
+        console.log(`  ${C.bold(`#${proposal.id}`)} ${formatProposalStatus(proposal.status)} ${C.dim(`${proposal.kind}/${proposal.action}`)}`);
+        console.log(`  ${proposal.title}`);
+        console.log(`  ${C.dim(proposal.summary)}`);
+        console.log(`  ${C.dim(`created ${proposal.createdAt}${source}`)}`);
+        console.log();
+      }
+      console.log(C.dim("  Use /proposals show <id> to inspect details or /proposals approve|reject <id>.\n"));
+    });
+    return;
+  }
+
+  const parts = trimmed.split(/\s+/);
+  const subcommand = parts[0];
+
+  if (subcommand === "show") {
+    const proposalId = parseProposalId(parts[1]);
+    if (proposalId === null) {
+      console.log(C.red("  Error: proposal ID must be a positive integer.\n"));
+      rl.prompt();
+      return;
+    }
+
+    apiGet(`/proposals/${proposalId}`, (data: AutomationProposalRecord | ApiErrorResponse) => {
+      if (isApiErrorResponse(data)) {
+        console.log(C.red(`  Error: ${data.error}\n`));
+        return;
+      }
+
+      const completedLabel = data.status === "failed"
+        ? "Failed at"
+        : data.status === "applied"
+          ? "Applied at"
+          : "Completed at";
+
+      console.log();
+      console.log(`  ${C.bold(`#${data.id}`)} ${formatProposalStatus(data.status)} ${C.dim(`${data.kind}/${data.action}`)}`);
+      console.log(`  ${C.bold(data.title)}`);
+      console.log(`  ${data.summary}`);
+      console.log(`  ${C.dim(`Created: ${data.createdAt}`)}`);
+      if (data.sourceWorkflow) {
+        console.log(`  ${C.dim(`Source workflow: ${data.sourceWorkflow}`)}`);
+      }
+      if (data.decidedAt) {
+        console.log(`  ${C.dim(`Decided at: ${data.decidedAt}`)}`);
+      }
+      if (data.completedAt) {
+        console.log(`  ${C.dim(`${completedLabel}: ${data.completedAt}`)}`);
+      }
+      console.log();
+
+      if (data.details) {
+        printIndentedBlock("Details", data.details);
+      }
+      if (data.payloadJson) {
+        printIndentedBlock("Payload JSON", formatProposalPayload(data.payloadJson));
+      }
+      if (data.decisionNote) {
+        printIndentedBlock("Decision note", data.decisionNote);
+      }
+      if (data.resultNote) {
+        printIndentedBlock("Result note", data.resultNote);
+      }
+    });
+    return;
+  }
+
+  if (subcommand === "approve" || subcommand === "reject") {
+    const proposalId = parseProposalId(parts[1]);
+    if (proposalId === null) {
+      console.log(C.red("  Error: proposal ID must be a positive integer.\n"));
+      rl.prompt();
+      return;
+    }
+
+    const decision: ProposalDecision = subcommand === "approve" ? "approved" : "rejected";
+    const note = parts.slice(2).join(" ").trim();
+    const body: { decision: ProposalDecision; note?: string } = { decision };
+    if (note) {
+      body.note = note;
+    }
+
+    apiPost(`/proposals/${proposalId}/decision`, body, (data: { ok?: boolean; status?: ProposalDecision } | ApiErrorResponse) => {
+      if (isApiErrorResponse(data)) {
+        console.log(C.red(`  Error: ${data.error}\n`));
+        return;
+      }
+      const verb = decision === "approved" ? "Approved" : "Rejected";
+      console.log(C.green(`  ✓ ${verb} automation proposal #${proposalId}.\n`));
+    });
+    return;
+  }
+
+  showProposalUsage();
+}
+
 function cmdHelp(): void {
   console.log();
   console.log(C.boldWhite("    COMMANDS"));
@@ -859,6 +1039,7 @@ function cmdHelp(): void {
   console.log(`    ${C.coral("/model")} ${C.dim("[name]")}        show or switch model`);
   console.log(`    ${C.coral("/auto")}                 toggle auto model routing`);
   console.log(`    ${C.coral("/memory")}               show stored memories`);
+  console.log(`    ${C.coral("/proposals")} ${C.dim("[status]")}   list or review staged automations`);
   console.log(`    ${C.coral("/skills")}               list installed skills`);
   console.log(`    ${C.coral("/workers")}              list active sessions`);
   console.log(`    ${C.coral("/copy")}                 copy last response`);
@@ -951,6 +1132,7 @@ setTimeout(() => {
     if (trimmed.startsWith("/model")) { cmdModel(trimmed.slice(6).trim()); return; }
     if (trimmed === "/auto") { cmdAuto(); return; }
     if (trimmed === "/memory") { cmdMemory(); return; }
+    if (trimmed.startsWith("/proposals")) { cmdProposals(trimmed.slice(10).trim()); return; }
     if (trimmed === "/skills") { cmdSkills(); return; }
     if (trimmed === "/help") { cmdHelp(); return; }
 

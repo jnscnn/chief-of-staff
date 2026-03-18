@@ -6,7 +6,14 @@ import { sendToOrchestrator, getWorkers, cancelCurrentMessage, getLastRouteResul
 import { sendPhoto } from "../telegram/bot.js";
 import { config, persistModel } from "../config.js";
 import { getRouterConfig, updateRouterConfig } from "../copilot/router.js";
-import { searchMemories } from "../store/db.js";
+import {
+  AUTOMATION_PROPOSAL_STATUSES,
+  decideAutomationProposal,
+  getAutomationProposal,
+  listAutomationProposals,
+  searchMemories,
+  type AutomationProposalStatus,
+} from "../store/db.js";
 import { listSkills, removeSkill } from "../copilot/skills.js";
 import { restartDaemon } from "../daemon.js";
 import { API_TOKEN_PATH, ensureMaxHome } from "../paths.js";
@@ -55,6 +62,18 @@ app.get("/status", (_req: Request, res: Response) => {
     })),
   });
 });
+
+function parseProposalId(value: string | undefined): number | null {
+  if (!value || !/^[1-9]\d*$/.test(value)) return null;
+  return Number(value);
+}
+
+function parseProposalStatus(value: unknown): AutomationProposalStatus | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  return AUTOMATION_PROPOSAL_STATUSES.includes(value as AutomationProposalStatus)
+    ? (value as AutomationProposalStatus)
+    : undefined;
+}
 
 // List worker sessions
 app.get("/sessions", (_req: Request, res: Response) => {
@@ -208,6 +227,73 @@ app.post("/auto", (req: Request, res: Response) => {
 app.get("/memory", (_req: Request, res: Response) => {
   const memories = searchMemories(undefined, undefined, 100);
   res.json(memories);
+});
+
+// List automation proposals
+app.get("/proposals", (req: Request, res: Response) => {
+  const rawStatus = Array.isArray(req.query.status) ? req.query.status[0] : req.query.status;
+  const status = parseProposalStatus(rawStatus);
+  if (rawStatus !== undefined && status === undefined) {
+    res.status(400).json({
+      error: `Invalid proposal status '${rawStatus}'. Expected one of: ${AUTOMATION_PROPOSAL_STATUSES.join(", ")}.`,
+    });
+    return;
+  }
+  res.json(listAutomationProposals(status, 50));
+});
+
+// Get one automation proposal
+app.get("/proposals/:id", (req: Request, res: Response) => {
+  const id = parseProposalId(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  if (id === null) {
+    res.status(400).json({ error: "Proposal ID must be a positive integer." });
+    return;
+  }
+
+  const proposal = getAutomationProposal(id);
+  if (!proposal) {
+    res.status(404).json({ error: `Automation proposal #${id} not found.` });
+    return;
+  }
+
+  res.json(proposal);
+});
+
+// Approve or reject an automation proposal
+app.post("/proposals/:id/decision", (req: Request, res: Response) => {
+  const id = parseProposalId(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  if (id === null) {
+    res.status(400).json({ error: "Proposal ID must be a positive integer." });
+    return;
+  }
+
+  const { decision, note } = req.body as { decision?: unknown; note?: unknown };
+  if (decision !== "approved" && decision !== "rejected") {
+    res.status(400).json({ error: "Decision must be 'approved' or 'rejected'." });
+    return;
+  }
+  if (note !== undefined && typeof note !== "string") {
+    res.status(400).json({ error: "Decision note must be a string when provided." });
+    return;
+  }
+
+  const proposal = getAutomationProposal(id);
+  if (!proposal) {
+    res.status(404).json({ error: `Automation proposal #${id} not found.` });
+    return;
+  }
+  if (proposal.status !== "pending") {
+    res.status(409).json({ error: `Automation proposal #${id} is already ${proposal.status}.` });
+    return;
+  }
+
+  const decided = decideAutomationProposal(id, decision, note);
+  if (!decided) {
+    res.status(409).json({ error: `Automation proposal #${id} could not be updated.` });
+    return;
+  }
+
+  res.json({ ok: true, proposalId: id, status: decision });
 });
 
 // List skills

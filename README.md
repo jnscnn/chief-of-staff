@@ -76,6 +76,9 @@ From Telegram or the TUI, just send natural language:
 |---------|-------------|
 | `/model [name]` | Show or switch the current model |
 | `/memory` | Show stored memories |
+| `/proposals [status]` | List staged automation proposals (`pending` by default) |
+| `/proposals show <id>` | Show full details for a staged automation proposal |
+| `/proposals approve\|reject <id> [note]` | Approve or reject a staged proposal from the TUI |
 | `/skills` | List installed skills |
 | `/workers` | List active worker sessions |
 | `/copy` | Copy last response to clipboard |
