@@ -49,6 +49,17 @@ This skill defines the review-first urgent email workflow used by the reference 
 11. If Jonas corrects a flagged or missed email, record the lesson with `record_inbox_triage_feedback` so future runs reflect his preferences.
 12. If the action should wait for Jonas's explicit approval, stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately.
 
+## Reporting contract
+
+- Use a stable user-facing shape:
+  - one-line summary
+  - `Flagged in Outlook`
+  - `Needs review`
+  - `Follow-up suggestions`
+- Only report something under `Flagged in Outlook` when an actual email flag mutation succeeded and was verified.
+- Todoist tasks, custom review proposals, or draft-reply suggestions belong under `Follow-up suggestions`, not under `Flagged in Outlook`.
+- When Jonas asks for inbox status, avoid proposal IDs, raw scores, or internal execution chatter unless he explicitly asks for queue/debug details.
+
 ## Guardrails
 
 - Never auto-flag in the default mode.

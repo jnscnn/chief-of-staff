@@ -35,6 +35,62 @@ type ProactiveNotifyFn = (text: string, channel?: "telegram" | "tui") => void;
 let proactiveNotifyFn: ProactiveNotifyFn | undefined;
 const permissionHandler = createPermissionHandler();
 
+type BackgroundNotificationContext = {
+  slug?: string;
+  workerName?: string;
+  userFacingWorkerCompletion?: boolean;
+};
+
+export function normalizeBackgroundNotification(
+  text: string,
+  context: BackgroundNotificationContext = {},
+): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+
+  const withoutWorkerLabels = trimmed
+    .replace(/\bworker\s+'[^']+'\s*/ig, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  const lower = withoutWorkerLabels.toLowerCase();
+  const progressOnly =
+    lower.includes("running in the background") && lower.includes("summarize the results");
+  const retryOnly = lower.startsWith("retrying with a lighter pass");
+  if (progressOnly || retryOnly) {
+    return undefined;
+  }
+
+  const workflowKey = context.slug ?? context.workerName ?? "";
+  const timeoutChatter =
+    lower.includes("timed out after") ||
+    lower.includes("worker timeout") ||
+    lower.includes("workertimeout=") ||
+    lower.includes("killed at exactly");
+  const infraChatter =
+    lower.includes("mcp startup") ||
+    lower.includes("mcp servers") ||
+    lower.includes("playwright/edge");
+
+  if ((timeoutChatter || infraChatter) && context.slug) {
+    if (workflowKey.includes("task-hygiene")) {
+      return "Task hygiene could not complete cleanly in the background. I'll retry later; ask me to debug it if you want the operational details.";
+    }
+    return "A background workflow could not complete cleanly. I'll retry later; ask me to debug it if you want the operational details.";
+  }
+
+  if ((timeoutChatter || infraChatter) && context.workerName) {
+    return context.userFacingWorkerCompletion
+      ? "A background task hit an internal issue. Ask me to debug it if you want the operational details."
+      : undefined;
+  }
+
+  if (timeoutChatter && !workflowKey) {
+    return undefined;
+  }
+
+  return withoutWorkerLabels.replace(/^Scheduled workflow '[^']+' completed:\s*/i, "");
+}
+
 export function setProactiveNotify(fn: ProactiveNotifyFn): void {
   proactiveNotifyFn = fn;
 }
@@ -104,7 +160,13 @@ export function feedBackgroundResult(workerName: string, result: string): void {
     { type: "background" },
     (_text, done) => {
       if (done && proactiveNotifyFn) {
-        proactiveNotifyFn(_text, channel);
+        const normalized = normalizeBackgroundNotification(_text, {
+          workerName,
+          userFacingWorkerCompletion: channel !== undefined,
+        });
+        if (normalized) {
+          proactiveNotifyFn(normalized, channel);
+        }
       }
     }
   );
@@ -118,7 +180,10 @@ export async function runScheduledWorkflow(slug: string, prompt: string): Promis
     { type: "background" },
     (text, done) => {
       if (done && proactiveNotifyFn) {
-        proactiveNotifyFn(`Scheduled workflow '${slug}' completed:\n\n${text}`);
+        const normalized = normalizeBackgroundNotification(text, { slug });
+        if (normalized) {
+          proactiveNotifyFn(normalized);
+        }
       }
     }
   );

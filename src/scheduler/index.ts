@@ -17,6 +17,10 @@ function buildInboxTriagePrompt(): string {
     "Consult stored inbox triage preferences and feedback before scoring. Use `list_inbox_triage_feedback` first, and fall back to `recall` when needed.",
     "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
     "For borderline or uncertain candidates that should be reviewed for missed flagging, stage a `custom` automation proposal with the specific message context and why it may deserve review.",
+    "Return a concise user-facing summary only. Use separate groups for `Flagged in Outlook`, `Needs review`, and `Follow-up suggestions`.",
+    "Only put items under `Flagged in Outlook` when an Outlook flag mutation actually succeeded and was verified.",
+    "Todoist or custom proposals belong under `Follow-up suggestions`; never describe them as auto-flagged emails.",
+    "Do not mention proposal IDs, raw scores, worker names, timeout budgets, or execution mechanics unless Jonas explicitly asks for queue/debug details.",
   ];
 
   if (chiefOfStaffProfile.inboxAutoFlagEnabled) {
@@ -65,6 +69,7 @@ function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
         "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
         "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
         "Use notes and workplace context when available.",
+        "If you hit internal runtime or tooling problems, do not send raw ops/debug chatter to Jonas. Either retry quietly or return a brief user-facing blocker without worker names, timeout details, MCP startup notes, or env-var instructions unless he explicitly asks to debug Max.",
       ].join(" "),
       scheduleKind: "interval",
       intervalMinutes: 360,
@@ -78,6 +83,7 @@ function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
         "Use the chief-of-staff profile defaults for notes, tasks, and drafting language.",
         "Look for upcoming meetings that need agendas, briefing notes, or supporting documents.",
         "Draft prep suggestions and highlight any missing material.",
+        "Return a concise user-facing summary only. Leave proposal IDs and internal execution details out unless Jonas asks for them.",
       ].join(" "),
       scheduleKind: "interval",
       intervalMinutes: 240,

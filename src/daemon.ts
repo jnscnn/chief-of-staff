@@ -15,6 +15,9 @@ function truncate(text: string, max = 200): string {
 
 async function main(): Promise<void> {
   console.log("[max] Starting Max daemon...");
+  if (process.env.MAX_RESTARTED === "1") {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
   if (config.selfEditEnabled) {
     console.log("[max] ⚠ Self-edit mode enabled — Max can modify his own source code");
   }
@@ -161,9 +164,11 @@ export async function restartDaemon(): Promise<void> {
 
   // Spawn a detached replacement process with the same args (include execArgv for tsx/loaders)
   const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+    cwd: process.cwd(),
     detached: true,
-    stdio: "inherit",
+    stdio: "ignore",
     env: { ...process.env, MAX_RESTARTED: "1" },
+    windowsHide: true,
   });
   child.unref();
 
