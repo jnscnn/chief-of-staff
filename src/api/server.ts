@@ -2,7 +2,13 @@ import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { readFileSync, writeFileSync, existsSync } from "fs";
 import { randomBytes } from "crypto";
-import { sendToOrchestrator, getWorkers, cancelCurrentMessage, getLastRouteResult } from "../copilot/orchestrator.js";
+import {
+  sendToOrchestrator,
+  getWorkers,
+  cancelCurrentMessage,
+  getLastRouteResult,
+  getLoadedMcpSnapshot,
+} from "../copilot/orchestrator.js";
 import { sendPhoto } from "../telegram/bot.js";
 import { config, persistModel } from "../config.js";
 import { getRouterConfig, updateRouterConfig } from "../copilot/router.js";
@@ -84,6 +90,16 @@ app.get("/sessions", (_req: Request, res: Response) => {
     lastOutput: w.lastOutput?.slice(0, 500),
   }));
   res.json(workers);
+});
+
+// List MCP servers loaded for the current session
+app.get("/mcp", (_req: Request, res: Response) => {
+  const snapshot = getLoadedMcpSnapshot();
+  res.json(snapshot ?? {
+    loadedAt: null,
+    count: 0,
+    servers: [],
+  });
 });
 
 // SSE stream for real-time responses

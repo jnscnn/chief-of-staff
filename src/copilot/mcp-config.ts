@@ -3,6 +3,27 @@ import { homedir } from "os";
 import { join } from "path";
 import type { MCPServerConfig } from "@github/copilot-sdk";
 
+export type McpTransportType = "stdio" | "http" | "unknown";
+export type McpToolFilter = string | string[] | Record<string, string | string[] | boolean>;
+
+export interface McpServerSnapshot {
+  name: string;
+  transport: McpTransportType;
+  command?: string;
+  url?: string;
+  args?: string[];
+  toolFilter?: McpToolFilter;
+  hasEnv: boolean;
+  hasHeaders: boolean;
+  copilotTokenAuth: boolean;
+}
+
+export interface McpRuntimeSnapshot {
+  loadedAt: string;
+  count: number;
+  servers: McpServerSnapshot[];
+}
+
 /**
  * Load MCP server configs from installed Copilot plugins plus ~/.copilot/mcp-config.json.
  * Installed plugin manifests provide defaults; the user config remains authoritative.
@@ -19,6 +40,219 @@ export function loadMcpConfig(): Record<string, MCPServerConfig> {
     ...mergedServers,
     ...readMcpServers(join(copilotDir, "mcp-config.json")),
   };
+}
+
+export function createMcpRuntimeSnapshot(
+  servers: Record<string, MCPServerConfig>,
+  loadedAt = new Date().toISOString(),
+): McpRuntimeSnapshot {
+  const snapshots = Object.entries(servers)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, config]) => sanitizeMcpServerConfig(name, config));
+
+  return {
+    loadedAt,
+    count: snapshots.length,
+    servers: snapshots,
+  };
+}
+
+function sanitizeMcpServerConfig(name: string, config: MCPServerConfig): McpServerSnapshot {
+  const record = config as unknown as Record<string, unknown>;
+  const records = getCandidateRecords(record);
+  const command = getFirstString(records, ["command"]);
+  const url = getFirstString(records, ["url", "serverUrl", "endpoint"]);
+  const args = sanitizeArgs(getFirstStringArray(records, ["args"]));
+  const toolFilter = getToolFilter(records);
+  const sanitizedCommand = command ? sanitizeCommand(command) : undefined;
+
+  return {
+    name,
+    transport: detectTransport(records, command, url),
+    ...(sanitizedCommand ? { command: sanitizedCommand } : {}),
+    ...(url ? { url: sanitizeUrl(url) } : {}),
+    ...(args && args.length > 0 ? { args } : {}),
+    ...(toolFilter ? { toolFilter } : {}),
+    hasEnv: hasConfiguredEntries(records, ["env"]),
+    hasHeaders: hasConfiguredEntries(records, ["headers"]),
+    copilotTokenAuth: getCopilotTokenAuth(records),
+  };
+}
+
+function getCandidateRecords(config: Record<string, unknown>): Record<string, unknown>[] {
+  const transport = config.transport;
+  return isPlainObject(transport) ? [transport, config] : [config];
+}
+
+function detectTransport(
+  records: Record<string, unknown>[],
+  command: string | undefined,
+  url: string | undefined,
+): McpTransportType {
+  const explicitTransport = getFirstString(records, ["type", "transportType", "transport"]);
+  if (explicitTransport === "stdio" || explicitTransport === "http") {
+    return explicitTransport;
+  }
+  if (url) return "http";
+  if (command) return "stdio";
+  return "unknown";
+}
+
+function getFirstString(records: Record<string, unknown>[], keys: string[]): string | undefined {
+  for (const record of records) {
+    for (const key of keys) {
+      const value = record[key];
+      if (typeof value === "string" && value.length > 0) {
+        return value;
+      }
+    }
+  }
+  return undefined;
+}
+
+function getFirstStringArray(records: Record<string, unknown>[], keys: string[]): string[] | undefined {
+  for (const record of records) {
+    for (const key of keys) {
+      const value = record[key];
+      if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
+        return value;
+      }
+    }
+  }
+  return undefined;
+}
+
+function hasConfiguredEntries(records: Record<string, unknown>[], keys: string[]): boolean {
+  for (const record of records) {
+    for (const key of keys) {
+      const value = record[key];
+      if (isPlainObject(value) && Object.keys(value).length > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function getToolFilter(records: Record<string, unknown>[]): McpToolFilter | undefined {
+  const candidates = ["toolFilter", "tool_filter", "tools", "allowedTools"];
+  for (const record of records) {
+    for (const key of candidates) {
+      const value = sanitizeToolFilter(record[key]);
+      if (value !== undefined) {
+        return value;
+      }
+    }
+  }
+  return undefined;
+}
+
+function sanitizeToolFilter(value: unknown): McpToolFilter | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
+    return value;
+  }
+  if (!isPlainObject(value)) {
+    return undefined;
+  }
+
+  const sanitized: Record<string, string | string[] | boolean> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "string" || typeof entry === "boolean") {
+      sanitized[key] = entry;
+      continue;
+    }
+    if (Array.isArray(entry) && entry.every((item) => typeof item === "string")) {
+      sanitized[key] = entry;
+    }
+  }
+
+  return Object.keys(sanitized).length > 0 ? sanitized : undefined;
+}
+
+function getCopilotTokenAuth(records: Record<string, unknown>[]): boolean {
+  const flagKeys = ["copilotTokenAuth", "copilot-token-auth", "copilot_token_auth"];
+  for (const record of records) {
+    for (const key of flagKeys) {
+      if (record[key] === true) {
+        return true;
+      }
+    }
+
+    const copilotTokenAuthentication = record.copilotTokenAuthentication;
+    if (isPlainObject(copilotTokenAuthentication) && Object.keys(copilotTokenAuthentication).length > 0) {
+      return true;
+    }
+
+    const authType = getFirstString([record], ["authType", "auth_type", "auth"]);
+    if (authType === "copilot-token") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeArgs(args: string[] | undefined): string[] | undefined {
+  if (!args || args.length === 0) {
+    return undefined;
+  }
+
+  return args.map((arg, index) => sanitizeArg(arg, index > 0 ? args[index - 1] : undefined));
+}
+
+function sanitizeCommand(command: string): string {
+  if (/^https?:\/\//iu.test(command)) {
+    return sanitizeUrl(command);
+  }
+
+  return sanitizeInlineSecretText(command);
+}
+
+function sanitizeArg(arg: string, previousArg: string | undefined): string {
+  if (previousArg && isSensitiveArgName(previousArg)) {
+    return "[redacted]";
+  }
+
+  const assignmentMatch = arg.match(/^(--?[^=]+)=(.*)$/u);
+  if (assignmentMatch && isSensitiveArgName(assignmentMatch[1])) {
+    return `${assignmentMatch[1]}=[redacted]`;
+  }
+
+  if (/^https?:\/\//iu.test(arg)) {
+    return sanitizeInlineSecretText(sanitizeUrl(arg));
+  }
+
+  return sanitizeInlineSecretText(arg);
+}
+
+function isSensitiveArgName(value: string): boolean {
+  const normalized = value.replace(/^-+/u, "");
+  return /(^|[-_])(auth|authorization|token|secret|password|passwd|api[-_]?key|bearer|cookie|session)([-_]|$)/iu.test(normalized);
+}
+
+function sanitizeInlineSecretText(value: string): string {
+  return value
+    .replace(/(Bearer\s+)\S+/giu, "$1[redacted]")
+    .replace(/("(?:(?:authorization|proxy-authorization)|x[-_]?api[-_]?key|api[-_]?key|apikey|cookie|set-cookie|session(?:-id)?|token|access_token|secret|password)"\s*:\s*")[^"]+(")/giu, "$1[redacted]$2")
+    .replace(/('(?:(?:authorization|proxy-authorization)|x[-_]?api[-_]?key|api[-_]?key|apikey|cookie|set-cookie|session(?:-id)?|token|access_token|secret|password)'\s*:\s*')[^']+(')/giu, "$1[redacted]$2")
+    .replace(/((?:authorization|proxy-authorization)\s*:\s*).+$/giu, "$1[redacted]")
+    .replace(/((?:x[-_]?api[-_]?key|api[-_]?key|apikey|cookie|set-cookie|session(?:-id)?)\s*:\s*).+$/giu, "$1[redacted]")
+    .replace(/((?:token|access_token|api[-_]?key|apikey|secret|password)=)[^&\s]+/giu, "$1[redacted]");
+}
+
+function sanitizeUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return value;
+  }
 }
 
 function listInstalledPluginConfigPaths(installedPluginsDir: string): string[] {

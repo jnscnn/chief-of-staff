@@ -2,7 +2,7 @@ import type { CopilotClient, CopilotSession } from "@github/copilot-sdk";
 import { createTools, type WorkerInfo } from "./tools.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { config, DEFAULT_MODEL } from "../config.js";
-import { loadMcpConfig } from "./mcp-config.js";
+import { createMcpRuntimeSnapshot, loadMcpConfig, type McpRuntimeSnapshot } from "./mcp-config.js";
 import { getSkillDirectories } from "./skills.js";
 import { resetClient } from "./client.js";
 import { logConversation, getState, setState, deleteState, getMemorySummary, getRecentConversation } from "../store/db.js";
@@ -47,9 +47,14 @@ let healthCheckTimer: ReturnType<typeof setInterval> | undefined;
 let currentSessionModel: string | undefined;
 let recentTiers: Tier[] = [];
 let lastRouteResult: RouteResult | undefined;
+let loadedMcpSnapshot: McpRuntimeSnapshot | undefined;
 
 export function getLastRouteResult(): RouteResult | undefined {
   return lastRouteResult;
+}
+
+export function getLoadedMcpSnapshot(): McpRuntimeSnapshot | undefined {
+  return loadedMcpSnapshot;
 }
 
 // Persistent orchestrator session
@@ -84,8 +89,9 @@ function getSessionConfig() {
     permissionHandler,
   });
   const mcpServers = loadMcpConfig();
+  const mcpSnapshot = createMcpRuntimeSnapshot(mcpServers);
   const skillDirectories = getSkillDirectories();
-  return { tools, mcpServers, skillDirectories };
+  return { tools, mcpServers, mcpSnapshot, skillDirectories };
 }
 
 /** Feed a background worker result into the orchestrator as a new turn. */
@@ -152,6 +158,7 @@ function startHealthCheck(): void {
         // Session may need recovery after client reset
         orchestratorSession = undefined;
         currentSessionModel = undefined;
+        loadedMcpSnapshot = undefined;
       }
     } catch (err) {
       console.error(`[max] Health check error:`, err instanceof Error ? err.message : err);
@@ -178,7 +185,7 @@ async function ensureOrchestratorSession(): Promise<CopilotSession> {
 /** Internal: actually create or resume a session (not concurrency-safe — use ensureOrchestratorSession). */
 async function createOrResumeSession(): Promise<CopilotSession> {
   const client = await ensureClient();
-  const { tools, mcpServers, skillDirectories } = getSessionConfig();
+  const { tools, mcpServers, mcpSnapshot, skillDirectories } = getSessionConfig();
   const memorySummary = getMemorySummary();
 
   const infiniteSessions = {
@@ -207,6 +214,7 @@ async function createOrResumeSession(): Promise<CopilotSession> {
       });
       console.log(`[max] Resumed orchestrator session successfully`);
       currentSessionModel = config.copilotModel;
+      loadedMcpSnapshot = mcpSnapshot;
       return session;
     } catch (err) {
       console.log(`[max] Could not resume session: ${err instanceof Error ? err.message : err}. Creating new.`);
@@ -233,6 +241,7 @@ async function createOrResumeSession(): Promise<CopilotSession> {
   // Persist the session ID for future restarts
   setState(ORCHESTRATOR_SESSION_KEY, session.sessionId);
   console.log(`[max] Created orchestrator session ${session.sessionId.slice(0, 8)}…`);
+  loadedMcpSnapshot = mcpSnapshot;
 
   // Recover conversation context if available (session was lost, not first run)
   const recentHistory = getRecentConversation(10);
@@ -253,7 +262,7 @@ async function createOrResumeSession(): Promise<CopilotSession> {
 
 export async function initOrchestrator(client: CopilotClient): Promise<void> {
   copilotClient = client;
-  const { mcpServers, skillDirectories } = getSessionConfig();
+  const { mcpSnapshot, skillDirectories } = getSessionConfig();
 
   // Validate configured model against available models
   try {
@@ -268,7 +277,7 @@ export async function initOrchestrator(client: CopilotClient): Promise<void> {
     console.log(`[max] Could not validate model (will use '${config.copilotModel}' as-is): ${err instanceof Error ? err.message : err}`);
   }
 
-  console.log(`[max] Loading ${Object.keys(mcpServers).length} MCP server(s): ${Object.keys(mcpServers).join(", ") || "(none)"}`);
+  console.log(`[max] Loading ${mcpSnapshot.count} MCP server(s): ${mcpSnapshot.servers.map((server) => server.name).join(", ") || "(none)"}`);
   console.log(`[max] Skill directories: ${skillDirectories.join(", ") || "(none)"}`);
   console.log(`[max] Persistent session mode — conversation history maintained by SDK`);
   startHealthCheck();
@@ -313,6 +322,7 @@ async function executeOnSession(prompt: string, callback: MessageCallback): Prom
       console.log(`[max] Session appears dead, will recreate: ${msg}`);
       orchestratorSession = undefined;
       currentSessionModel = undefined;
+      loadedMcpSnapshot = undefined;
       deleteState(ORCHESTRATOR_SESSION_KEY);
     }
     throw err;
@@ -343,6 +353,7 @@ async function processQueue(): Promise<void> {
         console.log(`[max] Auto: switching to ${routeResult.model} (${routeResult.overrideName || routeResult.tier})`);
         config.copilotModel = routeResult.model;
         orchestratorSession = undefined;
+        loadedMcpSnapshot = undefined;
         deleteState(ORCHESTRATOR_SESSION_KEY);
       }
       if (routeResult.tier) {

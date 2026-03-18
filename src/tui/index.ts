@@ -429,13 +429,19 @@ function showBanner(): void {
   console.log();
 }
 
-function showStatus(model?: string, skillCount?: number, routerInfo?: { enabled: boolean }): void {
+function showStatus(
+  model?: string,
+  skillCount?: number,
+  routerInfo?: { enabled: boolean },
+  mcpCount?: number,
+): void {
   const parts: string[] = [];
   if (model) parts.push(`${C.dim("model:")} ${C.cyan(model)}`);
   if (routerInfo?.enabled) {
     parts.push(C.cyan("⚡ auto"));
   }
   if (skillCount !== undefined) parts.push(`${C.dim("skills:")} ${C.cyan(String(skillCount))}`);
+  if (mcpCount !== undefined) parts.push(`${C.dim("mcp:")} ${C.cyan(String(mcpCount))}`);
   if (parts.length) console.log(`    ${parts.join("    ")}`);
   console.log();
   console.log(C.dim("    /help for commands · esc to cancel"));
@@ -445,16 +451,18 @@ function showStatus(model?: string, skillCount?: number, routerInfo?: { enabled:
 function fetchStartupInfo(): void {
   let model = "unknown";
   let skillCount = 0;
+  let mcpCount = 0;
   let routerInfo: { enabled: boolean } | undefined;
   let done = 0;
   const check = () => {
     done++;
-    if (done === 3) showStatus(model, skillCount, routerInfo);
+    if (done === 4) showStatus(model, skillCount, routerInfo, mcpCount);
   };
 
   apiGetSilent("/model", (data: any) => { model = data?.model || "unknown"; check(); });
   apiGetSilent("/skills", (data: any) => { skillCount = Array.isArray(data) ? data.length : 0; check(); });
   apiGetSilent("/auto", (data: any) => { if (data) routerInfo = { enabled: Boolean(data.enabled) }; check(); });
+  apiGetSilent("/mcp", (data: any) => { mcpCount = typeof data?.count === "number" ? data.count : 0; check(); });
 }
 
 // ── SSE connection ────────────────────────────────────────
@@ -712,6 +720,23 @@ function apiDelete(path: string, cb: (data: any) => void): void {
 type ApiErrorResponse = { error: string };
 type ProposalDecision = "approved" | "rejected";
 type ProposalListFilter = AutomationProposalRecord["status"] | "all";
+type McpToolFilterValue = string | string[] | Record<string, string | string[] | boolean>;
+type McpServerResponse = {
+  name: string;
+  transport: string;
+  command?: string;
+  url?: string;
+  args?: string[];
+  toolFilter?: McpToolFilterValue;
+  hasEnv: boolean;
+  hasHeaders: boolean;
+  copilotTokenAuth: boolean;
+};
+type McpSnapshotResponse = {
+  loadedAt: string | null;
+  count: number;
+  servers: McpServerResponse[];
+};
 
 const PROPOSAL_LIST_FILTERS: ProposalListFilter[] = [
   "pending",
@@ -907,6 +932,75 @@ function cmdSkills(): void {
   });
 }
 
+function formatMcpToolFilter(toolFilter: McpToolFilterValue | undefined): string | undefined {
+  if (toolFilter === undefined) {
+    return undefined;
+  }
+  if (typeof toolFilter === "string") {
+    return toolFilter;
+  }
+  if (Array.isArray(toolFilter)) {
+    return toolFilter.join(", ");
+  }
+
+  return Object.entries(toolFilter)
+    .map(([key, value]) => {
+      if (Array.isArray(value)) {
+        return `${key}=[${value.join(", ")}]`;
+      }
+      return `${key}=${String(value)}`;
+    })
+    .join(", ");
+}
+
+function cmdMcp(): void {
+  apiGet("/mcp", (data: McpSnapshotResponse | ApiErrorResponse) => {
+    if (isApiErrorResponse(data)) {
+      console.log(C.red(`  Error: ${data.error}\n`));
+      return;
+    }
+
+    if (!data.servers || data.servers.length === 0) {
+      console.log(C.dim("  No MCP servers loaded.\n"));
+      return;
+    }
+
+    console.log();
+    console.log(`  ${C.dim("MCP servers:")} ${C.cyan(String(data.count))}`);
+    if (data.loadedAt) {
+      console.log(`  ${C.dim(`Loaded at: ${data.loadedAt}`)}`);
+    }
+    console.log();
+
+    for (const server of data.servers) {
+      const endpoint = server.transport === "http"
+        ? server.url
+        : server.command;
+      const flags: string[] = [];
+      if (server.hasEnv) flags.push("env");
+      if (server.hasHeaders) flags.push("headers");
+      if (server.copilotTokenAuth) flags.push("copilot-token-auth");
+
+      console.log(`  ${C.bold(server.name)} ${C.dim("·")} ${C.cyan(server.transport)}`);
+      if (endpoint) {
+        const label = server.transport === "http" ? "url" : "command";
+        console.log(`    ${C.dim(`${label}:`)} ${endpoint}`);
+      }
+      if (server.args && server.args.length > 0) {
+        console.log(`    ${C.dim("args:")} ${server.args.join(" ")}`);
+      }
+      const toolFilter = formatMcpToolFilter(server.toolFilter);
+      if (toolFilter) {
+        console.log(`    ${C.dim("tool filter:")} ${toolFilter}`);
+      }
+      if (flags.length > 0) {
+        console.log(`    ${C.dim("flags:")} ${flags.join(", ")}`);
+      }
+      console.log();
+    }
+  });
+}
+
 function cmdAuto(): void {
   apiGetSilent("/auto", (data: any) => {
     if (!data) { rl.prompt(); return; }
@@ -1041,6 +1135,7 @@ function cmdHelp(): void {
   console.log(`    ${C.coral("/memory")}               show stored memories`);
   console.log(`    ${C.coral("/proposals")} ${C.dim("[status]")}   list or review staged automations`);
   console.log(`    ${C.coral("/skills")}               list installed skills`);
+  console.log(`    ${C.coral("/mcp")}                  show loaded MCP servers`);
   console.log(`    ${C.coral("/workers")}              list active sessions`);
   console.log(`    ${C.coral("/copy")}                 copy last response`);
   console.log(`    ${C.coral("/status")}               daemon health check`);
@@ -1134,6 +1229,7 @@ setTimeout(() => {
     if (trimmed === "/memory") { cmdMemory(); return; }
     if (trimmed.startsWith("/proposals")) { cmdProposals(trimmed.slice(10).trim()); return; }
     if (trimmed === "/skills") { cmdSkills(); return; }
+    if (trimmed === "/mcp") { cmdMcp(); return; }
     if (trimmed === "/help") { cmdHelp(); return; }
 
     if (trimmed === "/status") {
