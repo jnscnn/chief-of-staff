@@ -21,6 +21,7 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_PRIMARY_LANGUAGE: z.string().optional(),
   CHIEF_OF_STAFF_SECONDARY_LANGUAGE: z.string().optional(),
   CHIEF_OF_STAFF_VAULT_HINT: z.string().optional(),
+  CHIEF_OF_STAFF_INBOX_AUTO_FLAG: z.string().optional(),
 });
 
 const raw = configSchema.parse(process.env);
@@ -32,6 +33,14 @@ function parseList(value: string | undefined, fallback: string[]): string[] {
     .filter(Boolean);
 
   return parsed && parsed.length > 0 ? parsed : fallback;
+}
+
+function parseBooleanFlag(value: string | undefined, key: string, fallback = false): boolean {
+  if (value === undefined) return fallback;
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  throw new Error(`${key} must be one of: true, false, 1, 0, yes, no, on, off. Got: "${value}"`);
 }
 
 const parsedUserId = raw.AUTHORIZED_USER_ID
@@ -50,6 +59,11 @@ const DEFAULT_WORKER_TIMEOUT_MS = 600_000; // 10 minutes
 const parsedWorkerTimeout = raw.WORKER_TIMEOUT
   ? Number(raw.WORKER_TIMEOUT)
   : DEFAULT_WORKER_TIMEOUT_MS;
+const parsedInboxAutoFlag = parseBooleanFlag(
+  raw.CHIEF_OF_STAFF_INBOX_AUTO_FLAG,
+  "CHIEF_OF_STAFF_INBOX_AUTO_FLAG",
+  false,
+);
 
 if (!Number.isInteger(parsedWorkerTimeout) || parsedWorkerTimeout <= 0) {
   throw new Error(`WORKER_TIMEOUT must be a positive integer (ms), got: "${raw.WORKER_TIMEOUT}"`);
@@ -69,6 +83,7 @@ export const chiefOfStaffProfile = {
   primaryLanguage: raw.CHIEF_OF_STAFF_PRIMARY_LANGUAGE || "German",
   secondaryLanguage: raw.CHIEF_OF_STAFF_SECONDARY_LANGUAGE || "English",
   vaultHint: raw.CHIEF_OF_STAFF_VAULT_HINT || "G:\\My Drive\\2 Work\\Obsidian\\jc-microsoft",
+  inboxAutoFlagEnabled: parsedInboxAutoFlag,
 } as const;
 
 let _copilotModel = raw.COPILOT_MODEL || DEFAULT_MODEL;

@@ -98,6 +98,16 @@ These categories should **never** be auto-flagged. Normally ignore them unless t
 | CC / copied-thread context | Default to `review-needed`. Only auto-flag if the user is explicitly named as owner / approver **and** total score is at least 11. |
 | Broad fallback only | Never auto-flag without corroboration from another pass or strong candidate facts. |
 
+### Calibration memory
+
+Consult stored inbox-triage preferences / feedback before scoring. Use those memories to sharpen ranking and review judgment, for example:
+
+- lowering the priority of `Cc`-only mail even further unless ownership is explicit
+- boosting specific senders, stakeholders, or business contexts Jonas consistently treats as important
+- recognizing repeat false positives or false negatives from prior reviews
+
+These adjustments should influence ranking and review attention, but they must **not** override hard disqualifiers or bypass the strict auto-flag gate.
+
 ## Thresholds and outcomes
 
 Use total score to sort candidates, but apply the strict auto-flag gate before any automatic action.

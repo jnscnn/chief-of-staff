@@ -58,6 +58,32 @@ function formatAutomationProposalSummary(proposal: {
   return `• #${proposal.id} [${proposal.status}] ${proposal.kind}/${proposal.action}${source}\n  ${proposal.title}\n  ${proposal.summary}\n  created: ${proposal.createdAt}`;
 }
 
+const INBOX_TRIAGE_MEMORY_TAG = "[inbox-triage]";
+
+function formatInboxTriageFeedbackMemory(args: {
+  kind: "preference" | "false_positive" | "false_negative";
+  learning: string;
+  messageContext?: string;
+  reason?: string;
+}): string {
+  const parts = [
+    `${INBOX_TRIAGE_MEMORY_TAG}[${args.kind}]`,
+    args.learning.trim(),
+  ];
+  if (args.messageContext?.trim()) {
+    parts.push(`Context: ${args.messageContext.trim()}`);
+  }
+  if (args.reason?.trim()) {
+    parts.push(`Reason: ${args.reason.trim()}`);
+  }
+  return parts.join(" ");
+}
+
+function getInboxTriageFeedback(limit = 10) {
+  return searchMemories("inbox-triage", "preference", limit)
+    .filter((memory) => memory.content.includes(INBOX_TRIAGE_MEMORY_TAG));
+}
+
 const BLOCKED_WORKER_DIRS = [
   ".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud",
   ".kube", ".docker", ".npmrc", ".pypirc",
@@ -748,6 +774,50 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       handler: async (args) => {
         const id = addMemory(args.category, args.content, args.source || "user");
         return `Remembered (#${id}, ${args.category}): "${args.content}"`;
+      },
+    }),
+
+    defineTool("record_inbox_triage_feedback", {
+      description:
+        "Persist a correction or durable preference for inbox triage. " +
+        "Use when Jonas says an email should have been flagged, should not have been flagged, " +
+        "or explains a stable rule like how to treat CC vs TO, executives, customers, or sender types.",
+      parameters: z.object({
+        kind: z.enum(["preference", "false_positive", "false_negative"])
+          .describe("preference for durable heuristics, false_positive for wrongly flagged mail, false_negative for missed mail"),
+        learning: z.string().describe("The durable lesson Max should apply in future inbox triage runs"),
+        message_context: z.string().optional().describe("Optional sender/subject/time context for the corrected email"),
+        reason: z.string().optional().describe("Why the previous triage outcome was wrong"),
+        source: z.enum(["user", "auto"]).optional().describe("'user' for direct corrections, 'auto' for distilled patterns"),
+      }),
+      handler: async (args) => {
+        const content = formatInboxTriageFeedbackMemory({
+          kind: args.kind,
+          learning: args.learning,
+          messageContext: args.message_context,
+          reason: args.reason,
+        });
+        const id = addMemory("preference", content, args.source || "user");
+        return `Inbox triage feedback recorded (#${id}): ${content}`;
+      },
+    }),
+
+    defineTool("list_inbox_triage_feedback", {
+      description:
+        "List stored inbox-triage preferences and correction history. " +
+        "Use before triage runs and when the user wants to review or calibrate how Max thinks about email priority.",
+      parameters: z.object({
+        limit: z.number().int().min(1).max(20).optional().describe("How many feedback entries to return (default 10)"),
+      }),
+      handler: async (args) => {
+        const results = getInboxTriageFeedback(args.limit || 10);
+        if (results.length === 0) {
+          return "No inbox-triage feedback has been recorded yet.";
+        }
+        const lines = results.map(
+          (memory) => `• #${memory.id} ${memory.content} (${memory.source}, ${memory.created_at})`,
+        );
+        return `Inbox triage feedback:\n${lines.join("\n")}`;
       },
     }),
 

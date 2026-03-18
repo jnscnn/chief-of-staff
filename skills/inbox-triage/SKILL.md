@@ -15,7 +15,7 @@ Use this skill when Jonas asks to:
 ## Modes
 
 - `review_only` is the default. It never auto-flags.
-- `auto_flag_strict` is opt-in only. Use it only when Jonas explicitly asks for flagging or confirms an automatic mode.
+- `auto_flag_strict` is opt-in only. Use it only when Jonas explicitly asks for flagging, confirms an automatic mode, or the chief-of-staff profile says background inbox auto-flagging is enabled.
 
 ## Execution shapes
 
@@ -34,17 +34,20 @@ This skill defines the review-first urgent email workflow used by the reference 
 ## Procedure
 
 1. Determine the mode first.
-2. Determine the execution shape.
-3. Discover candidates using multiple WorkIQ passes. Do not rely on one vague prompt.
-4. Normalize the candidate set with sender, subject, received time, why it was selected, and any Outlook deeplink.
-5. Score conservatively.
-6. In `review_only`, stop before any UI action and return:
+2. Before scoring, consult stored inbox-triage corrections with `list_inbox_triage_feedback` (and `recall` if needed) so Jonas's preferences shape the run.
+3. Determine the execution shape.
+4. Discover candidates using multiple WorkIQ passes. Do not rely on one vague prompt.
+5. Normalize the candidate set with sender, subject, received time, why it was selected, and any Outlook deeplink.
+6. Score conservatively.
+7. In `review_only`, stop before any UI action and return:
    - review-needed
    - already flagged / skipped
    - ignored / disqualified when useful
-7. In `auto_flag_strict`, only act on candidates that pass the strict gate and can be verified after the fact.
-8. If verification is inconclusive, downgrade the item back to `review-needed`.
-9. If the action should wait for Jonas's explicit approval, stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately.
+8. In `auto_flag_strict`, only act on candidates that pass the strict gate and can be verified after the fact.
+9. If verification is inconclusive, downgrade the item back to `review-needed`.
+10. For borderline or uncertain misses, stage a `custom` automation proposal so Jonas can review likely misses later.
+11. If Jonas corrects a flagged or missed email, record the lesson with `record_inbox_triage_feedback` so future runs reflect his preferences.
+12. If the action should wait for Jonas's explicit approval, stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately.
 
 ## Guardrails
 
@@ -52,6 +55,7 @@ This skill defines the review-first urgent email workflow used by the reference 
 - Never use unread state, folder placement, or meeting timing alone as justification for flagging.
 - Borderline, CC-context, older-folder, or inconclusive items belong in `review-needed`.
 - If Jonas asks for a broad or risky mail action, keep it in review-first mode unless permission policy and user intent are both explicit.
+- Stored inbox-triage feedback should sharpen the ranking and candidate review set, but it must not bypass hard disqualifiers or the strict auto-flag gate.
 
 ## Follow-on actions
 

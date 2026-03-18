@@ -6,66 +6,85 @@ import {
   type ScheduledWorkflowRecord,
   type ScheduledWorkflowSeed,
 } from "../store/db.js";
+import { chiefOfStaffProfile } from "../config.js";
 
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt">) => void | Promise<void>;
 
-const DEFAULT_WORKFLOWS: ScheduledWorkflowSeed[] = [
-  {
-    slug: "daily-briefing",
-    description: "Prepare a morning chief-of-staff briefing across mail, meetings, tasks, and notes.",
-    prompt: [
-      "Run the daily briefing using the `briefings` skill.",
-      "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
-      "Use WorkIQ / M365 for email, calendar, and document context if available.",
-      "Use Todoist for task hygiene, QMD for notes, and OneDrive / SharePoint context when available.",
-      "Summarize urgent items, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
-      "Keep any side effects behind the current permission policy.",
-    ].join(" "),
-    scheduleKind: "daily",
-    hour: 8,
-    minute: 0,
-    enabled: true,
-  },
-  {
-    slug: "inbox-triage",
-    description: "Review new inbox activity and highlight follow-up candidates.",
-    prompt: [
-      "Run inbox triage using the `inbox-triage` skill.",
-      "Use the chief-of-staff profile defaults for task routing and vault context.",
-      "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
-      "Do not mutate remote systems unless the permission policy allows it.",
-    ].join(" "),
-    scheduleKind: "interval",
-    intervalMinutes: 180,
-    enabled: false,
-  },
-  {
-    slug: "task-hygiene",
-    description: "Review Todoist structure, stale tasks, and follow-up drift.",
-    prompt: [
-      "Run task hygiene using the `followup-ops` and `notes-and-scaffolding` skills.",
-      "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
-      "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
-      "Use notes and workplace context when available.",
-    ].join(" "),
-    scheduleKind: "interval",
-    intervalMinutes: 360,
-    enabled: false,
-  },
-  {
-    slug: "meeting-prep-scan",
-    description: "Look ahead for upcoming meetings that need preparation.",
-    prompt: [
-      "Run the meeting-prep scan using the `chief-of-staff` and `followup-ops` skills.",
-      "Use the chief-of-staff profile defaults for notes, tasks, and drafting language.",
-      "Look for upcoming meetings that need agendas, briefing notes, or supporting documents.",
-      "Draft prep suggestions and highlight any missing material.",
-    ].join(" "),
-    scheduleKind: "interval",
-    intervalMinutes: 240,
-    enabled: false,
-  },
-];
+function buildInboxTriagePrompt(): string {
+  const lines = [
+    "Run inbox triage using the `inbox-triage` skill.",
+    "Use the chief-of-staff profile defaults for task routing and vault context.",
+    "Consult stored inbox triage preferences and feedback before scoring. Use `list_inbox_triage_feedback` first, and fall back to `recall` when needed.",
+    "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
+    "For borderline or uncertain candidates that should be reviewed for missed flagging, stage a `custom` automation proposal with the specific message context and why it may deserve review.",
+  ];
+
+  if (chiefOfStaffProfile.inboxAutoFlagEnabled) {
+    lines.push(
+      "Jonas has explicitly enabled background inbox auto-flagging. Run in `auto_flag_strict` mode for candidates that pass the strict gate, verify every flag mutation after the fact, and never bypass the strict gate or hard disqualifiers.",
+    );
+  } else {
+    lines.push("Stay in `review_only` mode unless Jonas explicitly opts into automatic flagging.");
+  }
+
+  lines.push("Do not mutate remote systems unless the permission policy allows it.");
+  return lines.join(" ");
+}
+
+function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
+  return [
+    {
+      slug: "daily-briefing",
+      description: "Prepare a morning chief-of-staff briefing across mail, meetings, tasks, and notes.",
+      prompt: [
+        "Run the daily briefing using the `briefings` skill.",
+        "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
+        "Use WorkIQ / M365 for email, calendar, and document context if available.",
+        "Use Todoist for task hygiene, QMD for notes, and OneDrive / SharePoint context when available.",
+        "Summarize urgent items, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
+        "Keep any side effects behind the current permission policy.",
+      ].join(" "),
+      scheduleKind: "daily",
+      hour: 8,
+      minute: 0,
+      enabled: true,
+    },
+    {
+      slug: "inbox-triage",
+      description: "Review new inbox activity and highlight follow-up candidates.",
+      prompt: buildInboxTriagePrompt(),
+      scheduleKind: "interval",
+      intervalMinutes: 180,
+      enabled: false,
+    },
+    {
+      slug: "task-hygiene",
+      description: "Review Todoist structure, stale tasks, and follow-up drift.",
+      prompt: [
+        "Run task hygiene using the `followup-ops` and `notes-and-scaffolding` skills.",
+        "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
+        "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
+        "Use notes and workplace context when available.",
+      ].join(" "),
+      scheduleKind: "interval",
+      intervalMinutes: 360,
+      enabled: false,
+    },
+    {
+      slug: "meeting-prep-scan",
+      description: "Look ahead for upcoming meetings that need preparation.",
+      prompt: [
+        "Run the meeting-prep scan using the `chief-of-staff` and `followup-ops` skills.",
+        "Use the chief-of-staff profile defaults for notes, tasks, and drafting language.",
+        "Look for upcoming meetings that need agendas, briefing notes, or supporting documents.",
+        "Draft prep suggestions and highlight any missing material.",
+      ].join(" "),
+      scheduleKind: "interval",
+      intervalMinutes: 240,
+      enabled: false,
+    },
+  ];
+}
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const runningWorkflows = new Set<string>();
@@ -153,7 +172,7 @@ export function refreshChiefOfStaffScheduler(): void {
 
 export function startChiefOfStaffScheduler(trigger: WorkflowTrigger): void {
   triggerWorkflow = trigger;
-  seedScheduledWorkflows(DEFAULT_WORKFLOWS);
+  seedScheduledWorkflows(buildDefaultWorkflows());
   refreshChiefOfStaffScheduler();
 }
 
