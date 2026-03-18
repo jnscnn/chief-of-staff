@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineTool, type CopilotClient, type CopilotSession, type PermissionHandler, type Tool } from "@github/copilot-sdk";
+import { defineTool, type CopilotClient, type CopilotSession, type MCPServerConfig, type PermissionHandler, type Tool } from "@github/copilot-sdk";
 import {
   AUTOMATION_PROPOSAL_KINDS,
   AUTOMATION_PROPOSAL_STATUSES,
@@ -113,6 +113,8 @@ export interface ToolDeps {
   workers: Map<string, WorkerInfo>;
   onWorkerComplete: (name: string, result: string) => void;
   permissionHandler: PermissionHandler;
+  mcpServers: Record<string, MCPServerConfig>;
+  skillDirectories: string[];
 }
 
 export function createTools(deps: ToolDeps): Tool<any>[] {
@@ -151,6 +153,8 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           configDir: SESSIONS_DIR,
           workingDirectory: args.working_dir,
           onPermissionRequest: deps.permissionHandler,
+          mcpServers: deps.mcpServers,
+          skillDirectories: deps.skillDirectories,
         });
 
         const worker: WorkerInfo = {

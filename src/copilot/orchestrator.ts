@@ -138,15 +138,17 @@ export function getCurrentSourceChannel(): "telegram" | "tui" | undefined {
 }
 
 function getSessionConfig() {
+  const mcpServers = loadMcpConfig();
+  const mcpSnapshot = createMcpRuntimeSnapshot(mcpServers);
+  const skillDirectories = getSkillDirectories();
   const tools = createTools({
     client: copilotClient!,
     workers,
     onWorkerComplete: feedBackgroundResult,
     permissionHandler,
+    mcpServers,
+    skillDirectories,
   });
-  const mcpServers = loadMcpConfig();
-  const mcpSnapshot = createMcpRuntimeSnapshot(mcpServers);
-  const skillDirectories = getSkillDirectories();
   return { tools, mcpServers, mcpSnapshot, skillDirectories };
 }
 
