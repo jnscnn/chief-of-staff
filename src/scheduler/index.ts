@@ -69,6 +69,8 @@ function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
         "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
         "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
         "Use notes and workplace context when available.",
+        "If Todoist, QMD, or other supporting systems are unavailable, still summarize the highest-confidence work signals you can verify, but describe Todoist edits or follow-up actions as recommendations unless you actually staged proposals in this run.",
+        "Never say you staged, queued, applied, or closed tasks unless the corresponding automation proposal or mutation call succeeded in this run. If nothing was staged, say you can stage it on request.",
         "If you hit internal runtime or tooling problems, do not send raw ops/debug chatter to Jonas. Either retry quietly or return a brief user-facing blocker without worker names, timeout details, MCP startup notes, or env-var instructions unless he explicitly asks to debug Max.",
       ].join(" "),
       scheduleKind: "interval",
