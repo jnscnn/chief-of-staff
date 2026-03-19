@@ -34,12 +34,13 @@ function buildInboxTriagePrompt(): string {
 
   if (chiefOfStaffProfile.inboxAutoFlagEnabled) {
     lines.push(
-      "Jonas has explicitly enabled background inbox auto-flagging. Run in `auto_flag_strict` mode for candidates that pass the strict gate, verify every flag mutation after the fact, and never bypass the strict gate or hard disqualifiers.",
+      "Jonas has explicitly enabled background inbox auto-flagging. Run in `auto_flag_strict` mode only to identify candidates that pass the strict gate, stage `email` automation proposals for them, and never bypass the strict gate or hard disqualifiers.",
     );
   } else {
     lines.push("Stay in `review_only` mode unless Jonas explicitly opts into automatic flagging.");
   }
 
+  lines.push("Do not apply Outlook flags directly from this background run. Return proposal-ready candidate/action plans for any email mutation instead.");
   lines.push("Do not mutate remote systems unless the permission policy allows it.");
   return lines.join(" ");
 }

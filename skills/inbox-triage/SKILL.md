@@ -47,11 +47,12 @@ This skill defines the review-first urgent email workflow used by the reference 
    - follow-up suggestions
    - already flagged / skipped
    - ignored / disqualified when useful
-9. In `auto_flag_strict`, only act on candidates that pass the strict gate and can be verified after the fact.
-10. If verification is inconclusive, downgrade the item back to `review-needed`.
-11. For borderline or uncertain misses, stage a `custom` automation proposal so Jonas can review likely misses later.
-12. If Jonas corrects a flagged or missed email, record the lesson with `record_inbox_triage_feedback` so future runs reflect his preferences.
-13. If the action should wait for Jonas's explicit approval, stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately.
+9. In `auto_flag_strict`, only advance candidates that pass the strict gate and can be verified after the fact.
+10. Do not mutate Outlook directly from triage. Stage `email` automation proposals for any strict-gate flag candidate, then wait for Jonas to approve the proposal before any Outlook mutation happens.
+11. If verification is inconclusive, downgrade the item back to `review-needed`.
+12. For borderline or uncertain misses, stage a `custom` automation proposal so Jonas can review likely misses later.
+13. If Jonas corrects a flagged or missed email, record the lesson with `record_inbox_triage_feedback` so future runs reflect his preferences.
+14. Stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately unless Jonas is explicitly approving an already-staged proposal in the current turn.
 
 ## Reporting contract
 
@@ -71,6 +72,7 @@ This skill defines the review-first urgent email workflow used by the reference 
 ## Guardrails
 
 - Never auto-flag in the default mode.
+- Never apply Outlook mutations directly from inbox triage. Even in `auto_flag_strict`, stage an `email` automation proposal first and wait for explicit approval before any flagging happens.
 - Never use unread state, folder placement, or meeting timing alone as justification for flagging.
 - Borderline, CC-context, older-folder, or inconclusive items belong in `review-needed`.
 - Direct-delivery mail with a concrete next step should outrank otherwise similar `Cc` or FYI traffic, but direct delivery alone does not bypass the strict gate.
