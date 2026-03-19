@@ -1,7 +1,7 @@
 import { Bot, type Context } from "grammy";
 import { config, persistModel } from "../config.js";
 import { sendToOrchestrator, cancelCurrentMessage, getWorkers, getLastRouteResult } from "../copilot/orchestrator.js";
-import { chunkMessage, toTelegramMarkdown } from "./formatter.js";
+import { formatTelegramMessage } from "./formatter.js";
 import { searchMemories } from "../store/db.js";
 import { listSkills } from "../copilot/skills.js";
 import { restartDaemon } from "../daemon.js";
@@ -141,38 +141,27 @@ export function createBot(): Bot {
           stopTyping();
           // Send final message — use chunking for long responses, reply-quote original
           void (async () => {
-            // Append model indicator
             const routeResult = getLastRouteResult();
-            let indicatorSuffix = "";
-            if (routeResult) {
-              indicatorSuffix = routeResult.routerMode === "auto"
-                ? `\n\n_⚡ auto · ${routeResult.model}_`
-                : `\n\n_${routeResult.model}_`;
-            }
-            const formatted = toTelegramMarkdown(text) + indicatorSuffix;
-            const chunks = chunkMessage(formatted);
-            const fallbackText = routeResult
-              ? text + (routeResult.routerMode === "auto"
-                  ? `\n\n⚡ auto · ${routeResult.model}`
-                  : `\n\n${routeResult.model}`)
-              : text;
-            const fallbackChunks = chunkMessage(fallbackText);
-            const sendChunk = async (chunk: string, fallback: string, isFirst: boolean) => {
+            const footer = routeResult
+              ? (routeResult.routerMode === "auto" ? `⚡ auto · ${routeResult.model}` : routeResult.model)
+              : undefined;
+            const chunks = formatTelegramMessage(text, footer);
+            const sendChunk = async (chunk: { formatted: string; fallback: string }, isFirst: boolean) => {
               const opts = isFirst
-                ? { parse_mode: "MarkdownV2" as const, reply_parameters: replyParams }
-                : { parse_mode: "MarkdownV2" as const };
-              await ctx.reply(chunk, opts).catch(
-                () => ctx.reply(fallback, isFirst ? { reply_parameters: replyParams } : {})
+                ? { parse_mode: "HTML" as const, reply_parameters: replyParams }
+                : { parse_mode: "HTML" as const };
+              await ctx.reply(chunk.formatted, opts).catch(
+                () => ctx.reply(chunk.fallback, isFirst ? { reply_parameters: replyParams } : {})
               );
             };
             try {
               for (let i = 0; i < chunks.length; i++) {
-                await sendChunk(chunks[i], fallbackChunks[i] ?? chunks[i], i === 0);
+                await sendChunk(chunks[i], i === 0);
               }
             } catch {
               try {
-                for (let i = 0; i < fallbackChunks.length; i++) {
-                  await ctx.reply(fallbackChunks[i], i === 0 ? { reply_parameters: replyParams } : {});
+                for (let i = 0; i < chunks.length; i++) {
+                  await ctx.reply(chunks[i].fallback, i === 0 ? { reply_parameters: replyParams } : {});
                 }
               } catch {
                 // Nothing more we can do
@@ -212,15 +201,13 @@ export async function stopBot(): Promise<void> {
 /** Send an unsolicited message to the authorized user (for background task completions). */
 export async function sendProactiveMessage(text: string): Promise<void> {
   if (!bot || config.authorizedUserId === undefined) return;
-  const formatted = toTelegramMarkdown(text);
-  const chunks = chunkMessage(formatted);
-  const fallbackChunks = chunkMessage(text);
+  const chunks = formatTelegramMessage(text);
   for (let i = 0; i < chunks.length; i++) {
     try {
-      await bot.api.sendMessage(config.authorizedUserId, chunks[i], { parse_mode: "MarkdownV2" });
+      await bot.api.sendMessage(config.authorizedUserId, chunks[i].formatted, { parse_mode: "HTML" });
     } catch {
       try {
-        await bot.api.sendMessage(config.authorizedUserId, fallbackChunks[i] ?? chunks[i]);
+        await bot.api.sendMessage(config.authorizedUserId, chunks[i].fallback);
       } catch {
         // Bot may not be connected yet
       }
