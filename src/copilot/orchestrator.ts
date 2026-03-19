@@ -23,6 +23,11 @@ export type MessageSource =
   | { type: "background" };
 
 export type MessageCallback = (text: string, done: boolean) => void;
+export interface CurrentMessageContext {
+  prompt: string;
+  sourceType: MessageSource["type"];
+  sourceChannel?: "telegram" | "tui";
+}
 
 type LogFn = (direction: "in" | "out", source: string, text: string) => void;
 let logMessage: LogFn = () => {};
@@ -123,6 +128,7 @@ let sessionCreatePromise: Promise<CopilotSession> | undefined;
 type QueuedMessage = {
   prompt: string;
   callback: MessageCallback;
+  sourceType: MessageSource["type"];
   sourceChannel?: "telegram" | "tui";
   resolve: (value: string) => void;
   reject: (err: unknown) => void;
@@ -132,10 +138,15 @@ let processing = false;
 let currentCallback: MessageCallback | undefined;
 /** The channel currently being processed — tools use this to tag new workers. */
 let currentSourceChannel: "telegram" | "tui" | undefined;
+let currentMessageContext: CurrentMessageContext | undefined;
 
 /** Get the channel that originated the message currently being processed. */
 export function getCurrentSourceChannel(): "telegram" | "tui" | undefined {
   return currentSourceChannel;
+}
+
+export function getCurrentMessageContext(): CurrentMessageContext | undefined {
+  return currentMessageContext;
 }
 
 function getSessionConfig() {
@@ -151,6 +162,7 @@ function getSessionConfig() {
     mcpServers,
     allMcpServers,
     skillDirectories,
+    getCurrentMessageContext: () => currentMessageContext,
   });
   return { tools, mcpServers, mcpSnapshot, skillDirectories };
 }
@@ -418,6 +430,11 @@ async function processQueue(): Promise<void> {
   while (messageQueue.length > 0) {
     const item = messageQueue.shift()!;
     currentSourceChannel = item.sourceChannel;
+    currentMessageContext = {
+      prompt: item.prompt,
+      sourceType: item.sourceType,
+      sourceChannel: item.sourceChannel,
+    };
     try {
       // Route the model before executing
       const routeResult = await resolveModel(item.prompt, currentSessionModel || config.copilotModel, recentTiers, copilotClient);
@@ -440,6 +457,7 @@ async function processQueue(): Promise<void> {
       item.reject(err);
     }
     currentSourceChannel = undefined;
+    currentMessageContext = undefined;
   }
 
   processing = false;
@@ -480,7 +498,7 @@ export async function sendToOrchestrator(
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       try {
         const finalContent = await new Promise<string>((resolve, reject) => {
-          messageQueue.push({ prompt: taggedPrompt, callback, sourceChannel, resolve, reject });
+          messageQueue.push({ prompt: taggedPrompt, callback, sourceType: source.type, sourceChannel, resolve, reject });
           processQueue();
         });
         // Deliver response to user FIRST, then log best-effort

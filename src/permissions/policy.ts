@@ -1,11 +1,17 @@
 import type { PermissionHandler, PermissionRequest, PermissionRequestResult } from "@github/copilot-sdk";
 import {
   PERMISSION_KINDS,
+  PERMISSION_RULE_MODES,
+  deletePermissionRule,
+  deleteState,
+  getDb,
+  getState,
   listPermissionEvents,
   listPermissionRules,
   logPermissionEvent,
   type PermissionKind,
   type PermissionRuleMode,
+  setState,
   upsertPermissionRule,
 } from "../store/db.js";
 
@@ -111,6 +117,78 @@ export interface EffectivePermissionRule {
   mode: PermissionRuleMode;
   source: "default" | "override";
   note?: string;
+  temporary?: boolean;
+  expiresAt?: string;
+}
+
+interface TemporaryPermissionGrantState {
+  previousMode: PermissionRuleMode | null;
+  previousNote: string | null;
+  expiresAt: string;
+}
+
+const TEMP_PERMISSION_STATE_PREFIX = "temporary_permission_rule:";
+const MAX_TEMP_PERMISSION_TTL_MS = 60 * 60 * 1000;
+
+function getTemporaryPermissionStateKey(kind: PermissionKind): string {
+  return `${TEMP_PERMISSION_STATE_PREFIX}${kind}`;
+}
+
+function parseTemporaryPermissionGrantState(value: string | undefined): TemporaryPermissionGrantState | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed = JSON.parse(value) as Partial<TemporaryPermissionGrantState>;
+    const previousMode = parsed.previousMode;
+    if (previousMode !== null && previousMode !== undefined && !PERMISSION_RULE_MODES.includes(previousMode)) {
+      return undefined;
+    }
+    if (typeof parsed.expiresAt !== "string" || Number.isNaN(Date.parse(parsed.expiresAt))) {
+      return undefined;
+    }
+    return {
+      previousMode: previousMode ?? null,
+      previousNote: typeof parsed.previousNote === "string" ? parsed.previousNote : null,
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function readTemporaryPermissionGrant(kind: PermissionKind): TemporaryPermissionGrantState | undefined {
+  const key = getTemporaryPermissionStateKey(kind);
+  const rawState = getState(key);
+  const parsed = parseTemporaryPermissionGrantState(rawState);
+  if (!parsed && rawState !== undefined) {
+    deletePermissionRule(kind);
+    deleteState(key);
+  }
+  return parsed;
+}
+
+function restorePermissionRuleFromGrant(kind: PermissionKind, grant: TemporaryPermissionGrantState): void {
+  if (grant.previousMode) {
+    upsertPermissionRule(kind, grant.previousMode, grant.previousNote ?? undefined);
+  } else {
+    deletePermissionRule(kind);
+  }
+  deleteState(getTemporaryPermissionStateKey(kind));
+}
+
+function syncTemporaryPermissionGrant(kind: PermissionKind): TemporaryPermissionGrantState | undefined {
+  const grant = readTemporaryPermissionGrant(kind);
+  if (!grant) {
+    const override = listPermissionRules().find((rule) => rule.kind === kind);
+    if (kind === "write" && override && override.mode !== "deny") {
+      deletePermissionRule(kind);
+    }
+    return undefined;
+  }
+  if (Date.parse(grant.expiresAt) <= Date.now()) {
+    restorePermissionRuleFromGrant(kind, grant);
+    return undefined;
+  }
+  return grant;
 }
 
 function collectStrings(value: unknown, sink: string[]): void {
@@ -176,6 +254,7 @@ function summarizeRequest(request: PermissionRequest): string {
 }
 
 function getRuleMode(kind: PermissionKind): PermissionRuleMode {
+  syncTemporaryPermissionGrant(kind);
   const override = listPermissionRules().find((rule) => rule.kind === kind);
   return override?.mode ?? DEFAULT_RULES[kind];
 }
@@ -213,18 +292,23 @@ function deniedResult(mode: PermissionRuleMode): PermissionRequestResult {
 }
 
 export function getEffectivePermissionRules(): EffectivePermissionRule[] {
+  const temporaryGrants = new Map(
+    PERMISSION_KINDS.map((kind) => [kind, syncTemporaryPermissionGrant(kind)]),
+  );
   const overrides = new Map(
     listPermissionRules().map((rule) => [rule.kind, rule]),
   );
 
   return PERMISSION_KINDS.map((kind) => {
     const override = overrides.get(kind);
+    const temporaryGrant = temporaryGrants.get(kind);
     if (override) {
       return {
         kind,
         mode: override.mode,
         source: "override" as const,
         ...(override.note ? { note: override.note } : {}),
+        ...(temporaryGrant ? { temporary: true, expiresAt: temporaryGrant.expiresAt } : {}),
       };
     }
     return {
@@ -236,7 +320,42 @@ export function getEffectivePermissionRules(): EffectivePermissionRule[] {
 }
 
 export function setPermissionRule(kind: PermissionKind, mode: PermissionRuleMode, note?: string): void {
-  upsertPermissionRule(kind, mode, note);
+  const db = getDb();
+  db.transaction(() => {
+    deleteState(getTemporaryPermissionStateKey(kind));
+    upsertPermissionRule(kind, mode, note);
+  })();
+}
+
+export function grantTemporaryPermissionRule(
+  kind: PermissionKind,
+  mode: PermissionRuleMode,
+  ttlMs: number,
+  note?: string,
+): string {
+  const boundedTtl = Math.min(Math.max(ttlMs, 60_000), MAX_TEMP_PERMISSION_TTL_MS);
+  const activeGrant = syncTemporaryPermissionGrant(kind);
+  const currentOverride = listPermissionRules().find((rule) => rule.kind === kind);
+  const previousMode = activeGrant
+    ? activeGrant.previousMode
+    : currentOverride?.mode ?? null;
+  const previousNote = activeGrant
+    ? activeGrant.previousNote
+    : currentOverride?.note ?? null;
+  const expiresAt = new Date(Date.now() + boundedTtl).toISOString();
+
+  const persistGrant = {
+    previousMode,
+    previousNote,
+    expiresAt,
+  } satisfies TemporaryPermissionGrantState;
+  const db = getDb();
+  db.transaction(() => {
+    upsertPermissionRule(kind, mode, note);
+    setState(getTemporaryPermissionStateKey(kind), JSON.stringify(persistGrant));
+  })();
+
+  return expiresAt;
 }
 
 export function getRecentPermissionEvents(limit = 20) {

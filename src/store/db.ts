@@ -356,6 +356,11 @@ export function upsertPermissionRule(kind: PermissionKind, mode: PermissionRuleM
   `).run(kind, mode, note ?? null);
 }
 
+export function deletePermissionRule(kind: PermissionKind): void {
+  const db = getDb();
+  db.prepare(`DELETE FROM permission_rules WHERE kind = ?`).run(kind);
+}
+
 export function logPermissionEvent(event: {
   kind: PermissionKind;
   sessionId: string;

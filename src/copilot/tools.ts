@@ -27,7 +27,7 @@ import { selectMaxSessionMcpServers } from "./mcp-config.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
 import { primeAcceptedWorkIqSession } from "./workiq.js";
-import { getEffectivePermissionRules, getRecentPermissionEvents, setPermissionRule } from "../permissions/policy.js";
+import { getEffectivePermissionRules, getRecentPermissionEvents, grantTemporaryPermissionRule, setPermissionRule } from "../permissions/policy.js";
 import { refreshChiefOfStaffScheduler } from "../scheduler/index.js";
 
 function isTimeoutError(err: unknown): boolean {
@@ -106,6 +106,16 @@ const PERMISSION_RULE_ORDER: Record<(typeof PERMISSION_RULE_MODES)[number], numb
   heuristic: 1,
   allow: 2,
 };
+const DEFAULT_WRITE_GRANT_MINUTES = 15;
+const MAX_WRITE_GRANT_MINUTES = 60;
+const WRITE_GRANT_CONFIRMATION_PATTERNS = [
+  /^\s*(?:bitte\s+)?write\s+freigeben[.!]*\s*$/iu,
+  /^\s*(?:bitte\s+)?schreib(?:rechte|zugriff)?\s+freigeben[.!]*\s*$/iu,
+  /^\s*(?:bitte\s+)?schreiben\s+erlauben[.!]*\s*$/iu,
+  /^\s*(?:please\s+)?allow\s+write(?:\s+(?:access|permission))?[.!]*\s*$/iu,
+  /^\s*(?:please\s+)?enable\s+write(?:\s+(?:access|permission))?[.!]*\s*$/iu,
+  /^\s*(?:please\s+)?unlock\s+write(?:\s+(?:access|permission))?[.!]*\s*$/iu,
+] as const;
 
 export interface WorkerInfo {
   name: string;
@@ -131,6 +141,16 @@ export interface ToolDeps {
   mcpServers: Record<string, MCPServerConfig>;
   allMcpServers: Record<string, MCPServerConfig>;
   skillDirectories: string[];
+  getCurrentMessageContext?: () => { prompt: string; sourceType: "telegram" | "tui" | "background" } | undefined;
+}
+
+function stripSourceTag(prompt: string): string {
+  return prompt.replace(/^\[via [^\]]+\]\s*/iu, "").trim();
+}
+
+function isExplicitWriteGrant(prompt: string): boolean {
+  const normalized = stripSourceTag(prompt);
+  return WRITE_GRANT_CONFIRMATION_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
 function buildMcpServerKey(servers: Record<string, MCPServerConfig>): string {
@@ -788,10 +808,46 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         const rules = getEffectivePermissionRules();
         const lines = rules.map((rule) => {
           const source = rule.source === "override" ? "override" : "default";
-          const note = rule.note ? ` — ${rule.note}` : "";
-          return `• ${rule.kind}: ${rule.mode} (${source})${note}`;
+          const extras: string[] = [];
+          if (rule.temporary && rule.expiresAt) {
+            extras.push(`temporary until ${new Date(rule.expiresAt).toLocaleTimeString()}`);
+          }
+          if (rule.note) {
+            extras.push(rule.note);
+          }
+          const detail = extras.length > 0 ? ` — ${extras.join(" — ")}` : "";
+          return `• ${rule.kind}: ${rule.mode} (${source})${detail}`;
         });
         return `Permission rules:\n${lines.join("\n")}\n\nModes:\n• allow — always approve\n• deny — always block\n• heuristic — allow only when the request looks read-only / low-risk`;
+      },
+    }),
+
+    defineTool("grant_temporary_write_access", {
+      description:
+        "Grant temporary write access only when Jonas explicitly confirms it in the current user message " +
+        "(for example: 'write freigeben' or 'allow write'). Use this immediately before document/file edits, " +
+        "then restore write to deny when the work is done.",
+      parameters: z.object({
+        minutes: z.number().int().min(1).max(MAX_WRITE_GRANT_MINUTES).optional().describe(
+          `How long the temporary write window should stay open (default ${DEFAULT_WRITE_GRANT_MINUTES}, max ${MAX_WRITE_GRANT_MINUTES})`
+        ),
+        note: z.string().optional().describe("Optional audit note explaining why the temporary write window exists"),
+      }),
+      handler: async (args) => {
+        const context = deps.getCurrentMessageContext?.();
+        if (!context || context.sourceType === "background") {
+          return "Blocked: temporary write access can only be granted while responding to an explicit user message. Ask Jonas to reply exactly `write freigeben` or `allow write`.";
+        }
+
+        const prompt = stripSourceTag(context.prompt);
+        if (!isExplicitWriteGrant(prompt)) {
+          return "Blocked: temporary write access requires an explicit confirmation in the current message. Ask Jonas to reply exactly `write freigeben` or `allow write`.";
+        }
+
+        const minutes = args.minutes ?? DEFAULT_WRITE_GRANT_MINUTES;
+        const note = args.note?.trim() || `Temporary write access approved from explicit ${context.sourceType} message: ${prompt}`;
+        const expiresAt = grantTemporaryPermissionRule("write", "allow", minutes * 60_000, note);
+        return `Temporary write access granted for ${minutes} minute(s), until ${new Date(expiresAt).toLocaleTimeString()}. Do the document work now, then restore \`write\` to \`deny\` with \`set_permission_rule\` when finished. If you forget, it will expire automatically.`;
       },
     }),
 
@@ -806,6 +862,9 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       }),
       handler: async (args) => {
         const current = getEffectivePermissionRules().find((rule) => rule.kind === args.kind)?.mode ?? "deny";
+        if (args.kind === "write" && args.mode !== "deny") {
+          return "Blocked: `set_permission_rule` can only tighten `write` back to `deny`. Use `grant_temporary_write_access` only when Jonas explicitly replies `write freigeben` or `allow write` in the current turn.";
+        }
         if (PERMISSION_RULE_ORDER[args.mode] > PERMISSION_RULE_ORDER[current]) {
           return `Blocked: Max can tighten permission rules from inside the model, but cannot relax ${args.kind} from ${current} to ${args.mode} without an external confirmation flow. Current rule unchanged.`;
         }
