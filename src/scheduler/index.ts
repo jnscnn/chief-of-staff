@@ -15,6 +15,7 @@ function buildInboxTriagePrompt(): string {
     "Run inbox triage using the `inbox-triage` skill.",
     "Use the chief-of-staff profile defaults for task routing and vault context.",
     "Consult stored inbox triage preferences and feedback before scoring. Use `list_inbox_triage_feedback` first, and fall back to `recall` when needed.",
+    "Start with WorkIQ-backed semantic triage. If WorkIQ is unavailable, low-confidence, or you need folder-complete Outlook coverage, use `delegate_followup_email_review` instead of guessing from partial inbox context.",
     "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
     "Anything addressed directly to Jonas with a concrete next step should rank above otherwise similar CC or FYI mail.",
     "Separate true inbox urgency from work that should be captured as a Todoist follow-up and from CC-only watchlist items.",

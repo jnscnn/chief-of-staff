@@ -17,11 +17,11 @@ import {
   searchMemories,
   setScheduledWorkflowEnabled,
 } from "../store/db.js";
-import { readdirSync, readFileSync, statSync } from "fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join, sep, resolve } from "path";
 import { homedir } from "os";
 import { listSkills, createSkill, removeSkill } from "./skills.js";
-import { config, persistModel } from "../config.js";
+import { chiefOfStaffProfile, config, persistModel } from "../config.js";
 import { SESSIONS_DIR } from "../paths.js";
 import { selectMaxSessionMcpServers } from "./mcp-config.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
@@ -92,6 +92,9 @@ const BLOCKED_WORKER_DIRS = [
 ];
 
 const MAX_CONCURRENT_WORKERS = 5;
+const reservedWorkerNames = new Set<string>();
+const FOLLOWUP_EMAIL_REVIEW_MODES = ["review_only", "auto_flag_strict"] as const;
+const FOLLOWUP_EMAIL_EXECUTION_SHAPES = ["semantic_triage", "folder_exhaustive"] as const;
 const WORKER_BROWSER_POLICY = [
   "Execution policy:",
   "- When browser or website interaction is needed, use the Playwright MCP server headlessly.",
@@ -158,6 +161,188 @@ async function createManagedWorkerSession(
   };
 }
 
+function validateWorkerDirectory(workingDir: string): { ok: true; resolvedDir: string } | { ok: false; message: string } {
+  const home = homedir();
+  const resolvedDir = resolve(workingDir);
+  for (const blocked of BLOCKED_WORKER_DIRS) {
+    const blockedPath = join(home, blocked);
+    if (resolvedDir === blockedPath || resolvedDir.startsWith(blockedPath + sep)) {
+      return {
+        ok: false,
+        message: `Refused: '${workingDir}' is a sensitive directory. Workers cannot operate in ${blocked}.`,
+      };
+    }
+  }
+  return { ok: true, resolvedDir };
+}
+
+function nextWorkerName(workers: Map<string, WorkerInfo>, preferred: string): string {
+  if (!workers.has(preferred) && !reservedWorkerNames.has(preferred)) return preferred;
+  let suffix = 2;
+  while (workers.has(`${preferred}-${suffix}`) || reservedWorkerNames.has(`${preferred}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${preferred}-${suffix}`;
+}
+
+function reserveNextWorkerName(workers: Map<string, WorkerInfo>, preferred: string): string {
+  const name = nextWorkerName(workers, preferred);
+  reservedWorkerNames.add(name);
+  return name;
+}
+
+async function spawnWorkerSession(
+  deps: ToolDeps,
+  args: {
+    name: string;
+    workingDir: string;
+    initialPrompt?: string;
+    skipWorkIqPrime?: boolean;
+    nameReserved?: boolean;
+  },
+): Promise<string> {
+  const alreadyReserved = args.nameReserved === true;
+
+  if ((deps.workers.has(args.name) || reservedWorkerNames.has(args.name)) && !alreadyReserved) {
+    return `Worker '${args.name}' already exists. Use send_to_worker to interact with it.`;
+  }
+
+  const validatedDir = validateWorkerDirectory(args.workingDir);
+  if (!validatedDir.ok) {
+    if (alreadyReserved) {
+      reservedWorkerNames.delete(args.name);
+    }
+    return validatedDir.message;
+  }
+
+  const activeReservations = deps.workers.size + reservedWorkerNames.size - (alreadyReserved ? 1 : 0);
+  if (activeReservations >= MAX_CONCURRENT_WORKERS) {
+    if (alreadyReserved) {
+      reservedWorkerNames.delete(args.name);
+    }
+    const names = Array.from(deps.workers.keys()).join(", ");
+    return `Worker limit reached (${MAX_CONCURRENT_WORKERS}). Active: ${names}. Kill a session first.`;
+  }
+
+  if (!alreadyReserved) {
+    reservedWorkerNames.add(args.name);
+  }
+
+  try {
+    if (!args.skipWorkIqPrime) {
+      await primeAcceptedWorkIqSession(deps.client, { reason: `worker-create:${args.name}` });
+    }
+
+    const { session, mcpServerKey } = await createManagedWorkerSession(
+      deps,
+      validatedDir.resolvedDir,
+      args.initialPrompt,
+    );
+
+    const worker: WorkerInfo = {
+      name: args.name,
+      session,
+      workingDir: validatedDir.resolvedDir,
+      status: "idle",
+      originChannel: getCurrentSourceChannel(),
+      mcpServerKey,
+    };
+    deps.workers.set(args.name, worker);
+    reservedWorkerNames.delete(args.name);
+
+    const db = getDb();
+    db.prepare(
+      `INSERT OR REPLACE INTO worker_sessions (name, copilot_session_id, working_dir, status)
+       VALUES (?, ?, ?, 'idle')`
+    ).run(args.name, session.sessionId, validatedDir.resolvedDir);
+
+    if (!args.initialPrompt) {
+      return `Worker '${args.name}' created in ${validatedDir.resolvedDir}. Use send_to_worker to send it prompts.`;
+    }
+
+    worker.status = "running";
+    worker.startedAt = Date.now();
+    db.prepare(
+      `UPDATE worker_sessions SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE name = ?`
+    ).run(args.name);
+
+    const timeoutMs = config.workerTimeoutMs;
+    session.sendAndWait({
+      prompt: `Working directory: ${validatedDir.resolvedDir}\n\n${WORKER_BROWSER_POLICY}\n\n${args.initialPrompt}`,
+    }, timeoutMs).then((result) => {
+      worker.lastOutput = result?.data?.content || "No response";
+      deps.onWorkerComplete(args.name, worker.lastOutput);
+    }).catch((err) => {
+      const errMsg = formatWorkerError(args.name, worker.startedAt!, timeoutMs, err);
+      worker.lastOutput = errMsg;
+      deps.onWorkerComplete(args.name, errMsg);
+    }).finally(() => {
+      session.destroy().catch(() => {});
+      deps.workers.delete(args.name);
+      getDb().prepare(`DELETE FROM worker_sessions WHERE name = ?`).run(args.name);
+    });
+
+    return `Worker '${args.name}' created in ${validatedDir.resolvedDir}. Task dispatched — I'll notify you when it's done.`;
+  } catch (err) {
+    reservedWorkerNames.delete(args.name);
+    const message = err instanceof Error ? err.message : String(err);
+    return `Failed to create worker '${args.name}': ${message}`;
+  }
+}
+
+function resolveFollowupAgentRoot(): { ok: true; resolvedDir: string } | { ok: false; message: string } {
+  const configuredRoot = chiefOfStaffProfile.followupAgentRoot.trim();
+  const resolvedDir = resolve(configuredRoot);
+  const requiredPaths = [
+    resolvedDir,
+    join(resolvedDir, "SKILL.md"),
+    join(resolvedDir, "references", "EMAIL_REVIEW_RUBRIC.md"),
+    join(resolvedDir, "references", "EMAIL_REVIEW_EXECUTION_MODEL.md"),
+    join(resolvedDir, "tools", "email-review-runner"),
+  ];
+
+  const missing = requiredPaths.filter((candidate) => !existsSync(candidate));
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      message:
+        `Followup-agent root '${resolvedDir}' is unavailable or incomplete. ` +
+        `Set CHIEF_OF_STAFF_FOLLOWUP_AGENT_ROOT in ~/.max/.env to a repo that contains SKILL.md, references/, and tools/email-review-runner/.`,
+    };
+  }
+
+  return { ok: true, resolvedDir };
+}
+
+function buildFollowupEmailReviewPrompt(args: {
+  request: string;
+  mode: (typeof FOLLOWUP_EMAIL_REVIEW_MODES)[number];
+  executionShape: (typeof FOLLOWUP_EMAIL_EXECUTION_SHAPES)[number];
+}): string {
+  const executionHint = args.executionShape === "folder_exhaustive"
+    ? "Use the local tools/email-review-runner backend for folder-complete Outlook coverage."
+    : "Start with semantic WorkIQ-style triage if it is healthy in this repo, but fall back to the local execution model if Outlook coverage is thin.";
+
+  return [
+    "You are acting as Max's Outlook fallback backend inside the local followup-agent repo.",
+    "Read these files before acting:",
+    "- SKILL.md §8 (Urgent Email Review)",
+    "- references/EMAIL_REVIEW_RUBRIC.md",
+    "- references/EMAIL_REVIEW_EXECUTION_MODEL.md",
+    `Requested mode: ${args.mode}.`,
+    `Requested execution shape: ${args.executionShape}.`,
+    executionHint,
+    "Safety requirements:",
+    "- Keep this delegated run review-first by default.",
+    "- Do not mutate Outlook directly from this worker.",
+    "- If you find strict flag candidates, return a concrete candidate/action plan Max can stage as email automation proposals.",
+    "- Use headless browser tooling only; never use live desktop/device control.",
+    "User request:",
+    args.request,
+    "Return a concise grouped report and include any machine-readable candidate/action plan that would help Max stage follow-up email proposals.",
+  ].join("\n");
+}
+
 export function createTools(deps: ToolDeps): Tool<any>[] {
   return [
     defineTool("create_worker_session", {
@@ -170,79 +355,44 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         working_dir: z.string().describe("Absolute path to the directory to work in"),
         initial_prompt: z.string().optional().describe("Optional initial prompt to send to the worker"),
       }),
+      handler: async (args) => spawnWorkerSession(deps, {
+        name: args.name,
+        workingDir: args.working_dir,
+        initialPrompt: args.initial_prompt,
+      }),
+    }),
+
+    defineTool("delegate_followup_email_review", {
+      description:
+        "Launch a background Outlook-review worker in the local followup-agent repo. " +
+        "Use when WorkIQ is unavailable, low-confidence, or Jonas wants exhaustive folder coverage in Outlook. " +
+        "This path stays review-first and should return candidate plans instead of mutating Outlook directly.",
+      parameters: z.object({
+        request: z.string().describe("Concrete inbox review request or Outlook scope to investigate"),
+        mode: z.enum(FOLLOWUP_EMAIL_REVIEW_MODES).optional().describe("review_only by default; auto_flag_strict only changes the candidate thresholding"),
+        execution_shape: z.enum(FOLLOWUP_EMAIL_EXECUTION_SHAPES).optional().describe("semantic_triage for fast recent review, folder_exhaustive for named folders or backlog coverage"),
+        worker_name: z.string().optional().describe("Optional worker name override"),
+      }),
       handler: async (args) => {
-        if (deps.workers.has(args.name)) {
-          return `Worker '${args.name}' already exists. Use send_to_worker to interact with it.`;
+        const followupRoot = resolveFollowupAgentRoot();
+        if (!followupRoot.ok) {
+          return followupRoot.message;
         }
 
-        const home = homedir();
-        const resolvedDir = resolve(args.working_dir);
-        for (const blocked of BLOCKED_WORKER_DIRS) {
-          const blockedPath = join(home, blocked);
-          if (resolvedDir === blockedPath || resolvedDir.startsWith(blockedPath + sep)) {
-            return `Refused: '${args.working_dir}' is a sensitive directory. Workers cannot operate in ${blocked}.`;
-          }
-        }
+        const workerName = reserveNextWorkerName(deps.workers, args.worker_name?.trim() || "followup-email-review");
+        const prompt = buildFollowupEmailReviewPrompt({
+          request: args.request,
+          mode: args.mode || "review_only",
+          executionShape: args.execution_shape || "semantic_triage",
+        });
 
-        if (deps.workers.size >= MAX_CONCURRENT_WORKERS) {
-          const names = Array.from(deps.workers.keys()).join(", ");
-          return `Worker limit reached (${MAX_CONCURRENT_WORKERS}). Active: ${names}. Kill a session first.`;
-        }
-
-        await primeAcceptedWorkIqSession(deps.client, { reason: `worker-create:${args.name}` });
-
-        const { session, mcpServerKey } = await createManagedWorkerSession(
-          deps,
-          args.working_dir,
-          args.initial_prompt,
-        );
-
-        const worker: WorkerInfo = {
-          name: args.name,
-          session,
-          workingDir: args.working_dir,
-          status: "idle",
-          originChannel: getCurrentSourceChannel(),
-          mcpServerKey,
-        };
-        deps.workers.set(args.name, worker);
-
-        // Persist to SQLite
-        const db = getDb();
-        db.prepare(
-          `INSERT OR REPLACE INTO worker_sessions (name, copilot_session_id, working_dir, status)
-           VALUES (?, ?, ?, 'idle')`
-        ).run(args.name, session.sessionId, args.working_dir);
-
-        if (args.initial_prompt) {
-          worker.status = "running";
-          worker.startedAt = Date.now();
-          db.prepare(
-            `UPDATE worker_sessions SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE name = ?`
-          ).run(args.name);
-
-          const timeoutMs = config.workerTimeoutMs;
-          // Non-blocking: dispatch work and return immediately
-          session.sendAndWait({
-            prompt: `Working directory: ${args.working_dir}\n\n${WORKER_BROWSER_POLICY}\n\n${args.initial_prompt}`,
-          }, timeoutMs).then((result) => {
-            worker.lastOutput = result?.data?.content || "No response";
-            deps.onWorkerComplete(args.name, worker.lastOutput);
-          }).catch((err) => {
-            const errMsg = formatWorkerError(args.name, worker.startedAt!, timeoutMs, err);
-            worker.lastOutput = errMsg;
-            deps.onWorkerComplete(args.name, errMsg);
-          }).finally(() => {
-            // Auto-destroy background workers after completion to free memory (~400MB per worker)
-            session.destroy().catch(() => {});
-            deps.workers.delete(args.name);
-            getDb().prepare(`DELETE FROM worker_sessions WHERE name = ?`).run(args.name);
-          });
-
-          return `Worker '${args.name}' created in ${args.working_dir}. Task dispatched — I'll notify you when it's done.`;
-        }
-
-        return `Worker '${args.name}' created in ${args.working_dir}. Use send_to_worker to send it prompts.`;
+        return spawnWorkerSession(deps, {
+          name: workerName,
+          workingDir: followupRoot.resolvedDir,
+          initialPrompt: prompt,
+          skipWorkIqPrime: true,
+          nameReserved: true,
+        });
       },
     }),
 
@@ -450,12 +600,15 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         name: z.string().describe("A short name to reference this session by, e.g. 'vscode-main'"),
       }),
       handler: async (args) => {
-        if (deps.workers.has(args.name)) {
+        if (deps.workers.has(args.name) || reservedWorkerNames.has(args.name)) {
           return `A worker named '${args.name}' already exists. Choose a different name.`;
         }
 
+        reservedWorkerNames.add(args.name);
+        let session: WorkerInfo["session"] | undefined;
+
         try {
-          const session = await deps.client.resumeSession(args.session_id, {
+          session = await deps.client.resumeSession(args.session_id, {
             model: config.copilotModel,
             onPermissionRequest: deps.permissionHandler,
           });
@@ -478,8 +631,13 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
           return `Attached to session ${args.session_id.slice(0, 8)}… as worker '${args.name}'. You can now send_to_worker to interact with it.`;
         } catch (err) {
+          if (session && !deps.workers.has(args.name)) {
+            await session.destroy().catch(() => {});
+          }
           const msg = err instanceof Error ? err.message : String(err);
           return `Failed to attach to session: ${msg}`;
+        } finally {
+          reservedWorkerNames.delete(args.name);
         }
       },
     }),

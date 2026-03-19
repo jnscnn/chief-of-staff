@@ -20,7 +20,9 @@ Use this skill when Jonas asks to:
 ## Execution shapes
 
 - `semantic_triage` for recent or loosely scoped review
-- `folder_exhaustive` when Jonas names folders, backlog buckets, or asks for proof of complete coverage
+- `folder_exhaustive` when Jonas names folders, backlog buckets, asks for proof of complete coverage, or WorkIQ is unavailable / too thin
+
+When `folder_exhaustive` is needed inside Max, prefer `delegate_followup_email_review` so the Outlook-specific execution details stay in the local `followup-agent` backend instead of being improvised inline.
 
 Use:
 
@@ -36,7 +38,7 @@ This skill defines the review-first urgent email workflow used by the reference 
 1. Determine the mode first.
 2. Before scoring, consult stored inbox-triage corrections with `list_inbox_triage_feedback` (and `recall` if needed) so Jonas's preferences shape the run.
 3. Determine the execution shape.
-4. Discover candidates using multiple WorkIQ passes. Do not rely on one vague prompt.
+4. Discover candidates using multiple WorkIQ passes for `semantic_triage`. When WorkIQ is unavailable, low-confidence, or the request is folder-complete, delegate to `delegate_followup_email_review` and keep the delegated run review-first.
 5. Normalize the candidate set with sender, subject, received time, why it was selected, and any Outlook deeplink.
 6. Score conservatively.
 7. Separate the primary inbox routing from any follow-up task suggestion before acting. Decide whether the message belongs on the inbox / flag path, the watchlist, or ignore, then add task suggestions separately when they help track real work.

@@ -1,4 +1,6 @@
 import { config as loadEnv } from "dotenv";
+import { homedir } from "os";
+import { join } from "path";
 import { z } from "zod";
 import { readFileSync, writeFileSync } from "fs";
 import { ENV_PATH, ensureMaxHome } from "./paths.js";
@@ -22,6 +24,7 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_SECONDARY_LANGUAGE: z.string().optional(),
   CHIEF_OF_STAFF_VAULT_HINT: z.string().optional(),
   CHIEF_OF_STAFF_INBOX_AUTO_FLAG: z.string().optional(),
+  CHIEF_OF_STAFF_FOLLOWUP_AGENT_ROOT: z.string().optional(),
 });
 
 const raw = configSchema.parse(process.env);
@@ -84,6 +87,7 @@ export const chiefOfStaffProfile = {
   secondaryLanguage: raw.CHIEF_OF_STAFF_SECONDARY_LANGUAGE || "English",
   vaultHint: raw.CHIEF_OF_STAFF_VAULT_HINT || "G:\\My Drive\\2 Work\\Obsidian\\jc-microsoft",
   inboxAutoFlagEnabled: parsedInboxAutoFlag,
+  followupAgentRoot: raw.CHIEF_OF_STAFF_FOLLOWUP_AGENT_ROOT || join(homedir(), "followup-agent"),
 } as const;
 
 let _copilotModel = raw.COPILOT_MODEL || DEFAULT_MODEL;
