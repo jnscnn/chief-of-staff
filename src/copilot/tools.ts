@@ -23,6 +23,7 @@ import { homedir } from "os";
 import { listSkills, createSkill, removeSkill } from "./skills.js";
 import { config, persistModel } from "../config.js";
 import { SESSIONS_DIR } from "../paths.js";
+import { selectMaxSessionMcpServers } from "./mcp-config.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
 import { primeAcceptedWorkIqSession } from "./workiq.js";
@@ -113,6 +114,10 @@ export interface WorkerInfo {
   startedAt?: number;
   /** Channel that created this worker — completions route back here. */
   originChannel?: "telegram" | "tui";
+  /** Selected MCP profile for Max-managed worker sessions. */
+  mcpServerKey?: string;
+  /** True when attached to an external session that Max should not recreate. */
+  attached?: boolean;
 }
 
 export interface ToolDeps {
@@ -121,7 +126,36 @@ export interface ToolDeps {
   onWorkerComplete: (name: string, result: string) => void;
   permissionHandler: PermissionHandler;
   mcpServers: Record<string, MCPServerConfig>;
+  allMcpServers: Record<string, MCPServerConfig>;
   skillDirectories: string[];
+}
+
+function buildMcpServerKey(servers: Record<string, MCPServerConfig>): string {
+  return Object.keys(servers).sort().join("|");
+}
+
+async function createManagedWorkerSession(
+  deps: ToolDeps,
+  workingDir: string,
+  prompt?: string,
+): Promise<{ session: CopilotSession; mcpServerKey: string }> {
+  const selectedMcpServers = selectMaxSessionMcpServers(deps.allMcpServers, {
+    role: "worker",
+    prompt,
+  });
+  const session = await deps.client.createSession({
+    model: config.copilotModel,
+    configDir: SESSIONS_DIR,
+    workingDirectory: workingDir,
+    onPermissionRequest: deps.permissionHandler,
+    mcpServers: selectedMcpServers,
+    skillDirectories: deps.skillDirectories,
+  });
+
+  return {
+    session,
+    mcpServerKey: buildMcpServerKey(selectedMcpServers),
+  };
 }
 
 export function createTools(deps: ToolDeps): Tool<any>[] {
@@ -157,14 +191,11 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
         await primeAcceptedWorkIqSession(deps.client, { reason: `worker-create:${args.name}` });
 
-        const session = await deps.client.createSession({
-          model: config.copilotModel,
-          configDir: SESSIONS_DIR,
-          workingDirectory: args.working_dir,
-          onPermissionRequest: deps.permissionHandler,
-          mcpServers: deps.mcpServers,
-          skillDirectories: deps.skillDirectories,
-        });
+        const { session, mcpServerKey } = await createManagedWorkerSession(
+          deps,
+          args.working_dir,
+          args.initial_prompt,
+        );
 
         const worker: WorkerInfo = {
           name: args.name,
@@ -172,6 +203,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           workingDir: args.working_dir,
           status: "idle",
           originChannel: getCurrentSourceChannel(),
+          mcpServerKey,
         };
         deps.workers.set(args.name, worker);
 
@@ -240,6 +272,35 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
         const timeoutMs = config.workerTimeoutMs;
         await primeAcceptedWorkIqSession(deps.client, { reason: `worker-send:${args.name}` });
+        try {
+          if (!worker.attached) {
+            const nextMcpServerKey = buildMcpServerKey(
+              selectMaxSessionMcpServers(deps.allMcpServers, {
+                role: "worker",
+                prompt: args.prompt,
+              }),
+            );
+            if (worker.mcpServerKey !== nextMcpServerKey) {
+              const { session: nextSession } = await createManagedWorkerSession(
+                deps,
+                worker.workingDir,
+                args.prompt,
+              );
+              const previousSession = worker.session;
+              worker.session = nextSession;
+              worker.mcpServerKey = nextMcpServerKey;
+              await previousSession.destroy().catch(() => {});
+            }
+          }
+        } catch (err) {
+          const errMsg = formatWorkerError(args.name, worker.startedAt!, timeoutMs, err);
+          worker.status = "idle";
+          worker.lastOutput = errMsg;
+          db.prepare(`UPDATE worker_sessions SET status = 'idle', updated_at = CURRENT_TIMESTAMP WHERE name = ?`).run(
+            args.name
+          );
+          return `Failed to prepare worker '${args.name}': ${errMsg}`;
+        }
         // Non-blocking: dispatch work and return immediately
         worker.session.sendAndWait({ prompt: `${WORKER_BROWSER_POLICY}\n\n${args.prompt}` }, timeoutMs).then((result) => {
           worker.lastOutput = result?.data?.content || "No response";
@@ -249,6 +310,13 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           worker.lastOutput = errMsg;
           deps.onWorkerComplete(args.name, errMsg);
         }).finally(() => {
+          if (worker.attached) {
+            worker.status = "idle";
+            getDb().prepare(
+              `UPDATE worker_sessions SET status = 'idle', updated_at = CURRENT_TIMESTAMP WHERE name = ?`
+            ).run(args.name);
+            return;
+          }
           // Auto-destroy after each send_to_worker dispatch to free memory
           worker.session.destroy().catch(() => {});
           deps.workers.delete(args.name);
@@ -398,6 +466,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
             workingDir: "(attached)",
             status: "idle",
             originChannel: getCurrentSourceChannel(),
+            attached: true,
           };
           deps.workers.set(args.name, worker);
 

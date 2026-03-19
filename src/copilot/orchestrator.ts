@@ -2,7 +2,7 @@ import type { CopilotClient, CopilotSession } from "@github/copilot-sdk";
 import { createTools, type WorkerInfo } from "./tools.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { config, DEFAULT_MODEL } from "../config.js";
-import { applyMaxSessionMcpPolicy, createMcpRuntimeSnapshot, loadMcpConfig, type McpRuntimeSnapshot } from "./mcp-config.js";
+import { createMcpRuntimeSnapshot, loadMcpConfig, selectMaxSessionMcpServers, type McpRuntimeSnapshot } from "./mcp-config.js";
 import { getSkillDirectories } from "./skills.js";
 import { resetClient } from "./client.js";
 import { logConversation, getState, setState, deleteState, getMemorySummary, getRecentConversation } from "../store/db.js";
@@ -139,7 +139,8 @@ export function getCurrentSourceChannel(): "telegram" | "tui" | undefined {
 }
 
 function getSessionConfig() {
-  const mcpServers = applyMaxSessionMcpPolicy(loadMcpConfig());
+  const allMcpServers = loadMcpConfig();
+  const mcpServers = selectMaxSessionMcpServers(allMcpServers, { role: "orchestrator" });
   const mcpSnapshot = createMcpRuntimeSnapshot(mcpServers);
   const skillDirectories = getSkillDirectories();
   const tools = createTools({
@@ -148,6 +149,7 @@ function getSessionConfig() {
     onWorkerComplete: feedBackgroundResult,
     permissionHandler,
     mcpServers,
+    allMcpServers,
     skillDirectories,
   });
   return { tools, mcpServers, mcpSnapshot, skillDirectories };

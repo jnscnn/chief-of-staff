@@ -24,9 +24,22 @@ export interface McpRuntimeSnapshot {
   servers: McpServerSnapshot[];
 }
 
+export interface MaxSessionMcpSelectionOptions {
+  role: "orchestrator" | "worker";
+  prompt?: string;
+}
+
 const HEADLESS_BROWSER_SERVER_HINTS = [/playwright/iu, /puppeteer/iu, /headless/iu];
 const DEVICE_CONTROL_SERVER_HINTS = [/^windows-mcp$/iu, /windows[-_]?mcp/iu, /uiautomation/iu, /device[-_ ]control/iu];
+const EXCEL_WORKER_SERVER_HINTS = [/\bexcel\b/iu, /\bxlsx\b/iu, /\bspreadsheet\b/iu, /\bworkbook\b/iu, /\bpivot\b/iu, /\bformula\b/iu];
+const POWERPOINT_WORKER_SERVER_HINTS = [/\bpowerpoint\b/iu, /\bpptx?\b/iu, /\bslides?\b/iu, /\bdeck\b/iu, /\bpresentation\b/iu];
+const FABRIC_WORKER_SERVER_HINTS = [/\bfabric\b/iu, /\bpower\s*bi\b/iu, /\bdax\b/iu, /\bsemantic model\b/iu, /\bdataset\b/iu, /\bmeasure\b/iu];
+const CORE_MAX_SERVER_NAMES = new Set(["context7", "microsoft-learn", "playwright", "qmd", "todoist", "workiq"]);
+const EXCEL_SERVER_NAMES = ["excel-mcp"] as const;
+const POWERPOINT_SERVER_NAMES = ["powerpoint", "ppt-mcp"] as const;
+const FABRIC_SERVER_NAMES = ["fabric"] as const;
 let loggedBrowserPolicyExclusions = false;
+let loggedOrchestratorServerSubset = false;
 
 /**
  * Load MCP server configs from installed Copilot plugins plus ~/.copilot/mcp-config.json.
@@ -93,6 +106,33 @@ export function applyMaxSessionMcpPolicy(
   return Object.fromEntries(entries.filter(([name]) => !excludedNames.has(name)));
 }
 
+export function selectMaxSessionMcpServers(
+  servers: Record<string, MCPServerConfig>,
+  options: MaxSessionMcpSelectionOptions,
+): Record<string, MCPServerConfig> {
+  const filteredServers = applyMaxSessionMcpPolicy(servers);
+  const allowedServerNames = new Set(CORE_MAX_SERVER_NAMES);
+  const prompt = options.prompt ?? "";
+
+  if (options.role === "worker") {
+    maybeAddServerNames(prompt, EXCEL_WORKER_SERVER_HINTS, EXCEL_SERVER_NAMES, allowedServerNames);
+    maybeAddServerNames(prompt, POWERPOINT_WORKER_SERVER_HINTS, POWERPOINT_SERVER_NAMES, allowedServerNames);
+    maybeAddServerNames(prompt, FABRIC_WORKER_SERVER_HINTS, FABRIC_SERVER_NAMES, allowedServerNames);
+  }
+
+  const selectedServers = Object.fromEntries(
+    Object.entries(filteredServers).filter(([name]) => allowedServerNames.has(name)),
+  );
+
+  if (options.role === "orchestrator" && !loggedOrchestratorServerSubset) {
+    const selectedNames = Object.keys(selectedServers).sort();
+    console.log(`[max] Orchestrator MCP profile: ${selectedNames.join(", ") || "(none)"}`);
+    loggedOrchestratorServerSubset = true;
+  }
+
+  return selectedServers;
+}
+
 function sanitizeMcpServerConfig(name: string, config: MCPServerConfig): McpServerSnapshot {
   const record = config as unknown as Record<string, unknown>;
   const records = getCandidateRecords(record);
@@ -127,6 +167,21 @@ function matchesServerHints(
   const args = getFirstStringArray(records, ["args"]) ?? [];
   const haystack = [name, command ?? "", url ?? "", ...args].join(" ");
   return hints.some((hint) => hint.test(haystack));
+}
+
+function maybeAddServerNames(
+  prompt: string,
+  hints: readonly RegExp[],
+  serverNames: readonly string[],
+  sink: Set<string>,
+): void {
+  if (!prompt || !hints.some((hint) => hint.test(prompt))) {
+    return;
+  }
+
+  for (const serverName of serverNames) {
+    sink.add(serverName);
+  }
 }
 
 function getCandidateRecords(config: Record<string, unknown>): Record<string, unknown>[] {
