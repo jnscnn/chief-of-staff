@@ -39,15 +39,17 @@ This skill defines the review-first urgent email workflow used by the reference 
 4. Discover candidates using multiple WorkIQ passes. Do not rely on one vague prompt.
 5. Normalize the candidate set with sender, subject, received time, why it was selected, and any Outlook deeplink.
 6. Score conservatively.
-7. In `review_only`, stop before any UI action and return:
+7. Separate the primary inbox routing from any follow-up task suggestion before acting. Decide whether the message belongs on the inbox / flag path, the watchlist, or ignore, then add task suggestions separately when they help track real work.
+8. In `review_only`, stop before any UI action and return:
    - review-needed
+   - follow-up suggestions
    - already flagged / skipped
    - ignored / disqualified when useful
-8. In `auto_flag_strict`, only act on candidates that pass the strict gate and can be verified after the fact.
-9. If verification is inconclusive, downgrade the item back to `review-needed`.
-10. For borderline or uncertain misses, stage a `custom` automation proposal so Jonas can review likely misses later.
-11. If Jonas corrects a flagged or missed email, record the lesson with `record_inbox_triage_feedback` so future runs reflect his preferences.
-12. If the action should wait for Jonas's explicit approval, stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately.
+9. In `auto_flag_strict`, only act on candidates that pass the strict gate and can be verified after the fact.
+10. If verification is inconclusive, downgrade the item back to `review-needed`.
+11. For borderline or uncertain misses, stage a `custom` automation proposal so Jonas can review likely misses later.
+12. If Jonas corrects a flagged or missed email, record the lesson with `record_inbox_triage_feedback` so future runs reflect his preferences.
+13. If the action should wait for Jonas's explicit approval, stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately.
 
 ## Reporting contract
 
@@ -57,7 +59,11 @@ This skill defines the review-first urgent email workflow used by the reference 
   - `Needs review`
   - `Follow-up suggestions`
 - Only report something under `Flagged in Outlook` when an actual email flag mutation succeeded and was verified.
+- Auto-flagged items remain part of the review process. Always include them in the summary with a short reason so Jonas can validate the system's choice.
+- Use `Needs review` for inbox-first or watchlist items that still need human judgment.
 - Todoist tasks, custom review proposals, or draft-reply suggestions belong under `Follow-up suggestions`, not under `Flagged in Outlook`.
+- `Follow-up suggestions` are additive. Do not move action-required mail out of `Needs review` or `Flagged in Outlook` merely because it should also become a task.
+- Structured internal action systems with explicit action items or due dates often belong under `Follow-up suggestions` even when the sender is a system alias.
 - When Jonas asks for inbox status, avoid proposal IDs, raw scores, or internal execution chatter unless he explicitly asks for queue/debug details.
 
 ## Guardrails
@@ -65,6 +71,9 @@ This skill defines the review-first urgent email workflow used by the reference 
 - Never auto-flag in the default mode.
 - Never use unread state, folder placement, or meeting timing alone as justification for flagging.
 - Borderline, CC-context, older-folder, or inconclusive items belong in `review-needed`.
+- Direct-delivery mail with a concrete next step should outrank otherwise similar `Cc` or FYI traffic, but direct delivery alone does not bypass the strict gate.
+- Do not turn `Cc`-only commercial-risk threads into Todoist tasks unless Jonas is explicitly the next-step owner; keep them visible as watch / review items instead.
+- Do not keep account- or partner-context mail on the watchlist purely because the account matters. Without an explicit ask, named owner, concrete risk, or next step, it can be ignored.
 - If Jonas asks for a broad or risky mail action, keep it in review-first mode unless permission policy and user intent are both explicit.
 - Stored inbox-triage feedback should sharpen the ranking and candidate review set, but it must not bypass hard disqualifiers or the strict auto-flag gate.
 
@@ -73,5 +82,6 @@ This skill defines the review-first urgent email workflow used by the reference 
 After triage, offer one of:
 
 - draft replies for the top items
-- convert review-needed items into Todoist tasks
+- convert structured internal action requests or dated follow-ups into Todoist tasks
+- keep high-value `Cc`-only commercial threads visible as watch / review items unless ownership is explicit
 - run a meeting-prep or briefing follow-up if the messages point there
