@@ -14,6 +14,8 @@ import {
   setState,
   upsertPermissionRule,
 } from "../store/db.js";
+import { chiefOfStaffProfile } from "../config.js";
+import { extname, join, resolve } from "path";
 
 const DEFAULT_RULES: Record<PermissionKind, PermissionRuleMode> = {
   shell: "heuristic",
@@ -112,6 +114,43 @@ const MUTATING_KEYWORDS = [
   "-delete",
 ];
 
+const DOCUMENT_LIKE_EXTENSIONS = new Set([
+  ".csv",
+  ".doc",
+  ".docx",
+  ".md",
+  ".markdown",
+  ".ppt",
+  ".pptx",
+  ".rtf",
+  ".txt",
+  ".xls",
+  ".xlsx",
+]);
+
+const TODOIST_AUTONOMOUS_HYGIENE_TOOLS = new Set([
+  "todoist-reschedule-tasks",
+  "todoist-update-tasks",
+]);
+
+const TODOIST_UPDATE_TASK_ALLOWED_KEYS = new Set([
+  "id",
+  "deadlineDate",
+  "dueString",
+  "duration",
+  "labels",
+  "priority",
+]);
+
+const TODOIST_DESTRUCTIVE_TOOL_PATTERNS = [
+  "archive",
+  "complete",
+  "delete",
+  "move",
+  "rename",
+  "uncomplete",
+] as const;
+
 export interface EffectivePermissionRule {
   kind: PermissionKind;
   mode: PermissionRuleMode;
@@ -119,6 +158,25 @@ export interface EffectivePermissionRule {
   note?: string;
   temporary?: boolean;
   expiresAt?: string;
+}
+
+interface WritePermissionRequestLike {
+  [key: string]: unknown;
+  kind: "write";
+  intention: string;
+  fileName: string;
+  diff: string;
+  newFileContents?: string;
+}
+
+interface MCPPermissionRequestLike {
+  [key: string]: unknown;
+  kind: "mcp";
+  serverName: string;
+  toolName: string;
+  toolTitle: string;
+  args: unknown;
+  readOnly: boolean;
 }
 
 interface TemporaryPermissionGrantState {
@@ -228,6 +286,170 @@ function tokenize(text: string): string[] {
     .toLowerCase()
     .split(/[^a-z0-9._+-]+/)
     .filter(Boolean);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isWritePermissionRequestLike(request: PermissionRequest): request is WritePermissionRequestLike {
+  return request.kind === "write"
+    && "fileName" in request
+    && typeof request.fileName === "string";
+}
+
+function isMCPPermissionRequestLike(request: PermissionRequest): request is MCPPermissionRequestLike {
+  return request.kind === "mcp"
+    && "serverName" in request
+    && "toolName" in request
+    && typeof request.serverName === "string"
+    && typeof request.toolName === "string";
+}
+
+function normalizeFsPath(value: string): string {
+  const resolved = resolve(value).replace(/[\\/]+/g, "/");
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function isWithinPath(targetPath: string, rootPath: string): boolean {
+  const target = normalizeFsPath(targetPath);
+  const root = normalizeFsPath(rootPath);
+  return target === root || target.startsWith(`${root}/`);
+}
+
+function isDocumentLikePath(fileName: string): boolean {
+  return DOCUMENT_LIKE_EXTENSIONS.has(extname(fileName).toLowerCase());
+}
+
+function denyForAutonomy(mode: PermissionRuleMode, reason: string): PermissionRequestResult {
+  return {
+    kind: "denied-by-rules",
+    rules: [{ source: "bounded-autonomy-profile", mode, reason }] as unknown[],
+  };
+}
+
+function enforceWriteAutonomy(
+  request: WritePermissionRequestLike,
+  mode: PermissionRuleMode,
+  hasTemporaryWriteGrant: boolean,
+): PermissionRequestResult | undefined {
+  const fileName = request.fileName;
+  const vaultRoot = chiefOfStaffProfile.vaultHint;
+  if (isWithinPath(fileName, vaultRoot)) {
+    const approvedRoots = chiefOfStaffProfile.autonomy.obsidian.approvedWriteCollections
+      .map((collection) => join(vaultRoot, collection));
+    if (!approvedRoots.some((root) => isWithinPath(fileName, root))) {
+      return denyForAutonomy(
+        mode,
+        `Obsidian writes are limited to approved collections (${chiefOfStaffProfile.autonomy.obsidian.approvedWriteCollections.join(", ")}); stage a proposal first for ${fileName}.`,
+      );
+    }
+    return undefined;
+  }
+
+  const approvedDocumentRoots = chiefOfStaffProfile.autonomy.documents.approvedWriteFolders;
+  if (!isDocumentLikePath(fileName) && approvedDocumentRoots.length === 0) {
+    return undefined;
+  }
+
+  if (approvedDocumentRoots.some((root) => isWithinPath(fileName, root))) {
+    return undefined;
+  }
+
+  if (isDocumentLikePath(fileName) && approvedDocumentRoots.length === 0) {
+    return denyForAutonomy(
+      mode,
+      `No approved document folders are configured, so direct document writes stay proposal-first; stage a proposal first for ${fileName}.`,
+    );
+  }
+
+  if (isDocumentLikePath(fileName) && hasTemporaryWriteGrant) {
+    return denyForAutonomy(
+      mode,
+      `Document writes are limited to approved folders (${approvedDocumentRoots.join(", ")}); stage a proposal first for ${fileName}.`,
+    );
+  }
+
+  if (approvedDocumentRoots.length > 0 && isDocumentLikePath(fileName)) {
+    return denyForAutonomy(
+      mode,
+      `Document writes are limited to approved folders (${approvedDocumentRoots.join(", ")}); stage a proposal first for ${fileName}.`,
+    );
+  }
+
+  return undefined;
+}
+
+function isTodoistAutonomousUpdate(args: unknown): boolean {
+  if (!isPlainObject(args) || !Array.isArray(args.tasks) || args.tasks.length === 0) return false;
+  return args.tasks.every((task) => {
+    if (!isPlainObject(task) || typeof task.id !== "string" || task.id.trim().length === 0) {
+      return false;
+    }
+    return Object.keys(task).every((key) => TODOIST_UPDATE_TASK_ALLOWED_KEYS.has(key));
+  });
+}
+
+function isTodoistAutonomousReschedule(args: unknown): boolean {
+  if (!isPlainObject(args) || !Array.isArray(args.tasks) || args.tasks.length === 0) return false;
+  return args.tasks.every((task) => {
+    if (!isPlainObject(task)) return false;
+    const keys = Object.keys(task).sort();
+    return keys.length === 2
+      && keys[0] === "date"
+      && keys[1] === "id"
+      && typeof task.id === "string"
+      && typeof task.date === "string"
+      && task.id.trim().length > 0
+      && task.date.trim().length > 0;
+  });
+}
+
+function enforceTodoistAutonomy(
+  request: MCPPermissionRequestLike,
+  mode: PermissionRuleMode,
+): PermissionRequestResult | undefined {
+  if (request.serverName !== "todoist" || request.readOnly) {
+    return undefined;
+  }
+
+  const toolName = request.toolName.toLowerCase();
+  if (TODOIST_DESTRUCTIVE_TOOL_PATTERNS.some((pattern) => toolName.includes(pattern))) {
+    return denyForAutonomy(
+      mode,
+      `Todoist action '${request.toolName}' is destructive and stays approval-only under the bounded autonomy profile.`,
+    );
+  }
+
+  if (!chiefOfStaffProfile.autonomy.todoist.autonomousScopes.includes("hygiene")) {
+    return denyForAutonomy(
+      mode,
+      `Direct Todoist mutation '${request.toolName}' is proposal-first because autonomous hygiene is not enabled.`,
+    );
+  }
+
+  if (!TODOIST_AUTONOMOUS_HYGIENE_TOOLS.has(toolName)) {
+    return denyForAutonomy(
+      mode,
+      `Direct Todoist mutation '${request.toolName}' is proposal-first under the bounded autonomy profile.`,
+    );
+  }
+
+  if (toolName === "todoist-update-tasks" && !isTodoistAutonomousUpdate(request.args)) {
+    return denyForAutonomy(
+      mode,
+      `Only low-risk Todoist hygiene updates (dates, duration, priority, labels) may run directly; stage a proposal for '${request.toolName}'.`,
+    );
+  }
+
+  if (toolName === "todoist-reschedule-tasks" && !isTodoistAutonomousReschedule(request.args)) {
+    return denyForAutonomy(
+      mode,
+      `Only structured Todoist reschedules may run directly; stage a proposal for '${request.toolName}'.`,
+    );
+  }
+
+  return undefined;
 }
 
 function hasToken(tokens: readonly string[], keywords: readonly string[]): boolean {
@@ -382,12 +604,25 @@ export function createPermissionHandler(): PermissionHandler {
     }
 
     const mode = getRuleMode(kind);
+    const activeTemporaryWriteGrant = kind === "write" ? syncTemporaryPermissionGrant("write") : undefined;
 
-    const result = mode === "allow"
+    let result = mode === "allow"
       ? approvedResult(mode)
       : mode === "deny"
         ? deniedResult(mode)
         : heuristicDecision(kind, requestText);
+
+    if (result.kind === "approved") {
+      if (kind === "write" && isWritePermissionRequestLike(request)) {
+        result = enforceWriteAutonomy(
+          request,
+          mode,
+          !!activeTemporaryWriteGrant,
+        ) ?? result;
+      } else if (kind === "mcp" && isMCPPermissionRequestLike(request)) {
+        result = enforceTodoistAutonomy(request, mode) ?? result;
+      }
+    }
 
     logPermissionEvent({
       kind,

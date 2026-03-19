@@ -25,13 +25,18 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_VAULT_HINT: z.string().optional(),
   CHIEF_OF_STAFF_INBOX_AUTO_FLAG: z.string().optional(),
   CHIEF_OF_STAFF_FOLLOWUP_AGENT_ROOT: z.string().optional(),
+  CHIEF_OF_STAFF_TODOIST_AUTONOMOUS_SCOPES: z.string().optional(),
+  CHIEF_OF_STAFF_TODOIST_PROPOSAL_REQUIRED_SCOPES: z.string().optional(),
+  CHIEF_OF_STAFF_OBSIDIAN_APPROVED_COLLECTIONS: z.string().optional(),
+  CHIEF_OF_STAFF_DOCUMENT_APPROVED_FOLDERS: z.string().optional(),
+  CHIEF_OF_STAFF_DESTRUCTIVE_ACTION_SCOPES: z.string().optional(),
 });
 
 const raw = configSchema.parse(process.env);
 
 function parseList(value: string | undefined, fallback: string[]): string[] {
   const parsed = value
-    ?.split(",")
+    ?.split(/[,\n;]+/)
     .map((part) => part.trim())
     .filter(Boolean);
 
@@ -73,21 +78,49 @@ if (!Number.isInteger(parsedWorkerTimeout) || parsedWorkerTimeout <= 0) {
 }
 
 export const DEFAULT_MODEL = "claude-sonnet-4.6";
+const DEFAULT_TODOIST_SECTIONS = ["🔥 This Week", "📋 Backlog", "⏸️ Waiting"];
+const DEFAULT_QMD_COLLECTIONS = ["inbox", "daily-notes", "projects", "areas", "reference", "people", "archive"];
+const DEFAULT_TODOIST_AUTONOMOUS_SCOPES = ["hygiene"];
+const DEFAULT_TODOIST_PROPOSAL_REQUIRED_SCOPES = ["major_changes"];
+const DEFAULT_OBSIDIAN_APPROVED_COLLECTIONS = ["inbox", "daily-notes"];
+const DEFAULT_DESTRUCTIVE_ACTION_SCOPES = ["delete", "archive", "move", "rename"];
 
 export const chiefOfStaffProfile = {
   todoistUmbrellaProject: raw.CHIEF_OF_STAFF_TODOIST_PROJECT || "Microsoft",
   todoistUmbrellaProjectId: raw.CHIEF_OF_STAFF_TODOIST_PROJECT_ID || "6g4X2V2rJgHHXWQv",
-  todoistSections: parseList(raw.CHIEF_OF_STAFF_TODOIST_SECTIONS, ["🔥 This Week", "📋 Backlog", "⏸️ Waiting"]),
+  todoistSections: parseList(raw.CHIEF_OF_STAFF_TODOIST_SECTIONS, DEFAULT_TODOIST_SECTIONS),
   qmdIndex: raw.CHIEF_OF_STAFF_QMD_INDEX || "jc-microsoft",
-  qmdCollections: parseList(
-    raw.CHIEF_OF_STAFF_QMD_COLLECTIONS,
-    ["inbox", "daily-notes", "projects", "areas", "reference", "people", "archive"]
-  ),
+  qmdCollections: parseList(raw.CHIEF_OF_STAFF_QMD_COLLECTIONS, DEFAULT_QMD_COLLECTIONS),
   primaryLanguage: raw.CHIEF_OF_STAFF_PRIMARY_LANGUAGE || "German",
   secondaryLanguage: raw.CHIEF_OF_STAFF_SECONDARY_LANGUAGE || "English",
   vaultHint: raw.CHIEF_OF_STAFF_VAULT_HINT || "G:\\My Drive\\2 Work\\Obsidian\\jc-microsoft",
   inboxAutoFlagEnabled: parsedInboxAutoFlag,
   followupAgentRoot: raw.CHIEF_OF_STAFF_FOLLOWUP_AGENT_ROOT || join(homedir(), "followup-agent"),
+  autonomy: {
+    todoist: {
+      autonomousScopes: parseList(raw.CHIEF_OF_STAFF_TODOIST_AUTONOMOUS_SCOPES, DEFAULT_TODOIST_AUTONOMOUS_SCOPES),
+      proposalRequiredScopes: parseList(
+        raw.CHIEF_OF_STAFF_TODOIST_PROPOSAL_REQUIRED_SCOPES,
+        DEFAULT_TODOIST_PROPOSAL_REQUIRED_SCOPES,
+      ),
+    },
+    obsidian: {
+      readScope: "anywhere",
+      writeScope: "approved_collections_only",
+      approvedWriteCollections: parseList(
+        raw.CHIEF_OF_STAFF_OBSIDIAN_APPROVED_COLLECTIONS,
+        DEFAULT_OBSIDIAN_APPROVED_COLLECTIONS,
+      ),
+    },
+    documents: {
+      writeScope: "approved_folders_only",
+      approvedWriteFolders: parseList(raw.CHIEF_OF_STAFF_DOCUMENT_APPROVED_FOLDERS, []),
+    },
+    destructiveActions: {
+      approvalPolicy: "explicit_approval_only",
+      scopes: parseList(raw.CHIEF_OF_STAFF_DESTRUCTIVE_ACTION_SCOPES, DEFAULT_DESTRUCTIVE_ACTION_SCOPES),
+    },
+  },
 } as const;
 
 let _copilotModel = raw.COPILOT_MODEL || DEFAULT_MODEL;

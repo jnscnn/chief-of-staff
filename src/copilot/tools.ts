@@ -25,6 +25,7 @@ import { chiefOfStaffProfile, config, persistModel } from "../config.js";
 import { SESSIONS_DIR } from "../paths.js";
 import { selectMaxSessionMcpServers } from "./mcp-config.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
+import { getOrchestratorSystemMessage } from "./system-message.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
 import { primeAcceptedWorkIqSession } from "./workiq.js";
 import { getEffectivePermissionRules, getRecentPermissionEvents, grantTemporaryPermissionRule, setPermissionRule } from "../permissions/policy.js";
@@ -59,6 +60,13 @@ function formatAutomationProposalSummary(proposal: {
   const source = proposal.sourceWorkflow ? ` via ${proposal.sourceWorkflow}` : "";
   return `• #${proposal.id} [${proposal.status}] ${proposal.kind}/${proposal.action}${source}\n  ${proposal.title}\n  ${proposal.summary}\n  created: ${proposal.createdAt}`;
 }
+
+const APPROVED_OBSIDIAN_WRITE_COLLECTIONS = chiefOfStaffProfile.autonomy.obsidian.approvedWriteCollections
+  .map((collection) => `\`${collection}\``)
+  .join(", ");
+const APPROVED_DOCUMENT_WRITE_FOLDERS = chiefOfStaffProfile.autonomy.documents.approvedWriteFolders.length > 0
+  ? chiefOfStaffProfile.autonomy.documents.approvedWriteFolders.map((folder) => `\`${folder}\``).join(", ")
+  : "no approved folders are configured yet";
 
 const INBOX_TRIAGE_MEMORY_TAG = "[inbox-triage]";
 
@@ -157,6 +165,18 @@ function buildMcpServerKey(servers: Record<string, MCPServerConfig>): string {
   return Object.keys(servers).sort().join("|");
 }
 
+function getWorkerSystemMessage(): string {
+  return [
+    getOrchestratorSystemMessage(undefined, { selfEditEnabled: config.selfEditEnabled }),
+    "## Worker Session Addendum",
+    "You are a Max-managed worker session.",
+    "- Inherit the same bounded autonomy profile, permission posture, and chief-of-staff defaults as the orchestrator.",
+    "- Do not assume you can mutate Todoist, notes, documents, or other systems just because a tool exists; obey runtime permission decisions and stage proposals when the autonomy profile says proposal-first or approval-only.",
+    "- Finish the delegated task and return a concise, operator-friendly result for Max to relay.",
+    "- Use headless browser tooling only for web work; never drive the user's live desktop.",
+  ].join("\n\n");
+}
+
 async function createManagedWorkerSession(
   deps: ToolDeps,
   workingDir: string,
@@ -170,6 +190,9 @@ async function createManagedWorkerSession(
     model: config.copilotModel,
     configDir: SESSIONS_DIR,
     workingDirectory: workingDir,
+    systemMessage: {
+      content: getWorkerSystemMessage(),
+    },
     onPermissionRequest: deps.permissionHandler,
     mcpServers: selectedMcpServers,
     skillDirectories: deps.skillDirectories,
@@ -826,8 +849,9 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
     defineTool("grant_temporary_write_access", {
       description:
         "Grant temporary write access only when Jonas explicitly confirms it in the current user message " +
-        "(for example: 'write freigeben' or 'allow write'). Use this immediately before document/file edits, " +
-        "then restore write to deny when the work is done.",
+        "(for example: 'write freigeben' or 'allow write'). Use this immediately before approved-zone " +
+        "document/file edits that are blocked by the default write-deny policy, then restore write to deny when the work is done. " +
+        "This does not bypass proposal-first or approval-only rules.",
       parameters: z.object({
         minutes: z.number().int().min(1).max(MAX_WRITE_GRANT_MINUTES).optional().describe(
           `How long the temporary write window should stay open (default ${DEFAULT_WRITE_GRANT_MINUTES}, max ${MAX_WRITE_GRANT_MINUTES})`
@@ -848,7 +872,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         const minutes = args.minutes ?? DEFAULT_WRITE_GRANT_MINUTES;
         const note = args.note?.trim() || `Temporary write access approved from explicit ${context.sourceType} message: ${prompt}`;
         const expiresAt = grantTemporaryPermissionRule("write", "allow", minutes * 60_000, note);
-        return `Temporary write access granted for ${minutes} minute(s), until ${new Date(expiresAt).toLocaleTimeString()}. Do the document work now, then restore \`write\` to \`deny\` with \`set_permission_rule\` when finished. If you forget, it will expire automatically.`;
+        return `Temporary write access granted for ${minutes} minute(s), until ${new Date(expiresAt).toLocaleTimeString()}. Do the document work now, stay inside approved autonomy zones (Obsidian: ${APPROVED_OBSIDIAN_WRITE_COLLECTIONS}; documents: ${APPROVED_DOCUMENT_WRITE_FOLDERS}), and restore \`write\` to \`deny\` with \`set_permission_rule\` when finished. Out-of-zone or destructive work still needs a staged proposal and explicit approval. If you forget, it will expire automatically.`;
       },
     }),
 
@@ -936,7 +960,9 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
     defineTool("stage_automation_proposal", {
       description:
         "Stage a Todoist, email, file, note, or custom side effect for explicit approval before execution. " +
-        "Use when you have determined a concrete mutation should happen, but Jonas has not approved the action yet.",
+        "Use when you have determined a concrete mutation should happen, but Jonas has not approved the action yet, " +
+        "or when the bounded autonomy profile says the work is proposal-first or approval-only " +
+        "(for example: major Todoist changes, Obsidian writes outside approved collections, document writes outside approved folders, or destructive actions).",
       parameters: z.object({
         kind: z.enum(AUTOMATION_PROPOSAL_KINDS).describe("Target system for the mutation"),
         action: z.string().describe("Short action slug like create_task, flag_email, or scaffold_project"),
