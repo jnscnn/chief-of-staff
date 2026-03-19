@@ -24,6 +24,10 @@ export interface McpRuntimeSnapshot {
   servers: McpServerSnapshot[];
 }
 
+const HEADLESS_BROWSER_SERVER_HINTS = [/playwright/iu, /puppeteer/iu, /headless/iu];
+const DEVICE_CONTROL_SERVER_HINTS = [/^windows-mcp$/iu, /windows[-_]?mcp/iu, /uiautomation/iu, /device[-_ ]control/iu];
+let loggedBrowserPolicyExclusions = false;
+
 /**
  * Load MCP server configs from installed Copilot plugins plus ~/.copilot/mcp-config.json.
  * Installed plugin manifests provide defaults; the user config remains authoritative.
@@ -57,6 +61,38 @@ export function createMcpRuntimeSnapshot(
   };
 }
 
+export function applyMaxSessionMcpPolicy(
+  servers: Record<string, MCPServerConfig>,
+): Record<string, MCPServerConfig> {
+  const entries = Object.entries(servers);
+  const hasHeadlessBrowser = entries.some(([name, config]) =>
+    matchesServerHints(name, config, HEADLESS_BROWSER_SERVER_HINTS),
+  );
+
+  if (!hasHeadlessBrowser) {
+    return servers;
+  }
+
+  const excludedNames = new Set(
+    entries
+      .filter(([name, config]) => matchesServerHints(name, config, DEVICE_CONTROL_SERVER_HINTS))
+      .map(([name]) => name),
+  );
+
+  if (excludedNames.size === 0) {
+    return servers;
+  }
+
+  if (!loggedBrowserPolicyExclusions) {
+    console.log(
+      `[max] Headless browser policy enabled. Excluding device-control MCP servers from Max sessions: ${Array.from(excludedNames).sort().join(", ")}`,
+    );
+    loggedBrowserPolicyExclusions = true;
+  }
+
+  return Object.fromEntries(entries.filter(([name]) => !excludedNames.has(name)));
+}
+
 function sanitizeMcpServerConfig(name: string, config: MCPServerConfig): McpServerSnapshot {
   const record = config as unknown as Record<string, unknown>;
   const records = getCandidateRecords(record);
@@ -77,6 +113,20 @@ function sanitizeMcpServerConfig(name: string, config: MCPServerConfig): McpServ
     hasHeaders: hasConfiguredEntries(records, ["headers"]),
     copilotTokenAuth: getCopilotTokenAuth(records),
   };
+}
+
+function matchesServerHints(
+  name: string,
+  config: MCPServerConfig,
+  hints: readonly RegExp[],
+): boolean {
+  const record = config as unknown as Record<string, unknown>;
+  const records = getCandidateRecords(record);
+  const command = getFirstString(records, ["command"]);
+  const url = getFirstString(records, ["url", "serverUrl", "endpoint"]);
+  const args = getFirstStringArray(records, ["args"]) ?? [];
+  const haystack = [name, command ?? "", url ?? "", ...args].join(" ");
+  return hints.some((hint) => hint.test(haystack));
 }
 
 function getCandidateRecords(config: Record<string, unknown>): Record<string, unknown>[] {

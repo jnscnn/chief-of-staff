@@ -25,6 +25,7 @@ import { config, persistModel } from "../config.js";
 import { SESSIONS_DIR } from "../paths.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
+import { primeAcceptedWorkIqSession } from "./workiq.js";
 import { getEffectivePermissionRules, getRecentPermissionEvents, setPermissionRule } from "../permissions/policy.js";
 import { refreshChiefOfStaffScheduler } from "../scheduler/index.js";
 
@@ -90,6 +91,12 @@ const BLOCKED_WORKER_DIRS = [
 ];
 
 const MAX_CONCURRENT_WORKERS = 5;
+const WORKER_BROWSER_POLICY = [
+  "Execution policy:",
+  "- When browser or website interaction is needed, use the Playwright MCP server headlessly.",
+  "- Never use device-control or desktop UI automation for browser tasks.",
+  "- If headless browser tools are unavailable, report the blocker instead of driving the user's device.",
+].join("\n");
 const PERMISSION_RULE_ORDER: Record<(typeof PERMISSION_RULE_MODES)[number], number> = {
   deny: 0,
   heuristic: 1,
@@ -148,6 +155,8 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           return `Worker limit reached (${MAX_CONCURRENT_WORKERS}). Active: ${names}. Kill a session first.`;
         }
 
+        await primeAcceptedWorkIqSession(deps.client, { reason: `worker-create:${args.name}` });
+
         const session = await deps.client.createSession({
           model: config.copilotModel,
           configDir: SESSIONS_DIR,
@@ -183,7 +192,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           const timeoutMs = config.workerTimeoutMs;
           // Non-blocking: dispatch work and return immediately
           session.sendAndWait({
-            prompt: `Working directory: ${args.working_dir}\n\n${args.initial_prompt}`,
+            prompt: `Working directory: ${args.working_dir}\n\n${WORKER_BROWSER_POLICY}\n\n${args.initial_prompt}`,
           }, timeoutMs).then((result) => {
             worker.lastOutput = result?.data?.content || "No response";
             deps.onWorkerComplete(args.name, worker.lastOutput);
@@ -230,8 +239,9 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         );
 
         const timeoutMs = config.workerTimeoutMs;
+        await primeAcceptedWorkIqSession(deps.client, { reason: `worker-send:${args.name}` });
         // Non-blocking: dispatch work and return immediately
-        worker.session.sendAndWait({ prompt: args.prompt }, timeoutMs).then((result) => {
+        worker.session.sendAndWait({ prompt: `${WORKER_BROWSER_POLICY}\n\n${args.prompt}` }, timeoutMs).then((result) => {
           worker.lastOutput = result?.data?.content || "No response";
           deps.onWorkerComplete(args.name, worker.lastOutput);
         }).catch((err) => {

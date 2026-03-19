@@ -2,13 +2,14 @@ import type { CopilotClient, CopilotSession } from "@github/copilot-sdk";
 import { createTools, type WorkerInfo } from "./tools.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { config, DEFAULT_MODEL } from "../config.js";
-import { createMcpRuntimeSnapshot, loadMcpConfig, type McpRuntimeSnapshot } from "./mcp-config.js";
+import { applyMaxSessionMcpPolicy, createMcpRuntimeSnapshot, loadMcpConfig, type McpRuntimeSnapshot } from "./mcp-config.js";
 import { getSkillDirectories } from "./skills.js";
 import { resetClient } from "./client.js";
 import { logConversation, getState, setState, deleteState, getMemorySummary, getRecentConversation } from "../store/db.js";
 import { SESSIONS_DIR } from "../paths.js";
 import { resolveModel, type Tier, type RouteResult } from "./router.js";
 import { createPermissionHandler } from "../permissions/policy.js";
+import { primeAcceptedWorkIqSession } from "./workiq.js";
 
 const MAX_RETRIES = 3;
 const RECONNECT_DELAYS_MS = [1_000, 3_000, 10_000];
@@ -138,7 +139,7 @@ export function getCurrentSourceChannel(): "telegram" | "tui" | undefined {
 }
 
 function getSessionConfig() {
-  const mcpServers = loadMcpConfig();
+  const mcpServers = applyMaxSessionMcpPolicy(loadMcpConfig());
   const mcpSnapshot = createMcpRuntimeSnapshot(mcpServers);
   const skillDirectories = getSkillDirectories();
   const tools = createTools({
@@ -226,7 +227,9 @@ function startHealthCheck(): void {
         orchestratorSession = undefined;
         currentSessionModel = undefined;
         loadedMcpSnapshot = undefined;
+        return;
       }
+      await primeAcceptedWorkIqSession(copilotClient, { reason: "health-check" });
     } catch (err) {
       console.error(`[max] Health check error:`, err instanceof Error ? err.message : err);
     }
@@ -450,6 +453,8 @@ export async function sendToOrchestrator(
   source: MessageSource,
   callback: MessageCallback
 ): Promise<void> {
+  const client = await ensureClient();
+  await primeAcceptedWorkIqSession(client, { reason: `dispatch:${source.type}` });
   const sourceLabel =
     source.type === "telegram" ? "telegram" :
     source.type === "tui" ? "tui" : "background";

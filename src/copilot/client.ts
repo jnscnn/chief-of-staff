@@ -48,7 +48,7 @@ async function createClient(): Promise<CopilotClient> {
 
   try {
     await nextClient.start();
-    await primeAcceptedWorkIqSession(nextClient);
+    await primeAcceptedWorkIqSession(nextClient, { force: true, reason: "client-start" });
     client = nextClient;
     return nextClient;
   } catch (err) {

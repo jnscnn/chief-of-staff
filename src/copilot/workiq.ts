@@ -1,16 +1,40 @@
 import { existsSync, readFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
-import { type CopilotClient, type PermissionHandler, type PermissionRequest, type PermissionRequestResult } from "@github/copilot-sdk";
+import {
+  type CopilotClient,
+  type MCPServerConfig,
+  type PermissionHandler,
+  type PermissionRequest,
+  type PermissionRequestResult,
+} from "@github/copilot-sdk";
 import { config } from "../config.js";
 import { SESSIONS_DIR } from "../paths.js";
+import { deleteState, getState, setState } from "../store/db.js";
 import { loadMcpConfig } from "./mcp-config.js";
 
 const WORKIQ_EULA_URL = "https://github.com/microsoft/work-iq-mcp";
+const WORKIQ_PRIME_TIMEOUT_MS = 120_000;
+const WORKIQ_PRIME_COOLDOWN_MS = 10 * 60_000;
+const WORKIQ_PRIME_RETRY_DELAYS_MS = [0, 2_000, 5_000] as const;
 const WORKIQ_CONSENT_PATHS = [
   join(homedir(), ".work-iq-cli", ".workiq.json"),
   join(homedir(), ".workiq.json"),
 ];
+const WORKIQ_LAST_SUCCESS_AT_KEY = "workiq.lastPrimeSuccessAt";
+const WORKIQ_LAST_FAILURE_AT_KEY = "workiq.lastPrimeFailureAt";
+const WORKIQ_LAST_FAILURE_REASON_KEY = "workiq.lastPrimeFailureReason";
+const WORKIQ_CONSECUTIVE_FAILURES_KEY = "workiq.consecutiveFailures";
+
+let activePrime: Promise<boolean> | undefined;
+let cachedWorkIqServer: MCPServerConfig | undefined;
+let cachedConsentPath: string | undefined;
+
+interface WorkIqPrimeOptions {
+  force?: boolean;
+  reason?: string;
+  cooldownMs?: number;
+}
 
 const workIqPrimePermissionHandler: PermissionHandler = (
   request: PermissionRequest,
@@ -29,50 +53,152 @@ const workIqPrimePermissionHandler: PermissionHandler = (
   return { kind: "denied-by-rules" };
 };
 
-export async function primeAcceptedWorkIqSession(client: CopilotClient): Promise<void> {
-  const consentPath = findAcceptedWorkIqConsentPath();
+export async function primeAcceptedWorkIqSession(
+  client: CopilotClient,
+  options: WorkIqPrimeOptions = {},
+): Promise<boolean> {
+  const consentPath = getAcceptedWorkIqConsentPath();
   if (!consentPath) {
-    return;
+    return false;
+  }
+
+  const workiq = getWorkIqServerConfig();
+  if (!workiq) {
+    return false;
+  }
+
+  const cooldownMs = options.cooldownMs ?? WORKIQ_PRIME_COOLDOWN_MS;
+  if (!options.force && hasFreshWorkIqPrime(cooldownMs)) {
+    return true;
+  }
+
+  if (activePrime) {
+    return activePrime;
+  }
+
+  const reason = options.reason?.trim() ? options.reason.trim() : "runtime-check";
+  activePrime = primeWorkIqWithRetries(client, consentPath, workiq, reason).finally(() => {
+    activePrime = undefined;
+  });
+  return activePrime;
+}
+
+async function primeWorkIqWithRetries(
+  client: CopilotClient,
+  consentPath: string,
+  workiq: MCPServerConfig,
+  reason: string,
+): Promise<boolean> {
+  let lastError = "Unknown WorkIQ priming error";
+
+  for (let attempt = 0; attempt < WORKIQ_PRIME_RETRY_DELAYS_MS.length; attempt++) {
+    const delayMs = WORKIQ_PRIME_RETRY_DELAYS_MS[attempt];
+    if (delayMs > 0) {
+      await sleep(delayMs);
+    }
+
+    try {
+      await runWorkIqPrimeAttempt(client, consentPath, workiq);
+      recordWorkIqPrimeSuccess();
+      console.log(`[max] WorkIQ primed successfully (${reason}).`);
+      return true;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[max] WorkIQ priming attempt ${attempt + 1}/${WORKIQ_PRIME_RETRY_DELAYS_MS.length} failed (${reason}): ${lastError}`,
+      );
+    }
+  }
+
+  recordWorkIqPrimeFailure(lastError);
+  return false;
+}
+
+async function runWorkIqPrimeAttempt(
+  client: CopilotClient,
+  consentPath: string,
+  workiq: MCPServerConfig,
+): Promise<void> {
+  const session = await client.createSession({
+    model: config.copilotModel,
+    configDir: SESSIONS_DIR,
+    availableTools: ["workiq-accept_eula"],
+    mcpServers: { workiq },
+    onPermissionRequest: workIqPrimePermissionHandler,
+    infiniteSessions: { enabled: false },
+  });
+
+  try {
+    await session.sendAndWait(
+      {
+        prompt:
+          `The user has already accepted the WorkIQ EULA. ` +
+          `The acceptance marker is recorded at '${consentPath}'. ` +
+          `Use the workiq-accept_eula tool exactly once with eulaUrl '${WORKIQ_EULA_URL}' and userConsent 'yes' ` +
+          `to refresh WorkIQ access for this Max runtime, then reply with one short status sentence.`,
+      },
+      WORKIQ_PRIME_TIMEOUT_MS,
+    );
+  } finally {
+    await session.destroy().catch(() => {});
+  }
+}
+
+function getAcceptedWorkIqConsentPath(): string | undefined {
+  if (cachedConsentPath && existsSync(cachedConsentPath)) {
+    return cachedConsentPath;
+  }
+
+  const consentPath = findAcceptedWorkIqConsentPath();
+  if (consentPath) {
+    cachedConsentPath = consentPath;
+  }
+  return consentPath;
+}
+
+function getWorkIqServerConfig(): MCPServerConfig | undefined {
+  if (cachedWorkIqServer) {
+    return cachedWorkIqServer;
   }
 
   const workiq = loadMcpConfig().workiq;
-  if (!workiq) {
-    return;
+  if (workiq) {
+    cachedWorkIqServer = workiq;
+  }
+  return workiq;
+}
+
+function hasFreshWorkIqPrime(cooldownMs: number): boolean {
+  const lastSuccessAt = getState(WORKIQ_LAST_SUCCESS_AT_KEY);
+  if (!lastSuccessAt) {
+    return false;
   }
 
-  console.log(`[max] Priming WorkIQ using accepted consent marker '${consentPath}'...`);
+  const lastSuccessMs = Date.parse(lastSuccessAt);
+  return Number.isFinite(lastSuccessMs) && Date.now() - lastSuccessMs < cooldownMs;
+}
 
-  try {
-    const session = await client.createSession({
-      model: config.copilotModel,
-      configDir: SESSIONS_DIR,
-      availableTools: ["workiq-accept_eula"],
-      mcpServers: { workiq },
-      onPermissionRequest: workIqPrimePermissionHandler,
-      infiniteSessions: { enabled: false },
-    });
+function recordWorkIqPrimeSuccess(): void {
+  const now = new Date().toISOString();
+  setState(WORKIQ_LAST_SUCCESS_AT_KEY, now);
+  setState(WORKIQ_CONSECUTIVE_FAILURES_KEY, "0");
+  deleteState(WORKIQ_LAST_FAILURE_AT_KEY);
+  deleteState(WORKIQ_LAST_FAILURE_REASON_KEY);
+}
 
-    try {
-      await session.sendAndWait(
-        {
-          prompt:
-            `The user has already accepted the WorkIQ EULA. ` +
-            `The acceptance marker is recorded at '${consentPath}'. ` +
-            `Use the workiq-accept_eula tool exactly once with eulaUrl '${WORKIQ_EULA_URL}' and userConsent 'yes' ` +
-            `to refresh WorkIQ access for this Max runtime, then reply with one short status sentence.`,
-        },
-        120_000,
-      );
-    } finally {
-      await session.destroy().catch(() => {});
-    }
+function recordWorkIqPrimeFailure(reason: string): void {
+  const now = new Date().toISOString();
+  const consecutiveFailures = Number.parseInt(getState(WORKIQ_CONSECUTIVE_FAILURES_KEY) ?? "0", 10);
+  setState(WORKIQ_LAST_FAILURE_AT_KEY, now);
+  setState(WORKIQ_LAST_FAILURE_REASON_KEY, reason);
+  setState(
+    WORKIQ_CONSECUTIVE_FAILURES_KEY,
+    String(Number.isFinite(consecutiveFailures) ? consecutiveFailures + 1 : 1),
+  );
+}
 
-    console.log("[max] WorkIQ primed successfully.");
-  } catch (err) {
-    console.warn(
-      `[max] WorkIQ priming failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function findAcceptedWorkIqConsentPath(): string | undefined {
