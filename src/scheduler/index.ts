@@ -10,7 +10,21 @@ import { chiefOfStaffProfile } from "../config.js";
 
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt">) => void | Promise<void>;
 
-function buildInboxTriagePrompt(): string {
+export function buildDailyBriefingPrompt(): string {
+  return [
+    "Run the daily briefing using the `briefings` skill.",
+    "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
+    "Use WorkIQ / M365 for email, calendar, and document context if available.",
+    "Use Todoist for task hygiene, QMD for notes, and OneDrive / SharePoint context when available.",
+    "Summarize urgent items, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
+    "Keep any side effects behind the current permission policy.",
+  ].join(" ");
+}
+
+export function buildInboxTriagePrompt(opts?: {
+  userInitiated?: boolean;
+  forceReviewOnly?: boolean;
+}): string {
   const lines = [
     "Run inbox triage using the `inbox-triage` skill.",
     "Use the chief-of-staff profile defaults for task routing and vault context.",
@@ -30,9 +44,13 @@ function buildInboxTriagePrompt(): string {
     "Even after auto-flagging, include the item in the visible summary so Jonas can review the system's decision.",
     "Todoist or custom proposals belong under `Follow-up suggestions`; never describe them as auto-flagged emails.",
     "Do not mention proposal IDs, raw scores, worker names, timeout budgets, or execution mechanics unless Jonas explicitly asks for queue/debug details.",
+    "Before staging new Todoist follow-up proposals, review existing pending or approved proposals and avoid duplicates for the same work.",
+    "For every clearly actionable item that belongs under `Follow-up suggestions`, stage a `todoist` automation proposal in the same run unless an equivalent pending or approved proposal already exists. Use `source_workflow` `inbox-triage` and include payload JSON that identifies the email and suggested task plan.",
   ];
 
-  if (chiefOfStaffProfile.inboxAutoFlagEnabled) {
+  if (opts?.forceReviewOnly) {
+    lines.push("This is an explicit user-initiated inbox review. Stay in `review_only` mode unless Jonas explicitly asks for automatic flagging in the command scope.");
+  } else if (chiefOfStaffProfile.inboxAutoFlagEnabled) {
     lines.push(
       "Jonas has explicitly enabled background inbox auto-flagging. Run in `auto_flag_strict` mode only to identify candidates that pass the strict gate, stage `email` automation proposals for them, and never bypass the strict gate or hard disqualifiers.",
     );
@@ -40,9 +58,40 @@ function buildInboxTriagePrompt(): string {
     lines.push("Stay in `review_only` mode unless Jonas explicitly opts into automatic flagging.");
   }
 
+  if (opts?.userInitiated) {
+    lines.push("This is a user-initiated review, not a background delta ping. Do not suppress items solely because they were shown in an earlier background report.");
+  } else {
+    lines.push("This is a repeating background workflow. Before finalizing the report, call `get_shown_items` with workflow_slug `inbox-triage`, item_type `email`, and a recent lookback window (use 24 hours unless the request implies otherwise).");
+    lines.push("Suppress previously shown items unless there is materially new urgency, a newly explicit owner or deadline, or the item now belongs in a different bucket than before.");
+    lines.push("If the run produces no genuinely new items after dedup, return one short line saying there is no new inbox delta instead of repeating the old queue.");
+  }
+
+  lines.push("After you finalize the visible report, call `mark_items_shown` for each email item you actually surfaced to Jonas. Use stable item keys: prefer an Outlook item ID or deeplink identifier; otherwise use sender + subject + received timestamp.");
   lines.push("Do not apply Outlook flags directly from this background run. Return proposal-ready candidate/action plans for any email mutation instead.");
   lines.push("Do not mutate remote systems unless the permission policy allows it.");
   return lines.join(" ");
+}
+
+export function buildTaskHygienePrompt(): string {
+  return [
+    "Run task hygiene using the `followup-ops` and `notes-and-scaffolding` skills.",
+    "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
+    "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
+    "Use notes and workplace context when available.",
+    "If Todoist, QMD, or other supporting systems are unavailable, still summarize the highest-confidence work signals you can verify, but describe Todoist edits or follow-up actions as recommendations unless you actually staged proposals in this run.",
+    "Never say you staged, queued, applied, or closed tasks unless the corresponding automation proposal or mutation call succeeded in this run. If nothing was staged, say you can stage it on request.",
+    "If you hit internal runtime or tooling problems, do not send raw ops/debug chatter to Jonas. Either retry quietly or return a brief user-facing blocker without worker names, timeout details, MCP startup notes, or env-var instructions unless he explicitly asks to debug Max.",
+  ].join(" ");
+}
+
+export function buildMeetingPrepScanPrompt(): string {
+  return [
+    "Run the meeting-prep scan using the `chief-of-staff` and `followup-ops` skills.",
+    "Use the chief-of-staff profile defaults for notes, tasks, and drafting language.",
+    "Look for upcoming meetings that need agendas, briefing notes, or supporting documents.",
+    "Draft prep suggestions and highlight any missing material.",
+    "Return a concise user-facing summary only. Leave proposal IDs and internal execution details out unless Jonas asks for them.",
+  ].join(" ");
 }
 
 function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
@@ -50,14 +99,7 @@ function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
     {
       slug: "daily-briefing",
       description: "Prepare a morning chief-of-staff briefing across mail, meetings, tasks, and notes.",
-      prompt: [
-        "Run the daily briefing using the `briefings` skill.",
-        "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
-        "Use WorkIQ / M365 for email, calendar, and document context if available.",
-        "Use Todoist for task hygiene, QMD for notes, and OneDrive / SharePoint context when available.",
-        "Summarize urgent items, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
-        "Keep any side effects behind the current permission policy.",
-      ].join(" "),
+      prompt: buildDailyBriefingPrompt(),
       scheduleKind: "daily",
       hour: 8,
       minute: 0,
@@ -74,15 +116,7 @@ function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
     {
       slug: "task-hygiene",
       description: "Review Todoist structure, stale tasks, and follow-up drift.",
-      prompt: [
-        "Run task hygiene using the `followup-ops` and `notes-and-scaffolding` skills.",
-        "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
-        "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
-        "Use notes and workplace context when available.",
-        "If Todoist, QMD, or other supporting systems are unavailable, still summarize the highest-confidence work signals you can verify, but describe Todoist edits or follow-up actions as recommendations unless you actually staged proposals in this run.",
-        "Never say you staged, queued, applied, or closed tasks unless the corresponding automation proposal or mutation call succeeded in this run. If nothing was staged, say you can stage it on request.",
-        "If you hit internal runtime or tooling problems, do not send raw ops/debug chatter to Jonas. Either retry quietly or return a brief user-facing blocker without worker names, timeout details, MCP startup notes, or env-var instructions unless he explicitly asks to debug Max.",
-      ].join(" "),
+      prompt: buildTaskHygienePrompt(),
       scheduleKind: "interval",
       intervalMinutes: 360,
       enabled: false,
@@ -90,13 +124,7 @@ function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
     {
       slug: "meeting-prep-scan",
       description: "Look ahead for upcoming meetings that need preparation.",
-      prompt: [
-        "Run the meeting-prep scan using the `chief-of-staff` and `followup-ops` skills.",
-        "Use the chief-of-staff profile defaults for notes, tasks, and drafting language.",
-        "Look for upcoming meetings that need agendas, briefing notes, or supporting documents.",
-        "Draft prep suggestions and highlight any missing material.",
-        "Return a concise user-facing summary only. Leave proposal IDs and internal execution details out unless Jonas asks for them.",
-      ].join(" "),
+      prompt: buildMeetingPrepScanPrompt(),
       scheduleKind: "interval",
       intervalMinutes: 240,
       enabled: false,

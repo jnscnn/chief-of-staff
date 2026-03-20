@@ -4,9 +4,115 @@ import { sendToOrchestrator, cancelCurrentMessage, getWorkers, getLastRouteResul
 import { formatTelegramMessage } from "./formatter.js";
 import { searchMemories } from "../store/db.js";
 import { listSkills } from "../copilot/skills.js";
-import { restartDaemon } from "../daemon.js";
+import {
+  buildDailyBriefingPrompt,
+  buildInboxTriagePrompt,
+  buildMeetingPrepScanPrompt,
+  buildTaskHygienePrompt,
+} from "../scheduler/index.js";
 
 let bot: Bot | undefined;
+
+async function replyWithFormattedMessage(
+  ctx: Context,
+  text: string,
+  replyParams?: { message_id: number },
+): Promise<void> {
+  const routeResult = getLastRouteResult();
+  const footer = routeResult
+    ? (routeResult.routerMode === "auto" ? `⚡ auto · ${routeResult.model}` : routeResult.model)
+    : undefined;
+  const chunks = formatTelegramMessage(text, footer);
+  const sendChunk = async (chunk: { formatted: string; fallback: string }, isFirst: boolean) => {
+    const opts = isFirst && replyParams
+      ? { parse_mode: "HTML" as const, reply_parameters: replyParams }
+      : { parse_mode: "HTML" as const };
+    await ctx.reply(chunk.formatted, opts).catch(
+      () => ctx.reply(chunk.fallback, isFirst && replyParams ? { reply_parameters: replyParams } : {})
+    );
+  };
+
+  try {
+    for (let i = 0; i < chunks.length; i++) {
+      await sendChunk(chunks[i], i === 0);
+    }
+  } catch {
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        await ctx.reply(chunks[i].fallback, i === 0 && replyParams ? { reply_parameters: replyParams } : {});
+      }
+    } catch {
+      // Nothing more we can do
+    }
+  }
+}
+
+function buildTelegramCommandPrompt(command: string, basePrompt: string, scope?: string): string {
+  const lines = [
+    basePrompt,
+    `This request came from Telegram slash command /${command}. Keep the reply concise and mobile-friendly.`,
+  ];
+  const trimmedScope = scope?.trim();
+  if (trimmedScope) {
+    lines.push(`Additional scope from Jonas: ${trimmedScope}`);
+  }
+  return lines.join("\n\n");
+}
+
+async function replyWithDispatchError(ctx: Context, replyParams: { message_id: number }): Promise<void> {
+  await replyWithFormattedMessage(
+    ctx,
+    "Sorry, something went wrong while I was processing that request. Please try again.",
+    replyParams,
+  );
+}
+
+async function dispatchTelegramPrompt(ctx: Context, prompt: string): Promise<void> {
+  if (!ctx.chat || !ctx.message) {
+    await ctx.reply("This command is only available from a chat message.");
+    return;
+  }
+
+  const chatId = ctx.chat.id;
+  const userMessageId = ctx.message.message_id;
+  const replyParams = { message_id: userMessageId };
+
+  let typingInterval: ReturnType<typeof setInterval> | undefined;
+  const startTyping = () => {
+    void ctx.replyWithChatAction("typing").catch(() => {});
+    typingInterval = setInterval(() => {
+      void ctx.replyWithChatAction("typing").catch(() => {});
+    }, 4000);
+  };
+  const stopTyping = () => {
+    if (typingInterval) {
+      clearInterval(typingInterval);
+      typingInterval = undefined;
+    }
+  };
+
+  startTyping();
+  let delivered = false;
+  void sendToOrchestrator(
+    prompt,
+    { type: "telegram", chatId, messageId: userMessageId },
+    (text: string, done: boolean) => {
+      if (done) {
+        delivered = true;
+        stopTyping();
+        void replyWithFormattedMessage(ctx, text, replyParams);
+      }
+    },
+  ).catch((error) => {
+    console.error("[max] Telegram dispatch failed:", error);
+    if (!delivered) {
+      return replyWithDispatchError(ctx, replyParams);
+    }
+    return undefined;
+  }).finally(() => {
+    stopTyping();
+  });
+}
 
 export function createBot(): Bot {
   if (!config.telegramBotToken) {
@@ -35,6 +141,10 @@ export function createBot(): Bot {
         "/cancel — Cancel the current message\n" +
         "/model — Show current model\n" +
         "/model <name> — Switch model\n" +
+        "/inbox — Run inbox triage now\n" +
+        "/prep — Prep the next meeting\n" +
+        "/tasks — Review task hygiene\n" +
+        "/briefing — Run a full briefing now\n" +
         "/memory — Show stored memories\n" +
         "/skills — List installed skills\n" +
         "/workers — List active worker sessions\n" +
@@ -74,6 +184,34 @@ export function createBot(): Bot {
       await ctx.reply(`Current model: ${config.copilotModel}`);
     }
   });
+  bot.command("inbox", async (ctx) => {
+    await dispatchTelegramPrompt(
+      ctx,
+      buildTelegramCommandPrompt(
+        "inbox",
+        buildInboxTriagePrompt({ userInitiated: true, forceReviewOnly: true }),
+        ctx.match?.trim(),
+      ),
+    );
+  });
+  bot.command("prep", async (ctx) => {
+    await dispatchTelegramPrompt(
+      ctx,
+      buildTelegramCommandPrompt("prep", buildMeetingPrepScanPrompt(), ctx.match?.trim()),
+    );
+  });
+  bot.command("tasks", async (ctx) => {
+    await dispatchTelegramPrompt(
+      ctx,
+      buildTelegramCommandPrompt("tasks", buildTaskHygienePrompt(), ctx.match?.trim()),
+    );
+  });
+  bot.command("briefing", async (ctx) => {
+    await dispatchTelegramPrompt(
+      ctx,
+      buildTelegramCommandPrompt("briefing", buildDailyBriefingPrompt(), ctx.match?.trim()),
+    );
+  });
   bot.command("memory", async (ctx) => {
     const memories = searchMemories(undefined, undefined, 50);
     if (memories.length === 0) {
@@ -104,7 +242,7 @@ export function createBot(): Bot {
   bot.command("restart", async (ctx) => {
     await ctx.reply("⏳ Restarting Max...");
     setTimeout(() => {
-      restartDaemon().catch((err) => {
+      void import("../daemon.js").then(({ restartDaemon }) => restartDaemon()).catch((err) => {
         console.error("[max] Restart failed:", err);
       });
     }, 500);
@@ -112,65 +250,7 @@ export function createBot(): Bot {
 
   // Handle all text messages
   bot.on("message:text", async (ctx) => {
-    const chatId = ctx.chat.id;
-    const userMessageId = ctx.message.message_id;
-    const replyParams = { message_id: userMessageId };
-
-    // Show "typing..." indicator, repeat every 4s while processing
-    let typingInterval: ReturnType<typeof setInterval> | undefined;
-    const startTyping = () => {
-      void ctx.replyWithChatAction("typing").catch(() => {});
-      typingInterval = setInterval(() => {
-        void ctx.replyWithChatAction("typing").catch(() => {});
-      }, 4000);
-    };
-    const stopTyping = () => {
-      if (typingInterval) {
-        clearInterval(typingInterval);
-        typingInterval = undefined;
-      }
-    };
-
-    startTyping();
-
-    sendToOrchestrator(
-      ctx.message.text,
-      { type: "telegram", chatId, messageId: userMessageId },
-      (text: string, done: boolean) => {
-        if (done) {
-          stopTyping();
-          // Send final message — use chunking for long responses, reply-quote original
-          void (async () => {
-            const routeResult = getLastRouteResult();
-            const footer = routeResult
-              ? (routeResult.routerMode === "auto" ? `⚡ auto · ${routeResult.model}` : routeResult.model)
-              : undefined;
-            const chunks = formatTelegramMessage(text, footer);
-            const sendChunk = async (chunk: { formatted: string; fallback: string }, isFirst: boolean) => {
-              const opts = isFirst
-                ? { parse_mode: "HTML" as const, reply_parameters: replyParams }
-                : { parse_mode: "HTML" as const };
-              await ctx.reply(chunk.formatted, opts).catch(
-                () => ctx.reply(chunk.fallback, isFirst ? { reply_parameters: replyParams } : {})
-              );
-            };
-            try {
-              for (let i = 0; i < chunks.length; i++) {
-                await sendChunk(chunks[i], i === 0);
-              }
-            } catch {
-              try {
-                for (let i = 0; i < chunks.length; i++) {
-                  await ctx.reply(chunks[i].fallback, i === 0 ? { reply_parameters: replyParams } : {});
-                }
-              } catch {
-                // Nothing more we can do
-              }
-            }
-          })();
-        }
-      }
-    );
+    await dispatchTelegramPrompt(ctx, ctx.message.text);
   });
 
   return bot;

@@ -86,6 +86,17 @@ export interface AutomationProposalRecord {
   completedAt: string | null;
 }
 
+export interface ShownItemRecord {
+  workflowSlug: string;
+  itemType: string;
+  itemKey: string;
+  title: string | null;
+  summary: string | null;
+  firstShownAt: string;
+  lastShownAt: string;
+  showCount: number;
+}
+
 export function getDb(): Database.Database {
   if (!db) {
     ensureMaxHome();
@@ -184,6 +195,20 @@ export function getDb(): Database.Database {
       )
     `);
     db.exec(`
+      CREATE TABLE IF NOT EXISTS shown_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workflow_slug TEXT NOT NULL,
+        item_type TEXT NOT NULL,
+        item_key TEXT NOT NULL,
+        title TEXT,
+        summary TEXT,
+        first_shown_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        last_shown_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        show_count INTEGER NOT NULL DEFAULT 1,
+        UNIQUE (workflow_slug, item_type, item_key)
+      )
+    `);
+    db.exec(`
       CREATE INDEX IF NOT EXISTS idx_permission_events_created_at
       ON permission_events (created_at DESC)
     `);
@@ -194,6 +219,14 @@ export function getDb(): Database.Database {
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_automation_proposals_status_created_at
       ON automation_proposals (status, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_shown_items_lookup
+      ON shown_items (workflow_slug, item_type, last_shown_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_shown_items_last_shown_at
+      ON shown_items (last_shown_at DESC)
     `);
     try {
       db.prepare(`INSERT INTO conversation_log (role, content, source) VALUES ('system', '__migration_test__', 'test')`).run();
@@ -540,6 +573,122 @@ export function createAutomationProposal(proposal: {
     proposal.sourceWorkflow ?? null,
   );
   return result.lastInsertRowid as number;
+}
+
+export function listShownItems(args: {
+  workflowSlug: string;
+  itemType: string;
+  sinceHours?: number;
+  limit?: number;
+}): ShownItemRecord[] {
+  const db = getDb();
+  const sinceHours = Math.min(Math.max(args.sinceHours ?? 24, 1), 24 * 30);
+  const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
+  const rows = db.prepare(`
+    SELECT
+      workflow_slug,
+      item_type,
+      item_key,
+      title,
+      summary,
+      first_shown_at,
+      last_shown_at,
+      show_count
+    FROM shown_items
+    WHERE workflow_slug = ?
+      AND item_type = ?
+      AND last_shown_at >= datetime('now', ?)
+    ORDER BY last_shown_at DESC
+    LIMIT ?
+  `).all(
+    args.workflowSlug,
+    args.itemType,
+    `-${sinceHours} hours`,
+    limit,
+  ) as Array<{
+    workflow_slug: string;
+    item_type: string;
+    item_key: string;
+    title: string | null;
+    summary: string | null;
+    first_shown_at: string;
+    last_shown_at: string;
+    show_count: number;
+  }>;
+
+  return rows.map((row) => ({
+    workflowSlug: row.workflow_slug,
+    itemType: row.item_type,
+    itemKey: row.item_key,
+    title: row.title,
+    summary: row.summary,
+    firstShownAt: row.first_shown_at,
+    lastShownAt: row.last_shown_at,
+    showCount: row.show_count,
+  }));
+}
+
+export function markShownItems(items: Array<{
+  workflowSlug: string;
+  itemType: string;
+  itemKey: string;
+  title?: string;
+  summary?: string;
+}>): number {
+  if (items.length === 0) return 0;
+
+  const normalizedItems = items.flatMap((item) => {
+    const workflowSlug = item.workflowSlug.trim();
+    const itemType = item.itemType.trim();
+    const itemKey = item.itemKey.trim();
+    if (workflowSlug.length === 0 || itemType.length === 0 || itemKey.length === 0) {
+      return [];
+    }
+
+    return [{
+      workflowSlug,
+      itemType,
+      itemKey,
+      title: item.title,
+      summary: item.summary,
+    }];
+  });
+  if (normalizedItems.length === 0) return 0;
+
+  const db = getDb();
+  const upsert = db.prepare(`
+    INSERT INTO shown_items (
+      workflow_slug,
+      item_type,
+      item_key,
+      title,
+      summary
+    ) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(workflow_slug, item_type, item_key) DO UPDATE SET
+      title = CASE WHEN excluded.title IS NULL THEN title ELSE excluded.title END,
+      summary = CASE WHEN excluded.summary IS NULL THEN summary ELSE excluded.summary END,
+      last_shown_at = CURRENT_TIMESTAMP,
+      show_count = shown_items.show_count + 1
+  `);
+  const cleanup = db.prepare(`
+    DELETE FROM shown_items
+    WHERE last_shown_at < datetime('now', '-30 days')
+  `);
+
+  db.transaction(() => {
+    for (const item of normalizedItems) {
+      upsert.run(
+        item.workflowSlug,
+        item.itemType,
+        item.itemKey,
+        item.title ?? null,
+        item.summary ?? null,
+      );
+    }
+    cleanup.run();
+  })();
+
+  return normalizedItems.length;
 }
 
 export function listAutomationProposals(

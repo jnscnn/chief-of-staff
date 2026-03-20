@@ -13,6 +13,8 @@ import {
   getDb,
   listAutomationProposals,
   listScheduledWorkflows,
+  listShownItems,
+  markShownItems,
   removeMemory,
   searchMemories,
   setScheduledWorkflowEnabled,
@@ -954,6 +956,53 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         }
         refreshChiefOfStaffScheduler();
         return `Scheduled workflow '${args.slug}' ${args.enabled ? "enabled" : "disabled"}.`;
+      },
+    }),
+
+    defineTool("get_shown_items", {
+      description:
+        "List recently shown workflow items so recurring background routines can avoid resurfacing the same emails or suggestions every run. " +
+        "Use before generating delta-style inbox reports.",
+      parameters: z.object({
+        workflow_slug: z.string().trim().min(1).describe("Workflow slug such as inbox-triage"),
+        item_type: z.string().trim().min(1).describe("Item bucket such as email or todoist-followup"),
+        since_hours: z.number().int().min(1).max(24 * 30).optional().describe("Lookback window in hours (default 24)"),
+        limit: z.number().int().min(1).max(200).optional().describe("Maximum records to return (default 50)"),
+      }),
+      handler: async (args) => {
+        const items = listShownItems({
+          workflowSlug: args.workflow_slug,
+          itemType: args.item_type,
+          sinceHours: args.since_hours,
+          limit: args.limit,
+        });
+        return items.length === 0 ? "[]" : JSON.stringify(items, null, 2);
+      },
+    }),
+
+    defineTool("mark_items_shown", {
+      description:
+        "Record the exact items you surfaced in a background report so future recurring runs can suppress duplicates until something materially changes.",
+      parameters: z.object({
+        items: z.array(
+          z.object({
+            workflow_slug: z.string().trim().min(1).describe("Workflow slug such as inbox-triage"),
+            item_type: z.string().trim().min(1).describe("Item bucket such as email or todoist-followup"),
+            item_key: z.string().trim().min(1).describe("Stable dedup key such as an Outlook item ID or sender+subject+timestamp"),
+            title: z.string().optional().describe("Optional short title for operator review"),
+            summary: z.string().optional().describe("Optional short summary of why the item was shown"),
+          }),
+        ).min(1).max(50).describe("Items actually surfaced to Jonas"),
+      }),
+      handler: async (args) => {
+        const recorded = markShownItems(args.items.map((item) => ({
+          workflowSlug: item.workflow_slug,
+          itemType: item.item_type,
+          itemKey: item.item_key,
+          title: item.title,
+          summary: item.summary,
+        })));
+        return `Recorded ${recorded} shown item(s).`;
       },
     }),
 

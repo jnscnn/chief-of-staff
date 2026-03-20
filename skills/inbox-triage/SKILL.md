@@ -53,6 +53,8 @@ This skill defines the review-first urgent email workflow used by the reference 
 12. For borderline or uncertain misses, stage a `custom` automation proposal so Jonas can review likely misses later.
 13. If Jonas corrects a flagged or missed email, record the lesson with `record_inbox_triage_feedback` so future runs reflect his preferences.
 14. Stage automation proposals for email flagging or Todoist follow-up creation instead of mutating immediately unless Jonas is explicitly approving an already-staged proposal in the current turn.
+15. For recurring background runs, use `get_shown_items` before the final report so you can suppress items already surfaced recently unless their urgency or bucket materially changed, then `mark_items_shown` for the items you actually showed.
+16. Before staging a new Todoist follow-up proposal, review existing pending or approved proposals and avoid duplicates for the same work.
 
 ## Reporting contract
 
