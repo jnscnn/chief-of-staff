@@ -16,14 +16,35 @@ export const PERMISSION_KINDS = [
 
 export const PERMISSION_RULE_MODES = ["allow", "deny", "heuristic"] as const;
 export const WORKFLOW_SCHEDULE_KINDS = ["daily", "interval"] as const;
+export const WORKFLOW_RUN_TRIGGER_KINDS = ["scheduled", "manual"] as const;
+export const WORKFLOW_RUN_STATUSES = ["pending", "running", "completed", "failed"] as const;
 export const AUTOMATION_PROPOSAL_KINDS = ["todoist", "email", "files", "notes", "custom"] as const;
 export const AUTOMATION_PROPOSAL_STATUSES = ["pending", "approved", "rejected", "applied", "failed"] as const;
+export const ENTITY_CATALOG_TYPES = ["email", "task", "meeting", "note", "document"] as const;
+export const ENTITY_RELATIONSHIP_TYPES = ["originates-from", "supports", "created-from-proposal", "duplicates", "supersedes"] as const;
+export const ENTITY_RELATIONSHIP_CREATED_BY = ["workflow", "proposal", "mutation", "backfill", "manual"] as const;
+export const EXECUTION_TRACE_OWNER_KINDS = ["workflow-run", "proposal"] as const;
+export const WORKFLOW_ENTITY_EVENT_KINDS = [
+  "shown",
+  "proposal_staged",
+  "proposal_execution_started",
+  "proposal_applied",
+  "proposal_autolinked",
+  "proposal_failed",
+] as const;
 
 export type PermissionKind = typeof PERMISSION_KINDS[number];
 export type PermissionRuleMode = typeof PERMISSION_RULE_MODES[number];
 export type WorkflowScheduleKind = typeof WORKFLOW_SCHEDULE_KINDS[number];
+export type WorkflowRunTriggerKind = typeof WORKFLOW_RUN_TRIGGER_KINDS[number];
+export type WorkflowRunStatus = typeof WORKFLOW_RUN_STATUSES[number];
 export type AutomationProposalKind = typeof AUTOMATION_PROPOSAL_KINDS[number];
 export type AutomationProposalStatus = typeof AUTOMATION_PROPOSAL_STATUSES[number];
+export type EntityCatalogType = typeof ENTITY_CATALOG_TYPES[number];
+export type EntityRelationshipType = typeof ENTITY_RELATIONSHIP_TYPES[number];
+export type EntityRelationshipCreatedBy = typeof ENTITY_RELATIONSHIP_CREATED_BY[number];
+export type ExecutionTraceOwnerKind = typeof EXECUTION_TRACE_OWNER_KINDS[number];
+export type WorkflowEntityEventKind = typeof WORKFLOW_ENTITY_EVENT_KINDS[number];
 
 export interface PermissionRuleRecord {
   kind: PermissionKind;
@@ -51,6 +72,8 @@ export interface ScheduledWorkflowSeed {
   hour?: number;
   minute?: number;
   intervalMinutes?: number;
+  activeStartHour?: number;
+  activeEndHour?: number;
   enabled?: boolean;
 }
 
@@ -62,9 +85,25 @@ export interface ScheduledWorkflowRecord {
   hour: number | null;
   minute: number | null;
   intervalMinutes: number | null;
+  activeStartHour: number | null;
+  activeEndHour: number | null;
   enabled: boolean;
   lastRunAt: string | null;
   nextRunAt: string | null;
+  updatedAt: string;
+}
+
+export interface WorkflowRunRecord {
+  id: number;
+  workflowSlug: string;
+  triggerKind: WorkflowRunTriggerKind;
+  status: WorkflowRunStatus;
+  scheduledFor: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  resultSummary: string | null;
+  errorMessage: string | null;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -78,12 +117,28 @@ export interface AutomationProposalRecord {
   payloadJson: string | null;
   status: AutomationProposalStatus;
   sourceWorkflow: string | null;
+  workflowRunId: number | null;
+  primaryEntityId: string | null;
+  linkedEntityIdsJson: string | null;
+  dedupKey: string | null;
   decisionNote: string | null;
   resultNote: string | null;
   createdAt: string;
   updatedAt: string;
   decidedAt: string | null;
   completedAt: string | null;
+  executionStartedAt: string | null;
+}
+
+export interface ExecutionTraceRecord {
+  id: number;
+  ownerKind: ExecutionTraceOwnerKind;
+  workflowRunId: number | null;
+  proposalId: number | null;
+  eventKind: string;
+  message: string;
+  detailJson: string | null;
+  createdAt: string;
 }
 
 export interface ShownItemRecord {
@@ -92,9 +147,87 @@ export interface ShownItemRecord {
   itemKey: string;
   title: string | null;
   summary: string | null;
+  workflowRunId: number | null;
   firstShownAt: string;
   lastShownAt: string;
   showCount: number;
+}
+
+export interface EntityCatalogRecord {
+  canonicalId: string;
+  entityType: EntityCatalogType;
+  sourceSystem: string;
+  sourceKey: string;
+  title: string | null;
+  summary: string | null;
+  fingerprint: string | null;
+  metadataJson: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutomationProposalEntityRecord extends EntityCatalogRecord {
+  proposalId: number;
+  entityRole: string;
+  linkedAt: string;
+}
+
+export interface WorkflowEntityEventRecord {
+  id: number;
+  workflowRunId: number;
+  canonicalEntityId: string;
+  eventKind: WorkflowEntityEventKind;
+  payloadJson: string | null;
+  createdAt: string;
+}
+
+export interface EntityRelationshipRecord {
+  id: number;
+  relationKey: string;
+  fromEntityId: string;
+  relationshipType: EntityRelationshipType;
+  toEntityId: string;
+  workflowRunId: number | null;
+  proposalId: number | null;
+  createdBy: EntityRelationshipCreatedBy;
+  metadataJson: string | null;
+  createdAt: string;
+}
+
+export interface WorkflowEntityEventWrite {
+  workflowRunId?: number | null;
+  canonicalEntityId?: string | null;
+  eventKind: WorkflowEntityEventKind;
+  payload?: Record<string, unknown>;
+}
+
+export interface EntityRelationshipWrite {
+  relationKey: string;
+  fromEntityId: string;
+  relationshipType: EntityRelationshipType;
+  toEntityId: string;
+  workflowRunId?: number | null;
+  proposalId?: number | null;
+  createdBy: EntityRelationshipCreatedBy;
+  metadata?: Record<string, unknown>;
+}
+
+interface NormalizedWorkflowEntityEventWrite {
+  workflowRunId: number;
+  canonicalEntityId: string;
+  eventKind: WorkflowEntityEventKind;
+  payloadJson: string | null;
+}
+
+interface NormalizedEntityRelationshipWrite {
+  relationKey: string;
+  fromEntityId: string;
+  relationshipType: EntityRelationshipType;
+  toEntityId: string;
+  workflowRunId: number | null;
+  proposalId: number | null;
+  createdBy: EntityRelationshipCreatedBy;
+  metadataJson: string | null;
 }
 
 export function getDb(): Database.Database {
@@ -168,6 +301,8 @@ export function getDb(): Database.Database {
         hour INTEGER,
         minute INTEGER,
         interval_minutes INTEGER,
+        active_start_hour INTEGER,
+        active_end_hour INTEGER,
         enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
         last_run_at DATETIME,
         next_run_at DATETIME,
@@ -186,12 +321,97 @@ export function getDb(): Database.Database {
         payload_json TEXT,
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected', 'applied', 'failed')),
         source_workflow TEXT,
+        workflow_run_id INTEGER,
+        primary_entity_id TEXT,
+        linked_entity_ids_json TEXT,
+        dedup_key TEXT,
         decision_note TEXT,
         result_note TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         decided_at DATETIME,
-        applied_at DATETIME
+        applied_at DATETIME,
+        completed_at DATETIME,
+        execution_started_at DATETIME
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS workflow_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workflow_slug TEXT NOT NULL,
+        trigger_kind TEXT NOT NULL CHECK(trigger_kind IN ('scheduled', 'manual')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'running', 'completed', 'failed')),
+        scheduled_for DATETIME,
+        started_at DATETIME,
+        completed_at DATETIME,
+        result_summary TEXT,
+        error_message TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS execution_traces (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_kind TEXT NOT NULL CHECK(owner_kind IN ('workflow-run', 'proposal')),
+        workflow_run_id INTEGER,
+        proposal_id INTEGER,
+        event_kind TEXT NOT NULL,
+        message TEXT NOT NULL,
+        detail_json TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        CHECK (
+          (workflow_run_id IS NOT NULL AND proposal_id IS NULL)
+          OR (workflow_run_id IS NULL AND proposal_id IS NOT NULL)
+        )
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS entity_catalog (
+        canonical_id TEXT PRIMARY KEY,
+        entity_type TEXT NOT NULL CHECK(entity_type IN ('email', 'task', 'meeting', 'note', 'document')),
+        source_system TEXT NOT NULL,
+        source_key TEXT NOT NULL,
+        title TEXT,
+        summary TEXT,
+        fingerprint TEXT,
+        metadata_json TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (entity_type, source_system, source_key)
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS automation_proposal_entities (
+        proposal_id INTEGER NOT NULL,
+        canonical_entity_id TEXT NOT NULL,
+        entity_role TEXT NOT NULL DEFAULT 'related',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (proposal_id, canonical_entity_id, entity_role)
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS workflow_entity_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workflow_run_id INTEGER NOT NULL,
+        canonical_entity_id TEXT NOT NULL,
+        event_kind TEXT NOT NULL CHECK(event_kind IN ('shown', 'proposal_staged', 'proposal_execution_started', 'proposal_applied', 'proposal_autolinked', 'proposal_failed')),
+        payload_json TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS entity_relationships (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        relation_key TEXT NOT NULL UNIQUE,
+        from_entity_id TEXT NOT NULL,
+        relationship_type TEXT NOT NULL CHECK(relationship_type IN ('originates-from', 'supports', 'created-from-proposal', 'duplicates', 'supersedes')),
+        to_entity_id TEXT NOT NULL,
+        workflow_run_id INTEGER,
+        proposal_id INTEGER,
+        created_by TEXT NOT NULL CHECK(created_by IN ('workflow', 'proposal', 'mutation', 'backfill', 'manual')),
+        metadata_json TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
     db.exec(`
@@ -202,6 +422,7 @@ export function getDb(): Database.Database {
         item_key TEXT NOT NULL,
         title TEXT,
         summary TEXT,
+        workflow_run_id INTEGER,
         first_shown_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         last_shown_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         show_count INTEGER NOT NULL DEFAULT 1,
@@ -219,6 +440,62 @@ export function getDb(): Database.Database {
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_automation_proposals_status_created_at
       ON automation_proposals (status, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_automation_proposals_status_execution_started_at
+      ON automation_proposals (status, execution_started_at)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_workflow_runs_slug_created_at
+      ON workflow_runs (workflow_slug, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_workflow_runs_status_created_at
+      ON workflow_runs (status, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_execution_traces_workflow_run_created_at
+      ON execution_traces (workflow_run_id, created_at DESC, id DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_execution_traces_proposal_created_at
+      ON execution_traces (proposal_id, created_at DESC, id DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_entity_catalog_type_updated_at
+      ON entity_catalog (entity_type, updated_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_automation_proposal_entities_proposal_id
+      ON automation_proposal_entities (proposal_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_automation_proposal_entities_entity_id
+      ON automation_proposal_entities (canonical_entity_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_workflow_entity_events_run_created_at
+      ON workflow_entity_events (workflow_run_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_workflow_entity_events_entity_created_at
+      ON workflow_entity_events (canonical_entity_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_workflow_entity_events_kind_created_at
+      ON workflow_entity_events (event_kind, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_entity_relationships_from_entity_id
+      ON entity_relationships (from_entity_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_entity_relationships_to_entity_id
+      ON entity_relationships (to_entity_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_entity_relationships_relationship_type
+      ON entity_relationships (relationship_type, created_at DESC)
     `);
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_shown_items_lookup
@@ -245,8 +522,181 @@ export function getDb(): Database.Database {
       db.exec(`INSERT INTO conversation_log (role, content, source, ts) SELECT role, content, source, ts FROM conversation_log_old`);
       db.exec(`DROP TABLE conversation_log_old`);
     }
+    try {
+      db.exec(`ALTER TABLE automation_proposals ADD COLUMN execution_started_at DATETIME`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE automation_proposals ADD COLUMN completed_at DATETIME`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE automation_proposals ADD COLUMN workflow_run_id INTEGER`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE automation_proposals ADD COLUMN primary_entity_id TEXT`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE automation_proposals ADD COLUMN linked_entity_ids_json TEXT`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE automation_proposals ADD COLUMN dedup_key TEXT`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE shown_items ADD COLUMN workflow_run_id INTEGER`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE scheduled_workflows ADD COLUMN active_start_hour INTEGER`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE scheduled_workflows ADD COLUMN active_end_hour INTEGER`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE workflow_entity_events ADD COLUMN payload_json TEXT`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.prepare(`
+        INSERT INTO workflow_entity_events (workflow_run_id, canonical_entity_id, event_kind)
+        VALUES (1, '__workflow_entity_event_migration_test__', 'proposal_autolinked')
+      `).run();
+      db.prepare(`
+        DELETE FROM workflow_entity_events
+        WHERE canonical_entity_id = '__workflow_entity_event_migration_test__'
+      `).run();
+    } catch {
+      db.exec(`ALTER TABLE workflow_entity_events RENAME TO workflow_entity_events_old`);
+      db.exec(`
+        CREATE TABLE workflow_entity_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          workflow_run_id INTEGER NOT NULL,
+          canonical_entity_id TEXT NOT NULL,
+          event_kind TEXT NOT NULL CHECK(event_kind IN ('shown', 'proposal_staged', 'proposal_execution_started', 'proposal_applied', 'proposal_autolinked', 'proposal_failed')),
+          payload_json TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      db.exec(`
+        INSERT INTO workflow_entity_events (id, workflow_run_id, canonical_entity_id, event_kind, payload_json, created_at)
+        SELECT id, workflow_run_id, canonical_entity_id, event_kind, payload_json, created_at
+        FROM workflow_entity_events_old
+      `);
+      db.exec(`DROP TABLE workflow_entity_events_old`);
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_automation_proposals_workflow_run_id
+      ON automation_proposals (workflow_run_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_automation_proposals_primary_entity_id
+      ON automation_proposals (primary_entity_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_automation_proposals_open_dedup_key
+      ON automation_proposals (dedup_key)
+      WHERE dedup_key IS NOT NULL AND status IN ('pending', 'approved')
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_shown_items_workflow_run_id
+      ON shown_items (workflow_run_id, last_shown_at DESC)
+    `);
+    db.prepare(`
+      UPDATE automation_proposals
+      SET completed_at = COALESCE(completed_at, applied_at)
+      WHERE applied_at IS NOT NULL
+    `).run();
     db.prepare(`DELETE FROM conversation_log WHERE id NOT IN (SELECT id FROM conversation_log ORDER BY id DESC LIMIT 200)`).run();
     db.prepare(`DELETE FROM permission_events WHERE id NOT IN (SELECT id FROM permission_events ORDER BY id DESC LIMIT 5000)`).run();
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS accounts (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL,
+        slug        TEXT UNIQUE,
+        owner       TEXT,
+        priority    TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('critical','high','normal','low')),
+        status      TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','closed')),
+        metadata_json TEXT,
+        created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS contacts (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        name             TEXT NOT NULL,
+        email            TEXT UNIQUE,
+        account_id       INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+        role             TEXT CHECK(role IN ('customer','partner','internal','stakeholder')),
+        relationship     TEXT,
+        priority         TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('critical','high','normal','low')),
+        last_interaction TEXT,
+        notes            TEXT,
+        metadata_json    TEXT,
+        created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS workstreams (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id    INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+        name          TEXT NOT NULL,
+        status        TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','closed')),
+        priority      TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('critical','high','normal','low')),
+        deadline      TEXT,
+        health_score  INTEGER NOT NULL DEFAULT 5 CHECK(health_score BETWEEN 1 AND 10),
+        metadata_json TEXT,
+        created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS push_events (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        rule_slug   TEXT NOT NULL,
+        entity_id   TEXT,
+        pushed_at   TEXT NOT NULL,
+        channel     TEXT NOT NULL DEFAULT 'telegram',
+        suppressed  INTEGER NOT NULL DEFAULT 0
+      )
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_push_events_rule
+      ON push_events(rule_slug, entity_id)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_contacts_email
+      ON contacts(email)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_contacts_account_id
+      ON contacts(account_id)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_workstreams_account_id
+      ON workstreams(account_id)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_workstreams_status
+      ON workstreams(status)
+    `);
   }
   return db;
 }
@@ -441,8 +891,10 @@ export function seedScheduledWorkflows(seeds: ScheduledWorkflowSeed[]): void {
       hour,
       minute,
       interval_minutes,
+      active_start_hour,
+      active_end_hour,
       enabled
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(slug) DO UPDATE SET
       description = excluded.description,
       prompt = excluded.prompt,
@@ -450,6 +902,8 @@ export function seedScheduledWorkflows(seeds: ScheduledWorkflowSeed[]): void {
       hour = excluded.hour,
       minute = excluded.minute,
       interval_minutes = excluded.interval_minutes,
+      active_start_hour = excluded.active_start_hour,
+      active_end_hour = excluded.active_end_hour,
       updated_at = CURRENT_TIMESTAMP
   `);
 
@@ -462,6 +916,8 @@ export function seedScheduledWorkflows(seeds: ScheduledWorkflowSeed[]): void {
       seed.hour ?? null,
       seed.minute ?? null,
       seed.intervalMinutes ?? null,
+      seed.activeStartHour ?? null,
+      seed.activeEndHour ?? null,
       seed.enabled ? 1 : 0,
     );
   }
@@ -478,6 +934,8 @@ export function listScheduledWorkflows(): ScheduledWorkflowRecord[] {
       hour,
       minute,
       interval_minutes,
+      active_start_hour,
+      active_end_hour,
       enabled,
       last_run_at,
       next_run_at,
@@ -488,13 +946,15 @@ export function listScheduledWorkflows(): ScheduledWorkflowRecord[] {
     slug: string;
     description: string;
     prompt: string;
-    schedule_kind: WorkflowScheduleKind;
-    hour: number | null;
-    minute: number | null;
-    interval_minutes: number | null;
-    enabled: number;
-    last_run_at: string | null;
-    next_run_at: string | null;
+      schedule_kind: WorkflowScheduleKind;
+      hour: number | null;
+      minute: number | null;
+      interval_minutes: number | null;
+      active_start_hour: number | null;
+      active_end_hour: number | null;
+      enabled: number;
+      last_run_at: string | null;
+      next_run_at: string | null;
     updated_at: string;
   }>;
 
@@ -506,11 +966,34 @@ export function listScheduledWorkflows(): ScheduledWorkflowRecord[] {
     hour: row.hour,
     minute: row.minute,
     intervalMinutes: row.interval_minutes,
+    activeStartHour: row.active_start_hour,
+    activeEndHour: row.active_end_hour,
     enabled: row.enabled === 1,
     lastRunAt: row.last_run_at,
     nextRunAt: row.next_run_at,
     updatedAt: row.updated_at,
   }));
+}
+
+export function renameScheduledWorkflowSlug(oldSlug: string, newSlug: string): boolean {
+  const db = getDb();
+  const normalizedOldSlug = oldSlug.trim();
+  const normalizedNewSlug = newSlug.trim();
+  if (normalizedOldSlug.length === 0 || normalizedNewSlug.length === 0 || normalizedOldSlug === normalizedNewSlug) {
+    return false;
+  }
+
+  const existingNew = db.prepare(`SELECT slug FROM scheduled_workflows WHERE slug = ?`).get(normalizedNewSlug) as { slug: string } | undefined;
+  if (existingNew) {
+    return false;
+  }
+
+  const result = db.prepare(`
+    UPDATE scheduled_workflows
+    SET slug = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE slug = ?
+  `).run(normalizedNewSlug, normalizedOldSlug);
+  return result.changes > 0;
 }
 
 export function setScheduledWorkflowEnabled(slug: string, enabled: boolean): boolean {
@@ -543,6 +1026,378 @@ export function markScheduledWorkflowRun(slug: string, lastRunAt: string, nextRu
   return result.changes > 0;
 }
 
+type WorkflowRunRow = {
+  id: number;
+  workflow_slug: string;
+  trigger_kind: WorkflowRunTriggerKind;
+  status: WorkflowRunStatus;
+  scheduled_for: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  result_summary: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type ExecutionTraceRow = {
+  id: number;
+  owner_kind: ExecutionTraceOwnerKind;
+  workflow_run_id: number | null;
+  proposal_id: number | null;
+  event_kind: string;
+  message: string;
+  detail_json: string | null;
+  created_at: string;
+};
+
+function normalizeExecutionTraceMessage(message: string): string {
+  return message
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, 2_000);
+}
+
+function mapExecutionTraceRecord(row: ExecutionTraceRow): ExecutionTraceRecord {
+  return {
+    id: row.id,
+    ownerKind: row.owner_kind,
+    workflowRunId: row.workflow_run_id,
+    proposalId: row.proposal_id,
+    eventKind: row.event_kind,
+    message: row.message,
+    detailJson: row.detail_json,
+    createdAt: row.created_at,
+  };
+}
+
+function mapWorkflowRunRecord(row: WorkflowRunRow): WorkflowRunRecord {
+  return {
+    id: row.id,
+    workflowSlug: row.workflow_slug,
+    triggerKind: row.trigger_kind,
+    status: row.status,
+    scheduledFor: row.scheduled_for,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    resultSummary: row.result_summary,
+    errorMessage: row.error_message,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function appendExecutionTrace(args: {
+  workflowRunId?: number;
+  proposalId?: number;
+  eventKind: string;
+  message: string;
+  detailJson?: string | null;
+  createdAt?: string;
+}): number {
+  const eventKind = args.eventKind.trim();
+  const message = normalizeExecutionTraceMessage(args.message);
+  if (eventKind.length === 0 || message.length === 0) {
+    return 0;
+  }
+
+  const hasWorkflowRunId = Number.isInteger(args.workflowRunId) && (args.workflowRunId ?? 0) > 0;
+  const hasProposalId = Number.isInteger(args.proposalId) && (args.proposalId ?? 0) > 0;
+  if (hasWorkflowRunId === hasProposalId) {
+    return 0;
+  }
+
+  const db = getDb();
+  const result = db.prepare(`
+    INSERT INTO execution_traces (
+      owner_kind,
+      workflow_run_id,
+      proposal_id,
+      event_kind,
+      message,
+      detail_json,
+      created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+  `).run(
+    hasWorkflowRunId ? "workflow-run" : "proposal",
+    hasWorkflowRunId ? args.workflowRunId ?? null : null,
+    hasProposalId ? args.proposalId ?? null : null,
+    eventKind,
+    message,
+    args.detailJson ?? null,
+    args.createdAt ?? null,
+  );
+  return result.lastInsertRowid as number;
+}
+
+export function listExecutionTraces(args: {
+  workflowRunId?: number | null;
+  proposalId?: number | null;
+  limit?: number | null;
+}): ExecutionTraceRecord[] {
+  const hasWorkflowRunId = Number.isInteger(args.workflowRunId) && (args.workflowRunId ?? 0) > 0;
+  const hasProposalId = Number.isInteger(args.proposalId) && (args.proposalId ?? 0) > 0;
+  if (hasWorkflowRunId === hasProposalId) {
+    return [];
+  }
+
+  const limit = Math.min(Math.max(args.limit ?? 12, 1), 100);
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT
+      id,
+      owner_kind,
+      workflow_run_id,
+      proposal_id,
+      event_kind,
+      message,
+      detail_json,
+      created_at
+    FROM execution_traces
+    WHERE ${hasWorkflowRunId ? "workflow_run_id = ?" : "proposal_id = ?"}
+    ORDER BY created_at DESC, id DESC
+    LIMIT ?
+  `).all(
+    hasWorkflowRunId ? args.workflowRunId ?? null : args.proposalId ?? null,
+    limit,
+  ) as ExecutionTraceRow[];
+
+  return rows.reverse().map(mapExecutionTraceRecord);
+}
+
+export function createWorkflowRun(run: {
+  workflowSlug: string;
+  triggerKind: WorkflowRunTriggerKind;
+  scheduledFor?: string;
+}): number {
+  const db = getDb();
+  const result = db.prepare(`
+    INSERT INTO workflow_runs (
+      workflow_slug,
+      trigger_kind,
+      scheduled_for
+    ) VALUES (?, ?, ?)
+  `).run(run.workflowSlug, run.triggerKind, run.scheduledFor ?? null);
+  const runId = result.lastInsertRowid as number;
+  const scheduleMessage = run.scheduledFor
+    ? `Workflow run queued for ${run.workflowSlug} (${run.triggerKind}) and scheduled for ${run.scheduledFor}.`
+    : `Workflow run queued for ${run.workflowSlug} (${run.triggerKind}).`;
+  appendExecutionTrace({
+    workflowRunId: runId,
+    eventKind: "queued",
+    message: scheduleMessage,
+  });
+  return runId;
+}
+
+export function startWorkflowRun(
+  id: number,
+  args?: {
+    startedAt?: string;
+    resultSummary?: string;
+  },
+): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE workflow_runs
+    SET
+      status = 'running',
+      started_at = CASE
+        WHEN started_at IS NULL THEN COALESCE(?, CURRENT_TIMESTAMP)
+        ELSE started_at
+      END,
+      result_summary = COALESCE(?, result_summary),
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status = 'pending'
+  `).run(args?.startedAt ?? null, args?.resultSummary ?? null, id);
+  if (result.changes > 0) {
+    appendExecutionTrace({
+      workflowRunId: id,
+      eventKind: "started",
+      message: args?.startedAt
+        ? `Workflow execution started at ${args.startedAt}.`
+        : "Workflow execution started.",
+    });
+    return true;
+  }
+  return false;
+}
+
+export function updateWorkflowRun(
+  id: number,
+  update: {
+    scheduledFor?: string | null;
+    resultSummary?: string | null;
+    errorMessage?: string | null;
+  },
+): boolean {
+  const assignments: string[] = [];
+  const params: Array<number | string | null> = [];
+
+  if ("scheduledFor" in update) {
+    assignments.push(`scheduled_for = ?`);
+    params.push(update.scheduledFor ?? null);
+  }
+  if ("resultSummary" in update) {
+    assignments.push(`result_summary = ?`);
+    params.push(update.resultSummary ?? null);
+  }
+  if ("errorMessage" in update) {
+    assignments.push(`error_message = ?`);
+    params.push(update.errorMessage ?? null);
+  }
+  if (assignments.length === 0) {
+    return false;
+  }
+
+  assignments.push(`updated_at = CURRENT_TIMESTAMP`);
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE workflow_runs
+    SET ${assignments.join(", ")}
+    WHERE id = ?
+  `).run(...params, id);
+  return result.changes > 0;
+}
+
+export function completeWorkflowRun(
+  id: number,
+  args?: {
+    completedAt?: string;
+    resultSummary?: string;
+  },
+): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE workflow_runs
+    SET
+      status = 'completed',
+      started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+      completed_at = COALESCE(?, CURRENT_TIMESTAMP),
+      result_summary = COALESCE(?, result_summary),
+      error_message = NULL,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status IN ('pending', 'running')
+  `).run(args?.completedAt ?? null, args?.resultSummary ?? null, id);
+  if (result.changes > 0) {
+    appendExecutionTrace({
+      workflowRunId: id,
+      eventKind: "completed",
+      message: normalizeExecutionTraceMessage(args?.resultSummary ?? "Workflow completed successfully."),
+    });
+    return true;
+  }
+  return false;
+}
+
+export function failWorkflowRun(
+  id: number,
+  args?: {
+    completedAt?: string;
+    resultSummary?: string;
+    errorMessage?: string;
+  },
+): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE workflow_runs
+    SET
+      status = 'failed',
+      started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+      completed_at = COALESCE(?, CURRENT_TIMESTAMP),
+      result_summary = COALESCE(?, result_summary),
+      error_message = COALESCE(?, error_message),
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status IN ('pending', 'running')
+  `).run(
+    args?.completedAt ?? null,
+    args?.resultSummary ?? null,
+    args?.errorMessage ?? null,
+    id,
+  );
+  if (result.changes > 0) {
+    appendExecutionTrace({
+      workflowRunId: id,
+      eventKind: "failed",
+      message: normalizeExecutionTraceMessage(args?.errorMessage ?? args?.resultSummary ?? "Workflow failed."),
+    });
+    return true;
+  }
+  return false;
+}
+
+export function getWorkflowRun(id: number): WorkflowRunRecord | undefined {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT
+      id,
+      workflow_slug,
+      trigger_kind,
+      status,
+      scheduled_for,
+      started_at,
+      completed_at,
+      result_summary,
+      error_message,
+      created_at,
+      updated_at
+    FROM workflow_runs
+    WHERE id = ?
+  `).get(id) as WorkflowRunRow | undefined;
+
+  return row ? mapWorkflowRunRecord(row) : undefined;
+}
+
+export function listWorkflowRuns(args?: {
+  workflowSlug?: string | null;
+  triggerKind?: WorkflowRunTriggerKind | null;
+  status?: WorkflowRunStatus | null;
+  limit?: number | null;
+}): WorkflowRunRecord[] {
+  const db = getDb();
+  const conditions: string[] = [];
+  const params: Array<number | string> = [];
+
+  if (args?.workflowSlug) {
+    conditions.push(`workflow_slug = ?`);
+    params.push(args.workflowSlug);
+  }
+  if (args?.triggerKind) {
+    conditions.push(`trigger_kind = ?`);
+    params.push(args.triggerKind);
+  }
+  if (args?.status) {
+    conditions.push(`status = ?`);
+    params.push(args.status);
+  }
+
+  const limit = Math.min(Math.max(args?.limit ?? 20, 1), 100);
+  params.push(limit);
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const rows = db.prepare(`
+    SELECT
+      id,
+      workflow_slug,
+      trigger_kind,
+      status,
+      scheduled_for,
+      started_at,
+      completed_at,
+      result_summary,
+      error_message,
+      created_at,
+      updated_at
+    FROM workflow_runs
+    ${whereClause}
+    ORDER BY COALESCE(started_at, scheduled_for, created_at) DESC, id DESC
+    LIMIT ?
+  `).all(...params) as WorkflowRunRow[];
+
+  return rows.map(mapWorkflowRunRecord);
+}
+
 export function createAutomationProposal(proposal: {
   kind: AutomationProposalKind;
   action: string;
@@ -551,6 +1406,10 @@ export function createAutomationProposal(proposal: {
   details?: string;
   payloadJson?: string;
   sourceWorkflow?: string;
+  workflowRunId?: number;
+  primaryEntityId?: string | null;
+  linkedEntityIdsJson?: string | null;
+  dedupKey?: string | null;
 }): number {
   const db = getDb();
   const result = db.prepare(`
@@ -561,8 +1420,12 @@ export function createAutomationProposal(proposal: {
       summary,
       details,
       payload_json,
-      source_workflow
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      source_workflow,
+      workflow_run_id,
+      primary_entity_id,
+      linked_entity_ids_json,
+      dedup_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     proposal.kind,
     proposal.action,
@@ -571,19 +1434,726 @@ export function createAutomationProposal(proposal: {
     proposal.details ?? null,
     proposal.payloadJson ?? null,
     proposal.sourceWorkflow ?? null,
+    proposal.workflowRunId ?? null,
+    proposal.primaryEntityId ?? null,
+    proposal.linkedEntityIdsJson ?? null,
+    proposal.dedupKey ?? null,
   );
-  return result.lastInsertRowid as number;
+  const proposalId = result.lastInsertRowid as number;
+  appendExecutionTrace({
+    proposalId,
+    eventKind: "staged",
+    message: proposal.sourceWorkflow
+      ? `Proposal staged from ${proposal.sourceWorkflow}: ${proposal.title}.`
+      : `Proposal staged: ${proposal.title}.`,
+  });
+  return proposalId;
+}
+
+function mapAutomationProposalRecord(row: {
+  id: number;
+  kind: AutomationProposalKind;
+  action: string;
+  title: string;
+  summary: string;
+  details?: string | null;
+  payload_json?: string | null;
+  status: AutomationProposalStatus;
+  source_workflow: string | null;
+  workflow_run_id: number | null;
+  primary_entity_id?: string | null;
+  linked_entity_ids_json?: string | null;
+  dedup_key?: string | null;
+  decision_note?: string | null;
+  result_note?: string | null;
+  created_at: string;
+  updated_at: string;
+  decided_at?: string | null;
+  applied_at?: string | null;
+  completed_at?: string | null;
+  execution_started_at: string | null;
+}): AutomationProposalRecord {
+  return {
+    id: row.id,
+    kind: row.kind,
+    action: row.action,
+    title: row.title,
+    summary: row.summary,
+    details: row.details ?? null,
+    payloadJson: row.payload_json ?? null,
+    status: row.status,
+    sourceWorkflow: row.source_workflow,
+    workflowRunId: row.workflow_run_id,
+    primaryEntityId: row.primary_entity_id ?? null,
+    linkedEntityIdsJson: row.linked_entity_ids_json ?? null,
+    dedupKey: row.dedup_key ?? null,
+    decisionNote: row.decision_note ?? null,
+    resultNote: row.result_note ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    decidedAt: row.decided_at ?? null,
+    completedAt: row.completed_at ?? row.applied_at ?? null,
+    executionStartedAt: row.execution_started_at,
+  };
+}
+
+export function getEntityCatalogRecord(canonicalId: string): EntityCatalogRecord | undefined {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT
+      canonical_id,
+      entity_type,
+      source_system,
+      source_key,
+      title,
+      summary,
+      fingerprint,
+      metadata_json,
+      created_at,
+      updated_at
+    FROM entity_catalog
+    WHERE canonical_id = ?
+  `).get(canonicalId) as {
+    canonical_id: string;
+    entity_type: EntityCatalogType;
+    source_system: string;
+    source_key: string;
+    title: string | null;
+    summary: string | null;
+    fingerprint: string | null;
+    metadata_json: string | null;
+    created_at: string;
+    updated_at: string;
+  } | undefined;
+
+  if (!row) return undefined;
+
+  return {
+    canonicalId: row.canonical_id,
+    entityType: row.entity_type,
+    sourceSystem: row.source_system,
+    sourceKey: row.source_key,
+    title: row.title,
+    summary: row.summary,
+    fingerprint: row.fingerprint,
+    metadataJson: row.metadata_json,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function getEntityCatalogRecordBySource(args: {
+  entityType: EntityCatalogType;
+  sourceSystem: string;
+  sourceKey: string;
+}): EntityCatalogRecord | undefined {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT
+      canonical_id,
+      entity_type,
+      source_system,
+      source_key,
+      title,
+      summary,
+      fingerprint,
+      metadata_json,
+      created_at,
+      updated_at
+    FROM entity_catalog
+    WHERE entity_type = ? AND source_system = ? AND source_key = ?
+  `).get(args.entityType, args.sourceSystem, args.sourceKey) as {
+    canonical_id: string;
+    entity_type: EntityCatalogType;
+    source_system: string;
+    source_key: string;
+    title: string | null;
+    summary: string | null;
+    fingerprint: string | null;
+    metadata_json: string | null;
+    created_at: string;
+    updated_at: string;
+  } | undefined;
+
+  if (!row) return undefined;
+
+  return {
+    canonicalId: row.canonical_id,
+    entityType: row.entity_type,
+    sourceSystem: row.source_system,
+    sourceKey: row.source_key,
+    title: row.title,
+    summary: row.summary,
+    fingerprint: row.fingerprint,
+    metadataJson: row.metadata_json,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listEntityCatalogRecords(args: {
+  entityType?: EntityCatalogType | null;
+  sourceSystem?: string | null;
+  limit?: number | null;
+} = {}): EntityCatalogRecord[] {
+  const db = getDb();
+  const conditions: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (args.entityType && ENTITY_CATALOG_TYPES.includes(args.entityType)) {
+    conditions.push("entity_type = ?");
+    params.push(args.entityType);
+  }
+  const sourceSystem = args.sourceSystem?.trim();
+  if (sourceSystem) {
+    conditions.push("source_system = ?");
+    params.push(sourceSystem);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const limit = Math.min(Math.max(args.limit ?? 200, 1), 1000);
+  const rows = db.prepare(`
+    SELECT
+      canonical_id,
+      entity_type,
+      source_system,
+      source_key,
+      title,
+      summary,
+      fingerprint,
+      metadata_json,
+      created_at,
+      updated_at
+    FROM entity_catalog
+    ${whereClause}
+    ORDER BY updated_at DESC, created_at DESC
+    LIMIT ?
+  `).all(...params, limit) as Array<{
+    canonical_id: string;
+    entity_type: EntityCatalogType;
+    source_system: string;
+    source_key: string;
+    title: string | null;
+    summary: string | null;
+    fingerprint: string | null;
+    metadata_json: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
+
+  return rows.map((row) => ({
+    canonicalId: row.canonical_id,
+    entityType: row.entity_type,
+    sourceSystem: row.source_system,
+    sourceKey: row.source_key,
+    title: row.title,
+    summary: row.summary,
+    fingerprint: row.fingerprint,
+    metadataJson: row.metadata_json,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+}
+
+export function upsertEntityCatalogRecord(entity: {
+  canonicalId: string;
+  entityType: EntityCatalogType;
+  sourceSystem: string;
+  sourceKey: string;
+  title?: string;
+  summary?: string;
+  fingerprint?: string;
+  metadataJson?: string;
+}): EntityCatalogRecord {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO entity_catalog (
+      canonical_id,
+      entity_type,
+      source_system,
+      source_key,
+      title,
+      summary,
+      fingerprint,
+      metadata_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(entity_type, source_system, source_key) DO UPDATE SET
+      title = COALESCE(excluded.title, entity_catalog.title),
+      summary = COALESCE(excluded.summary, entity_catalog.summary),
+      fingerprint = COALESCE(excluded.fingerprint, entity_catalog.fingerprint),
+      metadata_json = COALESCE(excluded.metadata_json, entity_catalog.metadata_json),
+      updated_at = CURRENT_TIMESTAMP
+  `).run(
+    entity.canonicalId,
+    entity.entityType,
+    entity.sourceSystem,
+    entity.sourceKey,
+    entity.title ?? null,
+    entity.summary ?? null,
+    entity.fingerprint ?? null,
+    entity.metadataJson ?? null,
+  );
+  return getEntityCatalogRecordBySource({
+    entityType: entity.entityType,
+    sourceSystem: entity.sourceSystem,
+    sourceKey: entity.sourceKey,
+  })!;
+}
+
+export function linkAutomationProposalEntity(args: {
+  proposalId: number;
+  canonicalEntityId: string;
+  entityRole?: string;
+}): void {
+  const db = getDb();
+  const entityRole = args.entityRole?.trim() || "related";
+  db.prepare(`
+    INSERT INTO automation_proposal_entities (
+      proposal_id,
+      canonical_entity_id,
+      entity_role
+    ) VALUES (?, ?, ?)
+    ON CONFLICT(proposal_id, canonical_entity_id, entity_role) DO NOTHING
+  `).run(args.proposalId, args.canonicalEntityId, entityRole);
+}
+
+export function listAutomationProposalEntities(proposalId: number): AutomationProposalEntityRecord[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT
+      ape.proposal_id,
+      ape.entity_role,
+      ape.created_at AS linked_at,
+      ec.canonical_id,
+      ec.entity_type,
+      ec.source_system,
+      ec.source_key,
+      ec.title,
+      ec.summary,
+      ec.fingerprint,
+      ec.metadata_json,
+      ec.created_at,
+      ec.updated_at
+    FROM automation_proposal_entities ape
+    JOIN entity_catalog ec
+      ON ec.canonical_id = ape.canonical_entity_id
+    WHERE ape.proposal_id = ?
+    ORDER BY ape.created_at ASC, ec.created_at ASC
+  `).all(proposalId) as Array<{
+    proposal_id: number;
+    entity_role: string;
+    linked_at: string;
+    canonical_id: string;
+    entity_type: EntityCatalogType;
+    source_system: string;
+    source_key: string;
+    title: string | null;
+    summary: string | null;
+    fingerprint: string | null;
+    metadata_json: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
+
+  return rows.map((row) => ({
+    proposalId: row.proposal_id,
+    entityRole: row.entity_role,
+    linkedAt: row.linked_at,
+    canonicalId: row.canonical_id,
+    entityType: row.entity_type,
+    sourceSystem: row.source_system,
+    sourceKey: row.source_key,
+    title: row.title,
+    summary: row.summary,
+    fingerprint: row.fingerprint,
+    metadataJson: row.metadata_json,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+}
+
+function mapWorkflowEntityEventRecord(row: {
+  id: number;
+  workflow_run_id: number;
+  canonical_entity_id: string;
+  event_kind: WorkflowEntityEventKind;
+  payload_json: string | null;
+  created_at: string;
+}): WorkflowEntityEventRecord {
+  return {
+    id: row.id,
+    workflowRunId: row.workflow_run_id,
+    canonicalEntityId: row.canonical_entity_id,
+    eventKind: row.event_kind,
+    payloadJson: row.payload_json,
+    createdAt: row.created_at,
+  };
+}
+
+function normalizeWorkflowEntityEventWrites(
+  events: WorkflowEntityEventWrite[],
+): NormalizedWorkflowEntityEventWrite[] {
+  return events.flatMap((event) => {
+    if (typeof event.workflowRunId !== "number" || !Number.isInteger(event.workflowRunId) || event.workflowRunId <= 0) {
+      return [];
+    }
+
+    const canonicalEntityId = event.canonicalEntityId?.trim();
+    if (!canonicalEntityId) {
+      return [];
+    }
+
+    return [{
+      workflowRunId: event.workflowRunId,
+      canonicalEntityId,
+      eventKind: event.eventKind,
+      payloadJson: event.payload ? JSON.stringify(event.payload) : null,
+    }];
+  });
+}
+
+function insertWorkflowEntityEventRows(
+  db: Database.Database,
+  events: NormalizedWorkflowEntityEventWrite[],
+): number {
+  if (events.length === 0) {
+    return 0;
+  }
+
+  const insert = db.prepare(`
+    INSERT INTO workflow_entity_events (
+      workflow_run_id,
+      canonical_entity_id,
+      event_kind,
+      payload_json
+    ) VALUES (?, ?, ?, ?)
+  `);
+
+  for (const event of events) {
+    insert.run(
+      event.workflowRunId,
+      event.canonicalEntityId,
+      event.eventKind,
+      event.payloadJson,
+    );
+  }
+
+  return events.length;
+}
+
+export function recordWorkflowEntityEvents(events: WorkflowEntityEventWrite[]): number {
+  const normalizedEvents = normalizeWorkflowEntityEventWrites(events);
+  if (normalizedEvents.length === 0) {
+    return 0;
+  }
+
+  const db = getDb();
+  db.transaction(() => {
+    insertWorkflowEntityEventRows(db, normalizedEvents);
+  })();
+
+  return normalizedEvents.length;
+}
+
+export function listWorkflowEntityEvents(args: {
+  workflowRunId?: number | null;
+  canonicalEntityId?: string | null;
+  eventKinds?: WorkflowEntityEventKind[] | null;
+  limit?: number | null;
+} = {}): WorkflowEntityEventRecord[] {
+  const db = getDb();
+  const conditions: string[] = [];
+  const params: Array<string | number> = [];
+  const canonicalEntityId = args.canonicalEntityId?.trim();
+  const eventKinds = args.eventKinds?.filter((kind) => WORKFLOW_ENTITY_EVENT_KINDS.includes(kind));
+
+  if (typeof args.workflowRunId === "number" && Number.isInteger(args.workflowRunId) && args.workflowRunId > 0) {
+    conditions.push("workflow_run_id = ?");
+    params.push(args.workflowRunId);
+  }
+  if (canonicalEntityId) {
+    conditions.push("canonical_entity_id = ?");
+    params.push(canonicalEntityId);
+  }
+  if (eventKinds && eventKinds.length > 0) {
+    conditions.push(`event_kind IN (${eventKinds.map(() => "?").join(", ")})`);
+    params.push(...eventKinds);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const limit = Math.min(Math.max(args.limit ?? 100, 1), 500);
+  const rows = db.prepare(`
+    SELECT
+      id,
+      workflow_run_id,
+      canonical_entity_id,
+      event_kind,
+      payload_json,
+      created_at
+    FROM workflow_entity_events
+    ${whereClause}
+    ORDER BY id ASC
+    LIMIT ?
+  `).all(...params, limit) as Array<{
+    id: number;
+    workflow_run_id: number;
+    canonical_entity_id: string;
+    event_kind: WorkflowEntityEventKind;
+    payload_json: string | null;
+    created_at: string;
+  }>;
+
+  return rows.map(mapWorkflowEntityEventRecord);
+}
+
+function mapEntityRelationshipRecord(row: {
+  id: number;
+  relation_key: string;
+  from_entity_id: string;
+  relationship_type: EntityRelationshipType;
+  to_entity_id: string;
+  workflow_run_id: number | null;
+  proposal_id: number | null;
+  created_by: EntityRelationshipCreatedBy;
+  metadata_json: string | null;
+  created_at: string;
+}): EntityRelationshipRecord {
+  return {
+    id: row.id,
+    relationKey: row.relation_key,
+    fromEntityId: row.from_entity_id,
+    relationshipType: row.relationship_type,
+    toEntityId: row.to_entity_id,
+    workflowRunId: row.workflow_run_id,
+    proposalId: row.proposal_id,
+    createdBy: row.created_by,
+    metadataJson: row.metadata_json,
+    createdAt: row.created_at,
+  };
+}
+
+function normalizeEntityRelationshipWrites(
+  relationships: EntityRelationshipWrite[],
+): NormalizedEntityRelationshipWrite[] {
+  const seen = new Set<string>();
+  return relationships.flatMap((relationship) => {
+    const relationKey = relationship.relationKey.trim();
+    const fromEntityId = relationship.fromEntityId.trim();
+    const toEntityId = relationship.toEntityId.trim();
+    if (
+      relationKey.length === 0
+      || fromEntityId.length === 0
+      || toEntityId.length === 0
+      || !ENTITY_RELATIONSHIP_TYPES.includes(relationship.relationshipType)
+      || !ENTITY_RELATIONSHIP_CREATED_BY.includes(relationship.createdBy)
+    ) {
+      return [];
+    }
+
+    const dedupeKey = `${relationKey}\u0000${relationship.relationshipType}\u0000${relationship.createdBy}`;
+    if (seen.has(dedupeKey)) {
+      return [];
+    }
+    seen.add(dedupeKey);
+
+    const workflowRunId = typeof relationship.workflowRunId === "number"
+      && Number.isInteger(relationship.workflowRunId)
+      && relationship.workflowRunId > 0
+      ? relationship.workflowRunId
+      : null;
+    const proposalId = typeof relationship.proposalId === "number"
+      && Number.isInteger(relationship.proposalId)
+      && relationship.proposalId > 0
+      ? relationship.proposalId
+      : null;
+    const metadataJson = relationship.metadata ? JSON.stringify(relationship.metadata) : null;
+
+    return [{
+      relationKey,
+      fromEntityId,
+      relationshipType: relationship.relationshipType,
+      toEntityId,
+      workflowRunId,
+      proposalId,
+      createdBy: relationship.createdBy,
+      metadataJson,
+    }];
+  });
+}
+
+export function recordEntityRelationships(relationships: EntityRelationshipWrite[]): number {
+  const normalizedRelationships = normalizeEntityRelationshipWrites(relationships);
+  if (normalizedRelationships.length === 0) {
+    return 0;
+  }
+
+  const db = getDb();
+  const insert = db.prepare(`
+    INSERT INTO entity_relationships (
+      relation_key,
+      from_entity_id,
+      relationship_type,
+      to_entity_id,
+      workflow_run_id,
+      proposal_id,
+      created_by,
+      metadata_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(relation_key) DO UPDATE SET
+      workflow_run_id = COALESCE(excluded.workflow_run_id, entity_relationships.workflow_run_id),
+      proposal_id = COALESCE(excluded.proposal_id, entity_relationships.proposal_id),
+      metadata_json = COALESCE(excluded.metadata_json, entity_relationships.metadata_json)
+  `);
+
+  db.transaction(() => {
+    for (const relationship of normalizedRelationships) {
+      insert.run(
+        relationship.relationKey,
+        relationship.fromEntityId,
+        relationship.relationshipType,
+        relationship.toEntityId,
+        relationship.workflowRunId,
+        relationship.proposalId,
+        relationship.createdBy,
+        relationship.metadataJson,
+      );
+    }
+  })();
+
+  return normalizedRelationships.length;
+}
+
+export function listEntityRelationships(args: {
+  fromEntityId?: string | null;
+  toEntityId?: string | null;
+  relationshipTypes?: EntityRelationshipType[] | null;
+  proposalId?: number | null;
+  workflowRunId?: number | null;
+  limit?: number | null;
+} = {}): EntityRelationshipRecord[] {
+  const db = getDb();
+  const conditions: string[] = [];
+  const params: Array<string | number> = [];
+  const fromEntityId = args.fromEntityId?.trim();
+  const toEntityId = args.toEntityId?.trim();
+  const relationshipTypes = args.relationshipTypes?.filter((type) => ENTITY_RELATIONSHIP_TYPES.includes(type));
+
+  if (fromEntityId) {
+    conditions.push("from_entity_id = ?");
+    params.push(fromEntityId);
+  }
+  if (toEntityId) {
+    conditions.push("to_entity_id = ?");
+    params.push(toEntityId);
+  }
+  if (relationshipTypes && relationshipTypes.length > 0) {
+    conditions.push(`relationship_type IN (${relationshipTypes.map(() => "?").join(", ")})`);
+    params.push(...relationshipTypes);
+  }
+  if (typeof args.proposalId === "number" && Number.isInteger(args.proposalId) && args.proposalId > 0) {
+    conditions.push("proposal_id = ?");
+    params.push(args.proposalId);
+  }
+  if (typeof args.workflowRunId === "number" && Number.isInteger(args.workflowRunId) && args.workflowRunId > 0) {
+    conditions.push("workflow_run_id = ?");
+    params.push(args.workflowRunId);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const limit = Math.min(Math.max(args.limit ?? 100, 1), 500);
+  const rows = db.prepare(`
+    SELECT
+      id,
+      relation_key,
+      from_entity_id,
+      relationship_type,
+      to_entity_id,
+      workflow_run_id,
+      proposal_id,
+      created_by,
+      metadata_json,
+      created_at
+    FROM entity_relationships
+    ${whereClause}
+    ORDER BY id ASC
+    LIMIT ?
+  `).all(...params, limit) as Array<{
+    id: number;
+    relation_key: string;
+    from_entity_id: string;
+    relationship_type: EntityRelationshipType;
+    to_entity_id: string;
+    workflow_run_id: number | null;
+    proposal_id: number | null;
+    created_by: EntityRelationshipCreatedBy;
+    metadata_json: string | null;
+    created_at: string;
+  }>;
+
+  return rows.map(mapEntityRelationshipRecord);
 }
 
 export function listShownItems(args: {
   workflowSlug: string;
+  workflowSlugs?: string[];
   itemType: string;
   sinceHours?: number;
   limit?: number;
+  preferCanonical?: boolean;
 }): ShownItemRecord[] {
-  const db = getDb();
   const sinceHours = Math.min(Math.max(args.sinceHours ?? 24, 1), 24 * 30);
   const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
+  const workflowSlugs = normalizeShownItemWorkflowScope(args.workflowSlug, args.workflowSlugs);
+  if (args.preferCanonical === false) {
+    return listLegacyShownItems({
+      workflowSlugs,
+      itemType: args.itemType,
+      sinceHours,
+      limit,
+    });
+  }
+
+  const canonical = listCanonicalShownItems({
+    workflowSlugs,
+    itemType: args.itemType,
+    sinceHours,
+    limit,
+  });
+  const legacy = listLegacyShownItems({
+    workflowSlugs,
+    itemType: args.itemType,
+    sinceHours,
+    limit: Math.min(limit * 4, 500),
+  });
+
+  const merged = new Map<string, ShownItemRecord>();
+  for (const item of canonical.items) {
+    merged.set(item.itemKey, item);
+  }
+  for (const item of legacy) {
+    if (merged.has(item.itemKey) || canonical.representedRawKeys.has(item.itemKey)) {
+      continue;
+    }
+    merged.set(item.itemKey, item);
+  }
+
+  return Array.from(merged.values())
+    .sort((left, right) => (
+      right.lastShownAt.localeCompare(left.lastShownAt)
+      || right.showCount - left.showCount
+      || left.itemKey.localeCompare(right.itemKey)
+    ))
+    .slice(0, limit);
+}
+
+function listLegacyShownItems(args: {
+  workflowSlugs: string[];
+  itemType: string;
+  sinceHours: number;
+  limit: number;
+}): ShownItemRecord[] {
+  const db = getDb();
+  const slugPlaceholders = args.workflowSlugs.map(() => "?").join(", ");
   const rows = db.prepare(`
     SELECT
       workflow_slug,
@@ -591,26 +2161,28 @@ export function listShownItems(args: {
       item_key,
       title,
       summary,
+      workflow_run_id,
       first_shown_at,
       last_shown_at,
       show_count
     FROM shown_items
-    WHERE workflow_slug = ?
+    WHERE workflow_slug IN (${slugPlaceholders})
       AND item_type = ?
       AND last_shown_at >= datetime('now', ?)
     ORDER BY last_shown_at DESC
     LIMIT ?
   `).all(
-    args.workflowSlug,
+    ...args.workflowSlugs,
     args.itemType,
-    `-${sinceHours} hours`,
-    limit,
+    `-${args.sinceHours} hours`,
+    args.limit,
   ) as Array<{
     workflow_slug: string;
     item_type: string;
     item_key: string;
     title: string | null;
     summary: string | null;
+    workflow_run_id: number | null;
     first_shown_at: string;
     last_shown_at: string;
     show_count: number;
@@ -622,10 +2194,152 @@ export function listShownItems(args: {
     itemKey: row.item_key,
     title: row.title,
     summary: row.summary,
+    workflowRunId: row.workflow_run_id,
     firstShownAt: row.first_shown_at,
     lastShownAt: row.last_shown_at,
     showCount: row.show_count,
   }));
+}
+
+function listCanonicalShownItems(args: {
+  workflowSlugs: string[];
+  itemType: string;
+  sinceHours: number;
+  limit: number;
+}): { items: ShownItemRecord[]; representedRawKeys: Set<string> } {
+  const db = getDb();
+  const fetchLimit = Math.min(Math.max(args.limit * 4, 50), 500);
+  const slugPlaceholders = args.workflowSlugs.map(() => "?").join(", ");
+  const rows = db.prepare(`
+    SELECT
+      wee.id,
+      wee.workflow_run_id,
+      wee.canonical_entity_id,
+      wee.payload_json,
+      wee.created_at,
+      ec.title AS entity_title,
+      ec.summary AS entity_summary
+    FROM workflow_entity_events wee
+    JOIN workflow_runs wr
+      ON wr.id = wee.workflow_run_id
+    LEFT JOIN entity_catalog ec
+      ON ec.canonical_id = wee.canonical_entity_id
+    WHERE wee.event_kind = 'shown'
+      AND wr.workflow_slug IN (${slugPlaceholders})
+      AND wee.created_at >= datetime('now', ?)
+    ORDER BY wee.created_at DESC, wee.id DESC
+    LIMIT ?
+  `).all(
+    ...args.workflowSlugs,
+    `-${args.sinceHours} hours`,
+    fetchLimit,
+  ) as Array<{
+    id: number;
+    workflow_run_id: number;
+    canonical_entity_id: string;
+    payload_json: string | null;
+    created_at: string;
+    entity_title: string | null;
+    entity_summary: string | null;
+  }>;
+
+  const representedRawKeys = new Set<string>();
+  const canonicalItems = new Map<string, ShownItemRecord>();
+  for (const row of rows) {
+    const payload = parseShownEventPayload(row.payload_json);
+    if (
+      !payload
+      || !payload.workflowSlug
+      || !args.workflowSlugs.includes(payload.workflowSlug)
+      || payload.itemType !== args.itemType
+    ) {
+      continue;
+    }
+
+    if (payload.itemKey) {
+      representedRawKeys.add(payload.itemKey);
+    }
+
+    const existing = canonicalItems.get(row.canonical_entity_id);
+    if (!existing) {
+      canonicalItems.set(row.canonical_entity_id, {
+        workflowSlug: payload.workflowSlug,
+        itemType: args.itemType,
+        itemKey: row.canonical_entity_id,
+        title: payload.title ?? row.entity_title,
+        summary: payload.summary ?? row.entity_summary,
+        workflowRunId: row.workflow_run_id,
+        firstShownAt: row.created_at,
+        lastShownAt: row.created_at,
+        showCount: 1,
+      });
+      continue;
+    }
+
+    existing.firstShownAt = row.created_at;
+    existing.showCount += 1;
+    if (!existing.title && payload.title) {
+      existing.title = payload.title;
+    }
+    if (!existing.summary && payload.summary) {
+      existing.summary = payload.summary;
+    }
+  }
+
+  return {
+    items: Array.from(canonicalItems.values())
+      .sort((left, right) => (
+        right.lastShownAt.localeCompare(left.lastShownAt)
+        || right.showCount - left.showCount
+        || left.itemKey.localeCompare(right.itemKey)
+      ))
+      .slice(0, args.limit),
+    representedRawKeys,
+  };
+}
+
+function normalizeShownItemWorkflowScope(primaryWorkflowSlug: string, extraWorkflowSlugs?: string[]): string[] {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const candidate of [primaryWorkflowSlug, ...(extraWorkflowSlugs ?? [])]) {
+    const value = candidate.trim();
+    if (value.length === 0 || seen.has(value)) {
+      continue;
+    }
+    seen.add(value);
+    normalized.push(value);
+  }
+  return normalized.length > 0 ? normalized : [primaryWorkflowSlug.trim()];
+}
+
+function parseShownEventPayload(payloadJson: string | null): {
+  workflowSlug?: string;
+  itemType?: string;
+  itemKey?: string;
+  title?: string;
+  summary?: string;
+} | undefined {
+  if (!payloadJson) {
+    return undefined;
+  }
+
+  try {
+    const parsed = JSON.parse(payloadJson) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return undefined;
+    }
+
+    const payload = parsed as Record<string, unknown>;
+    return {
+      workflowSlug: typeof payload.workflowSlug === "string" ? payload.workflowSlug : undefined,
+      itemType: typeof payload.itemType === "string" ? payload.itemType : undefined,
+      itemKey: typeof payload.itemKey === "string" ? payload.itemKey : undefined,
+      title: typeof payload.title === "string" ? payload.title : undefined,
+      summary: typeof payload.summary === "string" ? payload.summary : undefined,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export function markShownItems(items: Array<{
@@ -634,6 +2348,8 @@ export function markShownItems(items: Array<{
   itemKey: string;
   title?: string;
   summary?: string;
+  workflowRunId?: number;
+  canonicalEntityId?: string;
 }>): number {
   if (items.length === 0) return 0;
 
@@ -651,22 +2367,41 @@ export function markShownItems(items: Array<{
       itemKey,
       title: item.title,
       summary: item.summary,
+      workflowRunId: item.workflowRunId,
+      canonicalEntityId: item.canonicalEntityId?.trim() || undefined,
     }];
   });
   if (normalizedItems.length === 0) return 0;
 
   const db = getDb();
+  const workflowEntityEvents = normalizeWorkflowEntityEventWrites(normalizedItems.map((item) => ({
+    workflowRunId: item.workflowRunId,
+    canonicalEntityId: item.canonicalEntityId,
+    eventKind: "shown",
+    payload: {
+      workflowSlug: item.workflowSlug,
+      itemType: item.itemType,
+      itemKey: item.itemKey,
+      title: item.title,
+      summary: item.summary,
+    },
+  })));
   const upsert = db.prepare(`
     INSERT INTO shown_items (
       workflow_slug,
       item_type,
       item_key,
       title,
-      summary
-    ) VALUES (?, ?, ?, ?, ?)
+      summary,
+      workflow_run_id
+    ) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(workflow_slug, item_type, item_key) DO UPDATE SET
       title = CASE WHEN excluded.title IS NULL THEN title ELSE excluded.title END,
       summary = CASE WHEN excluded.summary IS NULL THEN summary ELSE excluded.summary END,
+      workflow_run_id = CASE
+        WHEN excluded.workflow_run_id IS NULL THEN shown_items.workflow_run_id
+        ELSE excluded.workflow_run_id
+      END,
       last_shown_at = CURRENT_TIMESTAMP,
       show_count = shown_items.show_count + 1
   `);
@@ -683,8 +2418,10 @@ export function markShownItems(items: Array<{
         item.itemKey,
         item.title ?? null,
         item.summary ?? null,
+        item.workflowRunId ?? null,
       );
     }
+    insertWorkflowEntityEventRows(db, workflowEntityEvents);
     cleanup.run();
   })();
 
@@ -704,8 +2441,15 @@ export function listAutomationProposals(
           action,
           title,
           summary,
+          payload_json,
           status,
           source_workflow,
+          workflow_run_id,
+          primary_entity_id,
+          linked_entity_ids_json,
+          dedup_key,
+          execution_started_at,
+          completed_at,
           created_at,
           updated_at
         FROM automation_proposals
@@ -720,8 +2464,15 @@ export function listAutomationProposals(
           action,
           title,
           summary,
+          payload_json,
           status,
           source_workflow,
+          workflow_run_id,
+          primary_entity_id,
+          linked_entity_ids_json,
+          dedup_key,
+          execution_started_at,
+          completed_at,
           created_at,
           updated_at
         FROM automation_proposals
@@ -734,29 +2485,88 @@ export function listAutomationProposals(
     action: string;
     title: string;
     summary: string;
+    payload_json: string | null;
     status: AutomationProposalStatus;
     source_workflow: string | null;
+    workflow_run_id: number | null;
+    primary_entity_id: string | null;
+    linked_entity_ids_json: string | null;
+    dedup_key: string | null;
+    execution_started_at: string | null;
+    completed_at: string | null;
     created_at: string;
     updated_at: string;
   }>;
 
-  return rows.map((row) => ({
-    id: row.id,
-    kind: row.kind,
-    action: row.action,
-    title: row.title,
-    summary: row.summary,
-    details: null,
-    payloadJson: null,
-    status: row.status,
-    sourceWorkflow: row.source_workflow,
-    decisionNote: null,
-    resultNote: null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    decidedAt: null,
-    completedAt: null,
-  }));
+  return rows.map((row) => mapAutomationProposalRecord(row));
+}
+
+export function listStuckAutomationProposals(options: {
+  olderThanMinutes?: number;
+  limit?: number;
+} = {}): AutomationProposalRecord[] {
+  const olderThanMinutes = Number.isFinite(options.olderThanMinutes)
+    ? Math.max(1, Math.floor(options.olderThanMinutes ?? 0))
+    : 120;
+  const limit = Number.isFinite(options.limit)
+    ? Math.max(1, Math.floor(options.limit ?? 0))
+    : 50;
+  const db = getDb();
+  const cutoff = new Date(Date.now() - olderThanMinutes * 60_000).toISOString();
+  const rows = db.prepare(`
+    SELECT
+      id,
+      kind,
+      action,
+      title,
+      summary,
+      details,
+      payload_json,
+      status,
+      source_workflow,
+      workflow_run_id,
+      primary_entity_id,
+      linked_entity_ids_json,
+      dedup_key,
+      decision_note,
+      result_note,
+      created_at,
+      updated_at,
+      decided_at,
+      applied_at,
+      completed_at,
+      execution_started_at
+    FROM automation_proposals
+    WHERE status = 'approved'
+      AND execution_started_at IS NOT NULL
+      AND completed_at IS NULL
+      AND datetime(execution_started_at) <= datetime(?)
+    ORDER BY datetime(execution_started_at) ASC, id ASC
+    LIMIT ?
+  `).all(cutoff, Math.min(limit, 500)) as Array<{
+    id: number;
+    kind: AutomationProposalKind;
+    action: string;
+    title: string;
+    summary: string;
+    details: string | null;
+    payload_json: string | null;
+    status: AutomationProposalStatus;
+    source_workflow: string | null;
+    workflow_run_id: number | null;
+    primary_entity_id: string | null;
+    linked_entity_ids_json: string | null;
+    dedup_key: string | null;
+    decision_note: string | null;
+    result_note: string | null;
+    created_at: string;
+    updated_at: string;
+    decided_at: string | null;
+    applied_at: string | null;
+    completed_at: string | null;
+    execution_started_at: string | null;
+  }>;
+  return rows.map((row) => mapAutomationProposalRecord(row));
 }
 
 export function getAutomationProposal(id: number): AutomationProposalRecord | undefined {
@@ -772,12 +2582,18 @@ export function getAutomationProposal(id: number): AutomationProposalRecord | un
       payload_json,
       status,
       source_workflow,
+      workflow_run_id,
+      primary_entity_id,
+      linked_entity_ids_json,
+      dedup_key,
       decision_note,
       result_note,
       created_at,
       updated_at,
       decided_at,
-      applied_at
+      applied_at,
+      completed_at,
+      execution_started_at
     FROM automation_proposals
     WHERE id = ?
   `).get(id) as {
@@ -790,33 +2606,79 @@ export function getAutomationProposal(id: number): AutomationProposalRecord | un
     payload_json: string | null;
     status: AutomationProposalStatus;
     source_workflow: string | null;
+    workflow_run_id: number | null;
+    primary_entity_id: string | null;
+    linked_entity_ids_json: string | null;
+    dedup_key: string | null;
     decision_note: string | null;
     result_note: string | null;
     created_at: string;
     updated_at: string;
     decided_at: string | null;
     applied_at: string | null;
+    completed_at: string | null;
+    execution_started_at: string | null;
   } | undefined;
 
   if (!row) return undefined;
 
-  return {
-    id: row.id,
-    kind: row.kind,
-    action: row.action,
-    title: row.title,
-    summary: row.summary,
-    details: row.details,
-    payloadJson: row.payload_json,
-    status: row.status,
-    sourceWorkflow: row.source_workflow,
-    decisionNote: row.decision_note,
-    resultNote: row.result_note,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    decidedAt: row.decided_at,
-    completedAt: row.applied_at,
-  };
+  return mapAutomationProposalRecord(row);
+}
+
+export function findOpenAutomationProposalByDedupKey(dedupKey: string): AutomationProposalRecord | undefined {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT id
+    FROM automation_proposals
+    WHERE dedup_key = ? AND status IN ('pending', 'approved')
+    ORDER BY id DESC
+    LIMIT 1
+  `).get(dedupKey) as { id: number } | undefined;
+  return row ? getAutomationProposal(row.id) : undefined;
+}
+
+export function updateAutomationProposalDedupFields(args: {
+  id: number;
+  primaryEntityId?: string | null;
+  linkedEntityIdsJson?: string | null;
+  dedupKey?: string | null;
+}): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE automation_proposals
+    SET
+      primary_entity_id = ?,
+      linked_entity_ids_json = ?,
+      dedup_key = ?,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(
+    args.primaryEntityId ?? null,
+    args.linkedEntityIdsJson ?? null,
+    args.dedupKey ?? null,
+    args.id,
+  );
+  return result.changes > 0;
+}
+
+export function claimAutomationProposalExecution(id: number): boolean {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE automation_proposals
+    SET
+      execution_started_at = CURRENT_TIMESTAMP,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status = 'approved' AND execution_started_at IS NULL
+  `).run(id);
+  if (result.changes > 0) {
+    appendExecutionTrace({
+      proposalId: id,
+      eventKind: "execution_started",
+      message: "Automatic execution started.",
+    });
+    return true;
+  }
+  return false;
 }
 
 export function decideAutomationProposal(
@@ -834,7 +2696,17 @@ export function decideAutomationProposal(
       updated_at = CURRENT_TIMESTAMP
     WHERE id = ? AND status = 'pending'
   `).run(status, note ?? null, id);
-  return result.changes > 0;
+  if (result.changes > 0) {
+    appendExecutionTrace({
+      proposalId: id,
+      eventKind: status,
+      message: note?.trim()
+        ? `Operator ${status === "approved" ? "approved" : "rejected"} this proposal. Note: ${note.trim()}`
+        : `Operator ${status === "approved" ? "approved" : "rejected"} this proposal.`,
+    });
+    return true;
+  }
+  return false;
 }
 
 export function completeAutomationProposal(
@@ -849,10 +2721,23 @@ export function completeAutomationProposal(
       status = ?,
       result_note = ?,
       applied_at = CASE WHEN ? = 'applied' THEN CURRENT_TIMESTAMP ELSE NULL END,
+      completed_at = CURRENT_TIMESTAMP,
       updated_at = CURRENT_TIMESTAMP
     WHERE id = ? AND status = 'approved'
   `).run(status, note ?? null, status, id);
-  return result.changes > 0;
+  if (result.changes > 0) {
+    appendExecutionTrace({
+      proposalId: id,
+      eventKind: status,
+      message: note?.trim()
+        ? normalizeExecutionTraceMessage(note)
+        : status === "applied"
+          ? "Automatic execution completed successfully."
+          : "Automatic execution failed.",
+    });
+    return true;
+  }
+  return false;
 }
 
 export function closeDb(): void {
