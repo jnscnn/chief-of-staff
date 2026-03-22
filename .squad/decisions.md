@@ -1,0 +1,61 @@
+# Squad Decisions
+
+## Active Decisions
+
+### 2026-07-22: Max scope is work-only
+
+**By:** User (via session)  
+**What:** Max operates exclusively on work context. Personal life (family, health, personal finance) is explicitly out of scope — permanently, not as a phase.  
+**Why:** Keeps the system focused and the work vault uncontaminated. No ambiguity about what Max should act on.
+
+---
+
+### 2026-07-22: Autonomy model — three-tier gating
+
+**By:** Trinity, confirmed by user  
+**What:** Three tiers, non-negotiable:
+- **Autonomous** — internal tasks, Todoist, Obsidian upkeep, triage, analysis. Max acts without asking.
+- **Gated (proposal queue)** — email drafts, calendar invites/changes. Max drafts; user reviews and approves in Outlook or dashboard.
+- **Always human** — direct messages to people, final email send. Max never initiates.
+
+**Why:** Preserves user trust and control over external-facing actions while freeing Max to handle menial internal work autonomously.
+
+---
+
+### 2026-07-22: Microsoft Graph API — native TypeScript module (not MCP)
+
+**By:** User  
+**What:** Graph API integration is implemented as a native TypeScript module in the codebase. OAuth2 PKCE flow. No new MCP server, no new framework dependencies — Node 20 native `fetch` only.  
+**Why:** Avoids MCP overhead for a well-scoped integration. Keeps the auth layer under direct control. Fewer moving parts.
+
+---
+
+### 2026-07-22: Obsidian auto-upkeep is a first-class feature
+
+**By:** Trinity, confirmed by user  
+**What:** Obsidian is treated as the shared brain, not just a read source. Max writes to the vault automatically: meeting notes, person note updates, weekly review drafts. All writes follow existing PARA rules and METADATA_SCHEMA.  
+**Why:** The vault is only valuable if it reflects reality. Manual upkeep doesn't scale. Max maintaining the vault closes the loop between work activity and knowledge.
+
+---
+
+### 2026-07-22: OS layer roadmap — 6 milestones
+
+**By:** Trinity  
+**What:** Six milestones sequenced to build Max as an OS layer: M1 Graph Foundation → M2 Daily Rhythm → M3 Proactive Push → M4 Shared Brain → M5 Co-work Dashboard → M6 Full OS Layer. Estimated 10–13 weeks total.  
+**Reference:** `.squad/decisions/os-layer-roadmap.md`  
+**Why:** Establishes clear sequencing so no milestone ships before its dependencies are real.
+
+---
+
+### 2026-07-22: OS layer architecture — full technical design
+
+**By:** Neo  
+**What:** Detailed architectural design for the OS layer: data layer design, Graph module structure, proposal queue API, dashboard evolution to co-work surface (3-column layout), real-time update strategy.  
+**Reference:** `.squad/decisions/os-layer-architecture.md`  
+**Why:** Architecture must be agreed before implementation begins so all agents build toward the same target state.
+
+## Governance
+
+- All meaningful changes require team consensus
+- Document architectural decisions here
+- Keep history focused on work, decisions focused on direction
