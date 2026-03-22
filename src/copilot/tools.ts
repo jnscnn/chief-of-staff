@@ -3,14 +3,19 @@ import { defineTool, type CopilotClient, type CopilotSession, type MCPServerConf
 import {
   AUTOMATION_PROPOSAL_KINDS,
   AUTOMATION_PROPOSAL_STATUSES,
+  ENTITY_CATALOG_TYPES,
   PERMISSION_KINDS,
   PERMISSION_RULE_MODES,
   addMemory,
+  claimAutomationProposalExecution,
   completeAutomationProposal,
   createAutomationProposal,
   decideAutomationProposal,
+  findOpenAutomationProposalByDedupKey,
   getAutomationProposal,
   getDb,
+  listAutomationProposalEntities,
+  listEntityCatalogRecords,
   listAutomationProposals,
   listScheduledWorkflows,
   listShownItems,
@@ -18,9 +23,17 @@ import {
   removeMemory,
   searchMemories,
   setScheduledWorkflowEnabled,
+  updateAutomationProposalDedupFields,
 } from "../store/db.js";
+import {
+  linkAppliedTodoistTaskEntity,
+  prepareFileWriteProposal,
+  prepareMeetingNoteWriteProposal,
+  prepareNoteWriteProposal,
+  queueApprovedProposalExecution as scheduleApprovedProposalExecution,
+} from "../automation/execution.js";
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
-import { join, sep, resolve } from "path";
+import { extname, isAbsolute, join, sep, resolve } from "path";
 import { homedir } from "os";
 import { listSkills, createSkill, removeSkill } from "./skills.js";
 import { chiefOfStaffProfile, config, persistModel } from "../config.js";
@@ -29,9 +42,55 @@ import { selectMaxSessionMcpServers } from "./mcp-config.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
+import {
+  FOLLOWUP_EMAIL_EXECUTION_SHAPES,
+  FOLLOWUP_EMAIL_REVIEW_MODES,
+  SPECIALIST_IDS,
+  getSpecialistDefinition,
+  resolveSpecialistSessionPlan,
+  resolveSpecialistSessionPlanForRequest,
+  type SpecialistDefinition,
+  type SpecialistId,
+} from "./specialist-registry.js";
 import { primeAcceptedWorkIqSession } from "./workiq.js";
 import { getEffectivePermissionRules, getRecentPermissionEvents, grantTemporaryPermissionRule, setPermissionRule } from "../permissions/policy.js";
 import { refreshChiefOfStaffScheduler } from "../scheduler/index.js";
+import { humanizeProposalBody, humanizeProposalTitle, humanizeReadableText } from "../humanize.js";
+import {
+  guardAutomationProposalDecision,
+  recordStagedAutomationProposalId,
+} from "./proposal-approval.js";
+import {
+  deriveCanonicalEntityId,
+  linkAutomationProposalEntities,
+  recordAutomationProposalEntityRelationships,
+  recordTaskTargetAutolinkEvents,
+  recordTaskTargetEntityRelationships,
+  resolveAutomationProposalEntities,
+  resolveShownItemKey,
+  type CanonicalEntityDescriptor,
+} from "../store/entities.js";
+import { buildAutomationProposalDedupState } from "./proposal-dedup.js";
+import { normalizeTodoistProposalPayload } from "./todoist-workgraph.js";
+import {
+  findTodoistTaskEntityMatch,
+  parseTodoistWorkgraph,
+} from "../todoist/dedup-linking.js";
+import { backfillMicrosoftTodoistTaskWorkgraph } from "../todoist/backfill.js";
+import {
+  getAccounts,
+  getContacts,
+  getWorkstreams,
+  upsertAccount,
+  upsertContact,
+  upsertWorkstream,
+} from "../store/work-context.js";
+import {
+  prepareTodoistCreateExecution,
+  prepareTodoistEnrichmentExecution,
+  prepareTodoistRescheduleExecution,
+  prepareTodoistUpdateExecution,
+} from "../todoist/executor.js";
 
 function isTimeoutError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -44,9 +103,15 @@ function formatWorkerError(workerName: string, startedAt: number, timeoutMs: num
   const msg = err instanceof Error ? err.message : String(err);
 
   if (isTimeoutError(err)) {
-    return `Worker '${workerName}' timed out after ${elapsed}s (limit: ${limit}s). The task was still running but had to be stopped. To allow more time, set WORKER_TIMEOUT=${timeoutMs * 2} in ~/.max/.env`;
+    return humanizeReadableText(
+      `Worker '${workerName}' hit the ${limit}s limit after ${elapsed}s. It was still running, so I stopped it. To allow more time, set WORKER_TIMEOUT=${timeoutMs * 2} in ~/.max/.env.`,
+      { variant: "notification" },
+    );
   }
-  return `Worker '${workerName}' failed after ${elapsed}s: ${msg}`;
+  return humanizeReadableText(
+    `Worker '${workerName}' failed after ${elapsed}s: ${msg}`,
+    { variant: "notification" },
+  );
 }
 
 function formatAutomationProposalSummary(proposal: {
@@ -58,9 +123,36 @@ function formatAutomationProposalSummary(proposal: {
   summary: string;
   createdAt: string;
   sourceWorkflow?: string | null;
+  executionStartedAt?: string | null;
 }): string {
-  const source = proposal.sourceWorkflow ? ` via ${proposal.sourceWorkflow}` : "";
-  return `• #${proposal.id} [${proposal.status}] ${proposal.kind}/${proposal.action}${source}\n  ${proposal.title}\n  ${proposal.summary}\n  created: ${proposal.createdAt}`;
+  const source = proposal.sourceWorkflow ? ` • via ${proposal.sourceWorkflow}` : "";
+  const execution = proposal.status === "approved" && proposal.executionStartedAt
+    ? `\n  execution started: ${proposal.executionStartedAt}`
+    : "";
+  return [
+    `• #${proposal.id} ${humanizeProposalTitle(proposal.title)}`,
+    `  status: ${proposal.status} • target: ${proposal.kind}/${proposal.action}${source}`,
+    `  summary: ${humanizeProposalBody(proposal.summary)}`,
+    `  created: ${proposal.createdAt}${execution}`,
+  ].join("\n");
+}
+
+function isTodoistCreateAction(action: string): boolean {
+  const normalized = action.trim().toLowerCase();
+  return normalized === "create"
+    || normalized === "create_task"
+    || normalized === "create_followup_task";
+}
+
+function describeTodoistTaskMatch(matchType: "source-dedup" | "family-dedup" | "fingerprint-dedup"): string {
+  switch (matchType) {
+    case "source-dedup":
+      return "exact source dedup";
+    case "family-dedup":
+      return "family dedup";
+    case "fingerprint-dedup":
+      return "fingerprint dedup";
+  }
 }
 
 const APPROVED_OBSIDIAN_WRITE_COLLECTIONS = chiefOfStaffProfile.autonomy.obsidian.approvedWriteCollections
@@ -91,6 +183,274 @@ function formatInboxTriageFeedbackMemory(args: {
   return parts.join(" ");
 }
 
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function isAutomationProposalDedupConstraintError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /UNIQUE constraint failed: automation_proposals\.dedup_key/i.test(message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function firstRecord(value: unknown): Record<string, unknown> | undefined {
+  return isRecord(value) ? value : undefined;
+}
+
+function firstString(source: Record<string, unknown> | undefined, keys: string[]): string | undefined {
+  if (!source) {
+    return undefined;
+  }
+
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+
+  return undefined;
+}
+
+function mapToolEntityDescriptor(entity: ToolEntityDescriptor): CanonicalEntityDescriptor {
+  return {
+    type: entity.type,
+    provider: entity.provider,
+    sourceId: entity.source_id,
+    conversationId: entity.conversation_id,
+    threadId: entity.thread_id,
+    from: entity.from,
+    receivedAt: entity.received_at,
+    path: entity.path,
+    url: entity.url,
+    projectId: entity.project_id,
+    dueDate: entity.due_date,
+    startAt: entity.start_at,
+    endAt: entity.end_at,
+    organizer: entity.organizer,
+    title: entity.title,
+    summary: entity.summary,
+    content: entity.content,
+    fingerprint: entity.fingerprint,
+    metadata: entity.metadata,
+    role: entity.role,
+  };
+}
+
+function validateCanonicalEntities(entities: CanonicalEntityDescriptor[]): string | undefined {
+  for (const entity of entities) {
+    try {
+      deriveCanonicalEntityId(entity);
+    } catch (err) {
+      return describeError(err);
+    }
+  }
+  return undefined;
+}
+
+function extractProposalEntities(args: {
+  kind: typeof AUTOMATION_PROPOSAL_KINDS[number];
+  title: string;
+  summary: string;
+}, payload: Record<string, unknown> | undefined): CanonicalEntityDescriptor[] {
+  if (!payload) {
+    return [];
+  }
+
+  const entities: CanonicalEntityDescriptor[] = [];
+  const sourceEmailId = firstString(payload, ["sourceEmailId", "emailId", "messageId", "outlookItemId"]);
+  if (sourceEmailId) {
+    entities.push({
+      type: "email",
+      provider: "outlook",
+      sourceId: sourceEmailId,
+      conversationId: firstString(payload, ["conversationId", "conversation_id"]),
+      threadId: firstString(payload, ["threadId", "thread_id"]),
+      from: firstString(payload, ["from", "sender", "fromAddress"]),
+      receivedAt: firstString(payload, ["receivedAt", "received_at"]),
+      title: firstString(payload, ["emailSubject", "subject", "title"]) ?? args.title,
+      summary: args.summary,
+      role: "source",
+    });
+  }
+
+  const taskEntity = args.kind === "todoist" ? extractTaskProposalEntity(payload, args.title, args.summary) : undefined;
+  if (taskEntity) {
+    entities.push(taskEntity);
+  }
+  if (args.kind === "todoist") {
+    entities.push(...extractTodoistWorkgraphProposalEntities(payload));
+  }
+
+  const meetingEntity = extractMeetingProposalEntity(payload, args.summary);
+  if (meetingEntity) {
+    entities.push(meetingEntity);
+  }
+
+  if (args.kind === "notes") {
+    const noteEntity = extractPathBackedProposalEntity("note", payload, args.title, args.summary);
+    if (noteEntity) {
+      entities.push(noteEntity);
+    }
+  }
+
+  if (args.kind === "files") {
+    const documentEntity = extractPathBackedProposalEntity("document", payload, args.title, args.summary);
+    if (documentEntity) {
+      entities.push(documentEntity);
+    }
+  }
+
+  return entities;
+}
+
+function extractTaskProposalEntity(
+  payload: Record<string, unknown>,
+  fallbackTitle: string,
+  fallbackSummary: string,
+): CanonicalEntityDescriptor | undefined {
+  const task = firstRecord(payload.task)
+    ?? firstRecord(payload.todoistTask)
+    ?? firstRecord(payload.todoist_task)
+    ?? firstRecord(payload.task_plan);
+  const taskInput = task ? { ...payload, ...task } : payload;
+  const sourceId = firstString(taskInput, ["id", "taskId", "task_id"]);
+  if (!sourceId) {
+    return undefined;
+  }
+
+  return {
+    type: "task",
+    provider: firstString(taskInput, ["provider"]) ?? "todoist",
+    sourceId,
+    projectId: firstString(taskInput, ["projectId", "project_id"]),
+    dueDate: firstString(taskInput, ["dueDate", "due_date", "date"]),
+    title: firstString(taskInput, ["content", "title", "name"]) ?? fallbackTitle,
+    summary: fallbackSummary,
+    role: "target",
+  };
+}
+
+function extractTodoistWorkgraphProposalEntities(
+  payload: Record<string, unknown>,
+): CanonicalEntityDescriptor[] {
+  const { entityRefs } = normalizeTodoistProposalPayload(payload);
+  return entityRefs.map((entity) => ({
+    canonicalId: entity.canonicalId,
+    type: entity.entityType,
+    role: entity.role === "source" ? "source" : "supporting",
+  }));
+}
+
+function extractMeetingProposalEntity(
+  payload: Record<string, unknown>,
+  fallbackSummary: string,
+): CanonicalEntityDescriptor | undefined {
+  const meeting = firstRecord(payload.meeting)
+    ?? firstRecord(payload.event)
+    ?? firstRecord(payload.calendarEvent)
+    ?? firstRecord(payload.calendar_event);
+  if (!meeting) {
+    return undefined;
+  }
+
+  const sourceId = firstString(meeting, ["id", "meetingId", "meeting_id", "eventId", "event_id"]);
+  const title = firstString(meeting, ["title", "subject", "name"]);
+  const startAt = firstString(meeting, ["startAt", "start_at", "start"]);
+  if (!sourceId && !(title && startAt)) {
+    return undefined;
+  }
+
+  return {
+    type: "meeting",
+    provider: firstString(meeting, ["provider", "calendarProvider", "calendar_provider"]),
+    sourceId,
+    organizer: firstString(meeting, ["organizer", "organizerEmail", "organizer_email"]),
+    startAt,
+    endAt: firstString(meeting, ["endAt", "end_at", "end"]),
+    title,
+    summary: fallbackSummary,
+    role: "source",
+  };
+}
+
+function extractPathBackedProposalEntity(
+  type: "note" | "document",
+  payload: Record<string, unknown>,
+  fallbackTitle: string,
+  fallbackSummary: string,
+): CanonicalEntityDescriptor | undefined {
+  const nested = type === "note"
+    ? firstRecord(payload.note) ?? firstRecord(payload.document) ?? firstRecord(payload.target)
+    : firstRecord(payload.file) ?? firstRecord(payload.document) ?? firstRecord(payload.target);
+  const candidate = nested ? { ...payload, ...nested } : payload;
+  const path = type === "note"
+    ? resolveCatalogNotePath(candidate)
+    : resolveCatalogDocumentPath(candidate);
+  if (!path) {
+    return undefined;
+  }
+
+  return {
+    type,
+    path,
+    title: firstString(candidate, ["title", "name"]) ?? fallbackTitle,
+    summary: fallbackSummary,
+    content: firstString(candidate, ["content", "body", "markdown", "text"]),
+    role: "target",
+  };
+}
+
+function resolveCatalogDocumentPath(payload: Record<string, unknown>): string | undefined {
+  const explicitPath = firstString(payload, ["path", "filePath", "targetPath", "absolutePath"]);
+  if (explicitPath && isAbsolute(explicitPath)) {
+    return resolve(explicitPath);
+  }
+
+  const relativePath = firstString(payload, ["relativePath", "relative_path"]);
+  const baseDir = firstString(payload, ["baseDir", "base_dir", "root"]);
+  if (relativePath && baseDir && isAbsolute(baseDir)) {
+    return resolve(baseDir, relativePath);
+  }
+
+  return undefined;
+}
+
+function resolveCatalogNotePath(payload: Record<string, unknown>): string | undefined {
+  const explicitPath = firstString(payload, ["path", "notePath", "targetPath", "relativePath", "relative_path"]);
+  if (!explicitPath) {
+    return undefined;
+  }
+
+  const vaultRoot = resolve(chiefOfStaffProfile.vaultHint);
+  const resolvedPath = isAbsolute(explicitPath)
+    ? resolve(explicitPath)
+    : resolve(vaultRoot, explicitPath);
+  if (!isWithinPath(resolvedPath, vaultRoot)) {
+    return undefined;
+  }
+
+  return ensureMarkdownPath(resolvedPath);
+}
+
+function ensureMarkdownPath(filePath: string): string {
+  return extname(filePath).toLowerCase() === ".md" ? filePath : `${filePath}.md`;
+}
+
+function normalizeFsPath(value: string): string {
+  const resolvedPath = resolve(value).replace(/[\\/]+/g, "/");
+  return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+}
+
+function isWithinPath(targetPath: string, rootPath: string): boolean {
+  const target = normalizeFsPath(targetPath);
+  const root = normalizeFsPath(rootPath);
+  return target === root || target.startsWith(`${root}/`);
+}
+
 function getInboxTriageFeedback(limit = 10) {
   return searchMemories("inbox-triage", "preference", limit)
     .filter((memory) => memory.content.includes(INBOX_TRIAGE_MEMORY_TAG));
@@ -103,8 +463,30 @@ const BLOCKED_WORKER_DIRS = [
 
 const MAX_CONCURRENT_WORKERS = 5;
 const reservedWorkerNames = new Set<string>();
-const FOLLOWUP_EMAIL_REVIEW_MODES = ["review_only", "auto_flag_strict"] as const;
-const FOLLOWUP_EMAIL_EXECUTION_SHAPES = ["semantic_triage", "folder_exhaustive"] as const;
+const ENTITY_METADATA_VALUE_SCHEMA = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const ENTITY_DESCRIPTOR_SCHEMA = z.object({
+  type: z.enum(ENTITY_CATALOG_TYPES).describe("Canonical entity type such as email, task, meeting, note, or document"),
+  provider: z.string().trim().min(1).optional().describe("Optional source system such as outlook, todoist, obsidian, or sharepoint"),
+  source_id: z.string().trim().min(1).optional().describe("Stable provider-native ID when available"),
+  conversation_id: z.string().trim().min(1).optional().describe("Optional email conversation or thread identifier"),
+  thread_id: z.string().trim().min(1).optional().describe("Optional alternate thread identifier"),
+  from: z.string().trim().min(1).optional().describe("Email sender address for fallback identity"),
+  received_at: z.string().trim().min(1).optional().describe("Email receive timestamp for fallback identity"),
+  path: z.string().trim().min(1).optional().describe("Stable path for note or document entities"),
+  url: z.string().trim().min(1).optional().describe("Stable URL for note or document entities"),
+  project_id: z.string().trim().min(1).optional().describe("Task project identifier when no native task ID exists yet"),
+  due_date: z.string().trim().min(1).optional().describe("Task due date for fallback task identity"),
+  start_at: z.string().trim().min(1).optional().describe("Meeting start timestamp for fallback meeting identity"),
+  end_at: z.string().trim().min(1).optional().describe("Meeting end timestamp"),
+  organizer: z.string().trim().min(1).optional().describe("Meeting organizer email"),
+  title: z.string().trim().min(1).optional().describe("Display title or subject"),
+  summary: z.string().trim().min(1).optional().describe("Optional short summary"),
+  content: z.string().trim().min(1).optional().describe("Optional content/body for fingerprinting"),
+  fingerprint: z.string().trim().min(1).optional().describe("Optional precomputed content fingerprint"),
+  role: z.string().trim().min(1).optional().describe("Optional relation label such as source, target, or related"),
+  metadata: z.record(z.string(), ENTITY_METADATA_VALUE_SCHEMA).optional().describe("Optional scalar metadata stored with the entity record"),
+});
+type ToolEntityDescriptor = z.infer<typeof ENTITY_DESCRIPTOR_SCHEMA>;
 const WORKER_BROWSER_POLICY = [
   "Execution policy:",
   "- When browser or website interaction is needed, use the Playwright MCP server headlessly.",
@@ -137,10 +519,16 @@ export interface WorkerInfo {
   startedAt?: number;
   /** Channel that created this worker — completions route back here. */
   originChannel?: "telegram" | "tui";
+  /** Workflow run that dispatched the current work, if any. */
+  workflowRunId?: number;
   /** Selected MCP profile for Max-managed worker sessions. */
   mcpServerKey?: string;
   /** True when attached to an external session that Max should not recreate. */
   attached?: boolean;
+  /** Specialist template applied to this worker, if any. */
+  specialistId?: SpecialistId;
+  /** Whether this worker should skip WorkIQ priming. */
+  skipWorkIqPrime?: boolean;
 }
 
 export interface ToolDeps {
@@ -151,7 +539,12 @@ export interface ToolDeps {
   mcpServers: Record<string, MCPServerConfig>;
   allMcpServers: Record<string, MCPServerConfig>;
   skillDirectories: string[];
-  getCurrentMessageContext?: () => { prompt: string; sourceType: "telegram" | "tui" | "background" } | undefined;
+  getCurrentMessageContext?: () => {
+    prompt: string;
+    sourceType: "telegram" | "tui" | "background";
+    workflowRunId?: number;
+    stagedProposalIds?: number[];
+  } | undefined;
 }
 
 function stripSourceTag(prompt: string): string {
@@ -167,7 +560,18 @@ function buildMcpServerKey(servers: Record<string, MCPServerConfig>): string {
   return Object.keys(servers).sort().join("|");
 }
 
-function getWorkerSystemMessage(): string {
+function getWorkerSystemMessage(specialist?: SpecialistDefinition): string {
+  const specialistBlock = specialist
+    ? [
+      "## Specialist Assignment",
+      `You are assigned as the \`${specialist.id}\` specialist (${specialist.name}).`,
+      specialist.systemMessageAddendum,
+      specialist.preferredSkills && specialist.preferredSkills.length > 0
+        ? `Prefer these bundled skills when they fit: ${specialist.preferredSkills.map((skill) => `\`${skill}\``).join(", ")}.`
+        : undefined,
+    ].filter((line): line is string => !!line).join("\n")
+    : undefined;
+
   return [
     getOrchestratorSystemMessage(undefined, { selfEditEnabled: config.selfEditEnabled }),
     "## Worker Session Addendum",
@@ -176,6 +580,7 @@ function getWorkerSystemMessage(): string {
     "- Do not assume you can mutate Todoist, notes, documents, or other systems just because a tool exists; obey runtime permission decisions and stage proposals when the autonomy profile says proposal-first or approval-only.",
     "- Finish the delegated task and return a concise, operator-friendly result for Max to relay.",
     "- Use headless browser tooling only for web work; never drive the user's live desktop.",
+    specialistBlock,
   ].join("\n\n");
 }
 
@@ -183,17 +588,20 @@ async function createManagedWorkerSession(
   deps: ToolDeps,
   workingDir: string,
   prompt?: string,
+  specialist?: SpecialistDefinition,
 ): Promise<{ session: CopilotSession; mcpServerKey: string }> {
   const selectedMcpServers = selectMaxSessionMcpServers(deps.allMcpServers, {
     role: "worker",
     prompt,
+    includeServerNames: specialist?.mcpProfile?.includeServerNames,
+    excludeServerNames: specialist?.mcpProfile?.excludeServerNames,
   });
   const session = await deps.client.createSession({
     model: config.copilotModel,
     configDir: SESSIONS_DIR,
     workingDirectory: workingDir,
     systemMessage: {
-      content: getWorkerSystemMessage(),
+      content: getWorkerSystemMessage(specialist),
     },
     onPermissionRequest: deps.permissionHandler,
     mcpServers: selectedMcpServers,
@@ -236,6 +644,10 @@ function reserveNextWorkerName(workers: Map<string, WorkerInfo>, preferred: stri
   return name;
 }
 
+function getWorkerSpecialist(worker: WorkerInfo): SpecialistDefinition | undefined {
+  return worker.specialistId ? getSpecialistDefinition(worker.specialistId) : undefined;
+}
+
 async function spawnWorkerSession(
   deps: ToolDeps,
   args: {
@@ -244,9 +656,11 @@ async function spawnWorkerSession(
     initialPrompt?: string;
     skipWorkIqPrime?: boolean;
     nameReserved?: boolean;
+    specialistId?: SpecialistId;
   },
 ): Promise<string> {
   const alreadyReserved = args.nameReserved === true;
+  const specialist = args.specialistId ? getSpecialistDefinition(args.specialistId) : undefined;
 
   if ((deps.workers.has(args.name) || reservedWorkerNames.has(args.name)) && !alreadyReserved) {
     return `Worker '${args.name}' already exists. Use send_to_worker to interact with it.`;
@@ -282,6 +696,7 @@ async function spawnWorkerSession(
       deps,
       validatedDir.resolvedDir,
       args.initialPrompt,
+      specialist,
     );
 
     const worker: WorkerInfo = {
@@ -290,7 +705,10 @@ async function spawnWorkerSession(
       workingDir: validatedDir.resolvedDir,
       status: "idle",
       originChannel: getCurrentSourceChannel(),
+      workflowRunId: deps.getCurrentMessageContext?.()?.workflowRunId,
       mcpServerKey,
+      specialistId: args.specialistId,
+      skipWorkIqPrime: args.skipWorkIqPrime ?? false,
     };
     deps.workers.set(args.name, worker);
     reservedWorkerNames.delete(args.name);
@@ -335,58 +753,15 @@ async function spawnWorkerSession(
   }
 }
 
-function resolveFollowupAgentRoot(): { ok: true; resolvedDir: string } | { ok: false; message: string } {
-  const configuredRoot = chiefOfStaffProfile.followupAgentRoot.trim();
-  const resolvedDir = resolve(configuredRoot);
-  const requiredPaths = [
-    resolvedDir,
-    join(resolvedDir, "SKILL.md"),
-    join(resolvedDir, "references", "EMAIL_REVIEW_RUBRIC.md"),
-    join(resolvedDir, "references", "EMAIL_REVIEW_EXECUTION_MODEL.md"),
-    join(resolvedDir, "tools", "email-review-runner"),
-  ];
-
-  const missing = requiredPaths.filter((candidate) => !existsSync(candidate));
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      message:
-        `Followup-agent root '${resolvedDir}' is unavailable or incomplete. ` +
-        `Set CHIEF_OF_STAFF_FOLLOWUP_AGENT_ROOT in ~/.max/.env to a repo that contains SKILL.md, references/, and tools/email-review-runner/.`,
-    };
-  }
-
-  return { ok: true, resolvedDir };
-}
-
-function buildFollowupEmailReviewPrompt(args: {
-  request: string;
-  mode: (typeof FOLLOWUP_EMAIL_REVIEW_MODES)[number];
-  executionShape: (typeof FOLLOWUP_EMAIL_EXECUTION_SHAPES)[number];
-}): string {
-  const executionHint = args.executionShape === "folder_exhaustive"
-    ? "Use the local tools/email-review-runner backend for folder-complete Outlook coverage."
-    : "Start with semantic WorkIQ-style triage if it is healthy in this repo, but fall back to the local execution model if Outlook coverage is thin.";
-
-  return [
-    "You are acting as Max's Outlook fallback backend inside the local followup-agent repo.",
-    "Read these files before acting:",
-    "- SKILL.md §8 (Urgent Email Review)",
-    "- references/EMAIL_REVIEW_RUBRIC.md",
-    "- references/EMAIL_REVIEW_EXECUTION_MODEL.md",
-    `Requested mode: ${args.mode}.`,
-    `Requested execution shape: ${args.executionShape}.`,
-    executionHint,
-    "Safety requirements:",
-    "- Keep this delegated run review-first by default.",
-    "- Do not mutate Outlook directly from this worker unless Max later sends back an already-approved proposal payload for execution.",
-    "- If you find strict flag candidates, return a concrete candidate/action plan Max can stage as `email` automation proposals.",
-    "- Include machine-readable details that let Max stage the proposal without improvising the Outlook action later.",
-    "- Use headless browser tooling only; never use live desktop/device control.",
-    "User request:",
-    args.request,
-    "Return a concise grouped report and include any machine-readable candidate/action plan that would help Max stage follow-up email proposals.",
-  ].join("\n");
+function queueApprovedProposalExecution(proposalId: number): void {
+  scheduleApprovedProposalExecution(
+    proposalId,
+    async () => {
+      const { sendToOrchestrator } = await import("./orchestrator.js");
+      return (prompt) => sendToOrchestrator(prompt, { type: "background" }, () => {});
+    },
+    { failurePrefix: "Automatic execution could not be scheduled" },
+  );
 }
 
 export function createTools(deps: ToolDeps): Tool<any>[] {
@@ -394,18 +769,63 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
     defineTool("create_worker_session", {
       description:
         "Create a new Copilot CLI worker session in a specific directory. " +
-        "Use for coding tasks, debugging, file operations. " +
+        "Use for coding tasks, debugging, file operations, or known specialist templates. " +
+        "If the initial prompt clearly matches a known specialist, Max may auto-apply that template even without specialist_id. " +
         "Returns confirmation with session name.",
       parameters: z.object({
         name: z.string().describe("Short descriptive name for the session, e.g. 'auth-fix'"),
-        working_dir: z.string().describe("Absolute path to the directory to work in"),
+        working_dir: z.string().optional().describe("Absolute path to the directory to work in. Required unless the chosen specialist provides a default."),
         initial_prompt: z.string().optional().describe("Optional initial prompt to send to the worker"),
+        specialist_id: z.enum(SPECIALIST_IDS).optional().describe("Optional specialist template such as followup-email-review, workspace-research, document-prep, or knowledge-base-curation"),
       }),
-      handler: async (args) => spawnWorkerSession(deps, {
-        name: args.name,
-        workingDir: args.working_dir,
-        initialPrompt: args.initial_prompt,
-      }),
+      handler: async (args) => {
+        if (!args.specialist_id) {
+          const autoPlan = resolveSpecialistSessionPlanForRequest({
+            request: args.initial_prompt,
+            workingDir: args.working_dir,
+          });
+          if (autoPlan) {
+            if (!autoPlan.ok) {
+              return autoPlan.message;
+            }
+
+            const result = await spawnWorkerSession(deps, {
+              name: args.name,
+              workingDir: autoPlan.value.workingDir,
+              initialPrompt: autoPlan.value.initialPrompt,
+              skipWorkIqPrime: autoPlan.value.skipWorkIqPrime,
+              specialistId: autoPlan.value.specialist.id,
+            });
+            return `Auto-routed to specialist '${autoPlan.value.specialist.id}'. ${result}`;
+          }
+
+          if (!args.working_dir) {
+            return "create_worker_session requires working_dir unless a specialist template provides one.";
+          }
+          return spawnWorkerSession(deps, {
+            name: args.name,
+            workingDir: args.working_dir,
+            initialPrompt: args.initial_prompt,
+          });
+        }
+
+        const plan = resolveSpecialistSessionPlan({
+          specialistId: args.specialist_id,
+          workingDir: args.working_dir,
+          request: args.initial_prompt,
+        });
+        if (!plan.ok) {
+          return plan.message;
+        }
+
+        return spawnWorkerSession(deps, {
+          name: args.name,
+          workingDir: plan.value.workingDir,
+          initialPrompt: plan.value.initialPrompt,
+          skipWorkIqPrime: plan.value.skipWorkIqPrime,
+          specialistId: args.specialist_id,
+        });
+      },
     }),
 
     defineTool("delegate_followup_email_review", {
@@ -420,24 +840,26 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         worker_name: z.string().optional().describe("Optional worker name override"),
       }),
       handler: async (args) => {
-        const followupRoot = resolveFollowupAgentRoot();
-        if (!followupRoot.ok) {
-          return followupRoot.message;
-        }
-
-        const workerName = reserveNextWorkerName(deps.workers, args.worker_name?.trim() || "followup-email-review");
-        const prompt = buildFollowupEmailReviewPrompt({
+        const specialist = getSpecialistDefinition("followup-email-review");
+        const workerName = reserveNextWorkerName(deps.workers, args.worker_name?.trim() || specialist.defaultWorkerName);
+        const plan = resolveSpecialistSessionPlan({
+          specialistId: "followup-email-review",
           request: args.request,
-          mode: args.mode || "review_only",
-          executionShape: args.execution_shape || "semantic_triage",
+          mode: args.mode,
+          executionShape: args.execution_shape,
         });
+        if (!plan.ok) {
+          reservedWorkerNames.delete(workerName);
+          return plan.message;
+        }
 
         return spawnWorkerSession(deps, {
           name: workerName,
-          workingDir: followupRoot.resolvedDir,
-          initialPrompt: prompt,
-          skipWorkIqPrime: true,
+          workingDir: plan.value.workingDir,
+          initialPrompt: plan.value.initialPrompt,
+          skipWorkIqPrime: plan.value.skipWorkIqPrime,
           nameReserved: true,
+          specialistId: "followup-email-review",
         });
       },
     }),
@@ -461,19 +883,25 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
         worker.status = "running";
         worker.startedAt = Date.now();
+        worker.workflowRunId = deps.getCurrentMessageContext?.()?.workflowRunId;
         const db = getDb();
         db.prepare(`UPDATE worker_sessions SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE name = ?`).run(
           args.name
         );
 
         const timeoutMs = config.workerTimeoutMs;
-        await primeAcceptedWorkIqSession(deps.client, { reason: `worker-send:${args.name}` });
+        if (!worker.skipWorkIqPrime) {
+          await primeAcceptedWorkIqSession(deps.client, { reason: `worker-send:${args.name}` });
+        }
         try {
           if (!worker.attached) {
+            const specialist = getWorkerSpecialist(worker);
             const nextMcpServerKey = buildMcpServerKey(
               selectMaxSessionMcpServers(deps.allMcpServers, {
                 role: "worker",
                 prompt: args.prompt,
+                includeServerNames: specialist?.mcpProfile?.includeServerNames,
+                excludeServerNames: specialist?.mcpProfile?.excludeServerNames,
               }),
             );
             if (worker.mcpServerKey !== nextMcpServerKey) {
@@ -481,6 +909,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
                 deps,
                 worker.workingDir,
                 args.prompt,
+                specialist,
               );
               const previousSession = worker.session;
               worker.session = nextSession;
@@ -665,6 +1094,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
             workingDir: "(attached)",
             status: "idle",
             originChannel: getCurrentSourceChannel(),
+            workflowRunId: deps.getCurrentMessageContext?.()?.workflowRunId,
             attached: true,
           };
           deps.workers.set(args.name, worker);
@@ -918,6 +1348,113 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       },
     }),
 
+    defineTool("prepare_note_write_proposal", {
+      description:
+        "Prepare a structured Obsidian note write proposal before staging it. " +
+        "It resolves the final note path inside the configured work vault, normalizes create/update/write mode, " +
+        "and returns an exact payload you can pass to `stage_automation_proposal`.",
+      parameters: z.object({
+        path: z.string().trim().min(1).optional().describe("Absolute or vault-relative note path"),
+        collection: z.string().trim().min(1).optional().describe("Collection like inbox, projects, areas, reference, people, or archive"),
+        title: z.string().trim().min(1).optional().describe("Note title when using collection-based routing"),
+        folder: z.string().trim().min(1).optional().describe("Optional subfolder inside the collection"),
+        content: z.string().trim().min(1).describe("Exact markdown content to write"),
+        mode: z.enum(["create", "update", "write"]).optional().describe("Create-only, update-only, or write/upsert semantics"),
+      }),
+      handler: async (args) => {
+        const prepared = prepareNoteWriteProposal({
+          note: {
+            path: args.path,
+            collection: args.collection,
+            title: args.title,
+            folder: args.folder,
+            content: args.content,
+            mode: args.mode,
+          },
+        });
+        return prepared.ok ? JSON.stringify(prepared.value, null, 2) : prepared.note;
+      },
+    }),
+
+    defineTool("prepare_meeting_note_write_proposal", {
+      description:
+        "Prepare a structured Obsidian meeting-note write proposal before staging it. " +
+        "It routes the note into the right vault surface when possible, builds a meeting-note markdown scaffold, " +
+        "and returns an exact payload you can pass to `stage_automation_proposal`.",
+      parameters: z.object({
+        surface: z.enum(["project-meetings", "people", "daily-notes"]).optional()
+          .describe("Optional target surface. Omit it to let Max infer project-meetings, people, or daily-notes."),
+        topic: z.string().trim().min(1).optional().describe("Meeting topic or title"),
+        date: z.string().trim().min(1).optional().describe("Meeting date or day label"),
+        project: z.string().trim().min(1).optional().describe("Project name for project-scoped meeting notes"),
+        person: z.string().trim().min(1).optional().describe("Primary person note for relationship-scoped notes"),
+        organizer: z.string().trim().min(1).optional().describe("Meeting organizer"),
+        attendees: z.array(z.string().trim().min(1)).optional().describe("Meeting attendees"),
+        summary: z.string().trim().min(1).optional().describe("Short summary"),
+        notes: z.string().trim().min(1).optional().describe("Raw notes or structured meeting notes"),
+        decisions: z.array(z.string().trim().min(1)).optional().describe("Decision bullets"),
+        actionItems: z.array(z.string().trim().min(1)).optional().describe("Action item bullets"),
+        followUps: z.array(z.string().trim().min(1)).optional().describe("Follow-up bullets"),
+        relatedTaskIds: z.array(z.string().trim().min(1)).optional().describe("Linked Todoist task IDs or task references"),
+        meetingId: z.string().trim().min(1).optional().describe("Calendar event or meeting identifier"),
+        startAt: z.string().trim().min(1).optional().describe("Meeting start timestamp"),
+        endAt: z.string().trim().min(1).optional().describe("Meeting end timestamp"),
+        sourceEmailId: z.string().trim().min(1).optional().describe("Source Outlook message ID when the note comes from an invite or email"),
+        mode: z.enum(["create", "update", "write"]).optional().describe("Create-only, update-only, or write/upsert semantics"),
+      }),
+      handler: async (args) => {
+        const prepared = prepareMeetingNoteWriteProposal({
+          meeting: {
+            surface: args.surface,
+            topic: args.topic,
+            date: args.date,
+            project: args.project,
+            person: args.person,
+            organizer: args.organizer,
+            attendees: args.attendees,
+            summary: args.summary,
+            notes: args.notes,
+            decisions: args.decisions,
+            actionItems: args.actionItems,
+            followUps: args.followUps,
+            relatedTaskIds: args.relatedTaskIds,
+            meetingId: args.meetingId,
+            startAt: args.startAt,
+            endAt: args.endAt,
+            sourceEmailId: args.sourceEmailId,
+            mode: args.mode,
+          },
+        });
+        return prepared.ok ? JSON.stringify(prepared.value, null, 2) : prepared.note;
+      },
+    }),
+
+    defineTool("prepare_file_write_proposal", {
+      description:
+        "Prepare a structured file or document write proposal before staging it. " +
+        "It resolves the final target path, normalizes create/update/write mode, " +
+        "and returns an exact payload you can pass to `stage_automation_proposal`.",
+      parameters: z.object({
+        path: z.string().trim().min(1).optional().describe("Absolute target path"),
+        relativePath: z.string().trim().min(1).optional().describe("Relative target path when paired with baseDir"),
+        baseDir: z.string().trim().min(1).optional().describe("Absolute base directory used with relativePath"),
+        content: z.string().trim().min(1).describe("Exact file content to write"),
+        mode: z.enum(["create", "update", "write"]).optional().describe("Create-only, update-only, or write/upsert semantics"),
+      }),
+      handler: async (args) => {
+        const prepared = prepareFileWriteProposal({
+          file: {
+            path: args.path,
+            relativePath: args.relativePath,
+            baseDir: args.baseDir,
+            content: args.content,
+            mode: args.mode,
+          },
+        });
+        return prepared.ok ? JSON.stringify(prepared.value, null, 2) : prepared.note;
+      },
+    }),
+
     defineTool("list_scheduled_workflows", {
       description:
         "List the built-in chief-of-staff workflows Max can run proactively in the background. " +
@@ -932,12 +1469,183 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         const lines = workflows.map((workflow) => {
           const schedule = workflow.scheduleKind === "daily"
             ? `daily at ${String(workflow.hour ?? 0).padStart(2, "0")}:${String(workflow.minute ?? 0).padStart(2, "0")}`
+            : workflow.activeStartHour !== null && workflow.activeEndHour !== null
+            ? `every ${workflow.intervalMinutes ?? 0} minutes between ${String(workflow.activeStartHour).padStart(2, "0")}:00 and ${String(workflow.activeEndHour).padStart(2, "0")}:00`
             : `every ${workflow.intervalMinutes ?? 0} minutes`;
           const next = workflow.nextRunAt ? ` next: ${workflow.nextRunAt}` : "";
           return `• ${workflow.slug} — ${workflow.enabled ? "enabled" : "disabled"} — ${schedule}${next}\n  ${workflow.description}`;
         });
 
         return `Scheduled workflows:\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("backfill_todoist_tasks_workgraph", {
+      description:
+        "Backfill workgraph metadata for existing Microsoft-scoped Todoist task entities so older tasks participate in dedup and scope classification. " +
+        "Useful before task-sync reconciliation or when bootstrapping older task history.",
+      parameters: z.object({
+        dry_run: z.boolean().optional().describe("If true, report the changes without writing them"),
+      }),
+      handler: async (args) => {
+        const stats = backfillMicrosoftTodoistTaskWorkgraph({
+          dryRun: args.dry_run ?? false,
+        });
+        return [
+          `Todoist task workgraph backfill ${stats.dryRun ? "previewed" : "completed"}.`,
+          `scanned: ${stats.totalScanned}`,
+          `updated: ${stats.updated}`,
+          `skipped: ${stats.skipped}`,
+          `errors: ${stats.errors}`,
+        ].join("\n");
+      },
+    }),
+
+    defineTool("prepare_todoist_create_execution", {
+      description:
+        "Prepare a structured Todoist create batch before staging proposals. " +
+        "It normalizes new task payloads, applies workgraph defaults, suppresses duplicate creates that are already covered by existing Todoist task entities, " +
+        "and returns ready-to-stage `create_task` proposal payloads.",
+      parameters: z.object({
+        tasks: z.array(
+          z.object({
+            content: z.string().trim().min(1).describe("Todoist task content/title"),
+            description: z.string().trim().min(1).optional().describe("Optional task description"),
+            projectId: z.string().trim().min(1).optional().describe("Todoist project ID"),
+            projectName: z.string().trim().min(1).optional().describe("Todoist project name"),
+            sectionId: z.string().trim().min(1).optional().describe("Todoist section ID"),
+            sectionName: z.string().trim().min(1).optional().describe("Todoist section name"),
+            labels: z.array(z.string().trim().min(1)).max(20).optional().describe("Labels to apply"),
+            priority: z.number().int().min(1).max(4).optional().describe("Todoist priority 1-4"),
+            dueString: z.string().trim().min(1).optional().describe("Natural-language due value"),
+            dueDate: z.string().trim().min(1).optional().describe("Due date in YYYY-MM-DD form"),
+            deadlineDate: z.string().trim().min(1).optional().describe("Deadline date in YYYY-MM-DD form"),
+            sourceEmailId: z.string().trim().min(1).optional().describe("Optional source email/message ID"),
+            workgraph: z.object({
+              workspaceScope: z.string().trim().min(1).optional().describe("Workspace scope such as microsoft"),
+              managedBy: z.string().trim().min(1).optional().describe("Max/user ownership hint"),
+              primarySourceEntityId: z.string().trim().min(1).optional().describe("Primary canonical source entity"),
+              supportingEntityIds: z.array(z.string().trim().min(1)).max(10).optional().describe("Supporting canonical entity IDs"),
+              originWorkflowSlug: z.string().trim().min(1).optional().describe("Workflow slug that produced this create"),
+              originWorkflowRunId: z.union([z.string().trim().min(1), z.number().int().positive()]).optional().describe("Workflow run reference"),
+              originProposalId: z.number().int().positive().optional().describe("Prior proposal reference if applicable"),
+              sourceDedupKey: z.string().trim().min(1).optional().describe("Source dedup key"),
+              familyKey: z.string().trim().min(1).optional().describe("Family dedup key"),
+              fingerprint: z.string().trim().min(1).optional().describe("Optional deterministic fingerprint override"),
+              taskType: z.string().trim().min(1).optional().describe("Task type label"),
+              explanation: z.string().trim().min(1).optional().describe("Why the task should exist"),
+            }).optional().describe("Optional workgraph context used for scope classification and dedup"),
+          }),
+        ).min(1).max(50).describe("Requested Todoist tasks to normalize and stage"),
+      }),
+      handler: async (args) => {
+        const records = listEntityCatalogRecords({
+          entityType: "task",
+          sourceSystem: "todoist",
+          limit: 1000,
+        });
+        return JSON.stringify(
+          prepareTodoistCreateExecution(
+            records,
+            args.tasks.map((task) => ({
+              ...task,
+              priority: task.priority === 1 || task.priority === 2 || task.priority === 3 || task.priority === 4
+                ? task.priority
+                : undefined,
+            })),
+          ),
+          null,
+          2,
+        );
+      },
+    }),
+
+    defineTool("prepare_todoist_reschedule_execution", {
+      description:
+        "Prepare a structured Todoist reschedule batch before mutating tasks. " +
+        "It classifies each task by Microsoft scope, returns direct MCP batches for `managed` tasks, " +
+        "and returns ready-to-stage proposal payloads for `dedup-only` tasks while keeping `context-only` or unclassified work blocked.",
+      parameters: z.object({
+        tasks: z.array(
+          z.object({
+            id: z.string().trim().min(1).describe("Todoist task ID"),
+            date: z.string().trim().min(1).describe("Target due date or natural-language date"),
+          }),
+        ).min(1).max(50).describe("Requested reschedules to classify and normalize"),
+      }),
+      handler: async (args) => {
+        const records = listEntityCatalogRecords({
+          entityType: "task",
+          sourceSystem: "todoist",
+          limit: 1000,
+        });
+        return JSON.stringify(
+          prepareTodoistRescheduleExecution(records, args.tasks),
+          null,
+          2,
+        );
+      },
+    }),
+
+    defineTool("prepare_todoist_update_execution", {
+      description:
+        "Prepare a structured Todoist low-risk update batch before mutating tasks. " +
+        "Use this for dueString, deadlineDate, duration, labels, or priority changes. " +
+        "It returns direct MCP batches for `managed` tasks, ready-to-stage proposal payloads for `dedup-only` tasks, " +
+        "and blocks `context-only` or unclassified work.",
+      parameters: z.object({
+        tasks: z.array(
+          z.object({
+            id: z.string().trim().min(1).describe("Todoist task ID"),
+            dueString: z.string().trim().min(1).optional().describe("Natural-language due value"),
+            deadlineDate: z.string().trim().min(1).optional().describe("Deadline date in YYYY-MM-DD form"),
+            duration: z.string().trim().min(1).optional().describe("Duration value supported by the Todoist MCP"),
+            labels: z.array(z.string().trim().min(1)).max(20).optional().describe("Labels to set on the task"),
+            priority: z.number().int().min(1).max(4).optional().describe("Todoist priority 1-4"),
+          }),
+        ).min(1).max(50).describe("Requested low-risk updates to classify and normalize"),
+      }),
+      handler: async (args) => {
+        const records = listEntityCatalogRecords({
+          entityType: "task",
+          sourceSystem: "todoist",
+          limit: 1000,
+        });
+        return JSON.stringify(
+          prepareTodoistUpdateExecution(
+            records,
+            args.tasks.map((task) => ({
+              ...task,
+              priority: task.priority === 1 || task.priority === 2 || task.priority === 3 || task.priority === 4
+                ? task.priority
+                : undefined,
+            })),
+          ),
+          null,
+          2,
+        );
+      },
+    }),
+
+    defineTool("prepare_todoist_enrichment_execution", {
+      description:
+        "Prepare a structured Todoist enrichment batch for Microsoft tasks. " +
+        "It inspects existing Todoist task entities, detects higher-confidence priority or clarity improvements, " +
+        "returns direct low-risk updates for `managed` tasks, proposal payloads for `dedup-only` tasks and rewrite-only suggestions, " +
+        "and explains blocked rewrite suggestions that still need human review.",
+      parameters: z.object({
+        taskIds: z.array(z.string().trim().min(1)).max(100).optional()
+          .describe("Optional Todoist task IDs to scope enrichment; omit to inspect recent Microsoft Todoist tasks."),
+      }),
+      handler: async (args) => {
+        const records = listEntityCatalogRecords({
+          limit: 1000,
+        });
+        return JSON.stringify(
+          prepareTodoistEnrichmentExecution(records, args.taskIds),
+          null,
+          2,
+        );
       },
     }),
 
@@ -962,16 +1670,18 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
     defineTool("get_shown_items", {
       description:
         "List recently shown workflow items so recurring background routines can avoid resurfacing the same emails or suggestions every run. " +
-        "Use before generating delta-style inbox reports.",
+        "Use before generating recurring inbox, task, briefing, or prep reports.",
       parameters: z.object({
-        workflow_slug: z.string().trim().min(1).describe("Workflow slug such as inbox-triage"),
-        item_type: z.string().trim().min(1).describe("Item bucket such as email or todoist-followup"),
+        workflow_slug: z.string().trim().min(1).describe("Workflow slug such as inbox-delta, task-sync, or morning-brief"),
+        workflow_slugs: z.array(z.string().trim().min(1)).max(10).optional().describe("Optional additional workflow slugs to search when related recurring lanes should share dedup memory"),
+        item_type: z.string().trim().min(1).describe("Item bucket such as email, task-hygiene-item, meeting-prep-item, or briefing-item"),
         since_hours: z.number().int().min(1).max(24 * 30).optional().describe("Lookback window in hours (default 24)"),
         limit: z.number().int().min(1).max(200).optional().describe("Maximum records to return (default 50)"),
       }),
       handler: async (args) => {
         const items = listShownItems({
           workflowSlug: args.workflow_slug,
+          workflowSlugs: args.workflow_slugs,
           itemType: args.item_type,
           sinceHours: args.since_hours,
           limit: args.limit,
@@ -982,27 +1692,66 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
     defineTool("mark_items_shown", {
       description:
-        "Record the exact items you surfaced in a background report so future recurring runs can suppress duplicates until something materially changes.",
+        "Record the exact items you surfaced in a recurring workflow report so future runs can suppress duplicates until something materially changes. " +
+        "When you know the underlying entity, include it so Max can store a canonical entity-backed dedup key instead of a workflow-local raw key.",
       parameters: z.object({
         items: z.array(
           z.object({
-            workflow_slug: z.string().trim().min(1).describe("Workflow slug such as inbox-triage"),
+            workflow_slug: z.string().trim().min(1).describe("Workflow slug such as inbox-delta, task-sync, or morning-brief"),
             item_type: z.string().trim().min(1).describe("Item bucket such as email or todoist-followup"),
             item_key: z.string().trim().min(1).describe("Stable dedup key such as an Outlook item ID or sender+subject+timestamp"),
             title: z.string().optional().describe("Optional short title for operator review"),
             summary: z.string().optional().describe("Optional short summary of why the item was shown"),
+            entity: ENTITY_DESCRIPTOR_SCHEMA.optional().describe("Optional canonical entity descriptor; when present, Max stores the entity's canonical ID as the dedup key"),
           }),
-        ).min(1).max(50).describe("Items actually surfaced to Jonas"),
+        ).min(1).max(50).describe("Items actually surfaced to Jonas in the visible report"),
       }),
       handler: async (args) => {
-        const recorded = markShownItems(args.items.map((item) => ({
-          workflowSlug: item.workflow_slug,
-          itemType: item.item_type,
-          itemKey: item.item_key,
-          title: item.title,
-          summary: item.summary,
-        })));
-        return `Recorded ${recorded} shown item(s).`;
+        const workflowRunId = deps.getCurrentMessageContext?.()?.workflowRunId;
+        const normalizedItems: Array<{
+          workflowSlug: string;
+          itemType: string;
+          itemKey: string;
+          title?: string;
+          summary?: string;
+          workflowRunId?: number;
+          canonicalEntityId?: string;
+        }> = [];
+        let canonicalized = 0;
+        for (const item of args.items) {
+          let itemKey = item.item_key;
+          let canonicalEntityId: string | undefined;
+          if (item.entity) {
+            try {
+              const resolvedItem = resolveShownItemKey({
+                itemKey: item.item_key,
+                entity: mapToolEntityDescriptor(item.entity),
+              });
+              itemKey = resolvedItem.itemKey;
+              canonicalEntityId = resolvedItem.canonicalEntityId;
+              if (canonicalEntityId) {
+                canonicalized += 1;
+              }
+            } catch (err) {
+              return `Invalid entity on shown item '${item.title ?? item.item_key}': ${describeError(err)}`;
+            }
+          }
+
+          normalizedItems.push({
+            workflowSlug: item.workflow_slug,
+            itemType: item.item_type,
+            itemKey,
+            title: item.title,
+            summary: item.summary,
+            workflowRunId,
+            canonicalEntityId,
+          });
+        }
+
+        const recorded = markShownItems(normalizedItems);
+        return canonicalized > 0
+          ? `Recorded ${recorded} shown item(s); ${canonicalized} use canonical entity IDs.`
+          : `Recorded ${recorded} shown item(s).`;
       },
     }),
 
@@ -1011,7 +1760,9 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         "Stage a Todoist, email, file, note, or custom side effect for explicit approval before execution. " +
         "Use when you have determined a concrete mutation should happen, but Jonas has not approved the action yet, " +
         "or when the bounded autonomy profile says the work is proposal-first or approval-only " +
-        "(for example: major Todoist changes, Obsidian writes outside approved collections, document writes outside approved folders, or destructive actions).",
+        "(for example: major Todoist changes, Obsidian writes outside approved collections, document writes outside approved folders, or destructive actions). " +
+        "Attach canonical entities when known so later workflows can deduplicate and trace the work by entity. " +
+        "For Microsoft Todoist work, keep `dedup-only` and `context-only` tasks proposal-first; only `managed` tasks are eligible for autonomous hygiene.",
       parameters: z.object({
         kind: z.enum(AUTOMATION_PROPOSAL_KINDS).describe("Target system for the mutation"),
         action: z.string().describe("Short action slug like create_task, flag_email, or scaffold_project"),
@@ -1020,26 +1771,259 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         details: z.string().optional().describe("Optional richer review notes, bullets, or operator guidance"),
         payload_json: z.string().optional().describe("Optional machine-readable JSON plan the model can inspect later when applying the approved action"),
         source_workflow: z.string().optional().describe("Optional workflow slug or skill name that produced the proposal"),
+        entities: z.array(ENTITY_DESCRIPTOR_SCHEMA).max(10).optional().describe("Optional source/target entities to link to the proposal using canonical IDs"),
       }),
       handler: async (args) => {
+        const workflowRunId = deps.getCurrentMessageContext?.()?.workflowRunId;
+        let payload: Record<string, unknown> | undefined;
+        let todoistWorkgraph: ReturnType<typeof parseTodoistWorkgraph> | undefined;
         if (args.payload_json) {
           try {
-            JSON.parse(args.payload_json);
+            const parsed = JSON.parse(args.payload_json) as unknown;
+            if (isRecord(parsed)) {
+              payload = parsed;
+            }
           } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            return `Invalid payload_json: ${msg}`;
+            return `Invalid payload_json: ${describeError(err)}`;
           }
         }
-        const id = createAutomationProposal({
+        if (payload && args.kind === "todoist") {
+          try {
+            payload = normalizeTodoistProposalPayload(payload, {
+              sourceWorkflow: args.source_workflow,
+              workflowRunId,
+              defaultManagedBy: "max",
+            }).payload;
+            todoistWorkgraph = parseTodoistWorkgraph(payload);
+          } catch (err) {
+            return `Invalid payload_json: ${describeError(err)}`;
+          }
+        }
+        const payloadJson = payload ? JSON.stringify(payload) : undefined;
+
+        const explicitEntities = (args.entities ?? []).map((entity) => mapToolEntityDescriptor(entity));
+        const inferredEntities = extractProposalEntities({
+          kind: args.kind,
+          title: args.title,
+          summary: args.summary,
+        }, payload);
+        const proposalEntities = [...explicitEntities, ...inferredEntities];
+        const entityValidationError = validateCanonicalEntities(proposalEntities);
+        if (entityValidationError) {
+          return `Invalid entity descriptor: ${entityValidationError}`;
+        }
+        let resolvedProposalEntities: ReturnType<typeof resolveAutomationProposalEntities>;
+        try {
+          resolvedProposalEntities = resolveAutomationProposalEntities(proposalEntities);
+        } catch (err) {
+          return `Invalid entity descriptor: ${describeError(err)}`;
+        }
+        const proposalDedupState = buildAutomationProposalDedupState({
           kind: args.kind,
           action: args.action,
           title: args.title,
           summary: args.summary,
-          details: args.details,
-          payloadJson: args.payload_json,
-          sourceWorkflow: args.source_workflow,
+          payload,
+          resolvedEntities: resolvedProposalEntities.map((entity) => ({
+            canonicalId: entity.record.canonicalId,
+            entityRole: entity.entityRole,
+          })),
         });
-        return `Automation proposal #${id} staged [${args.kind}/${args.action}]. Review it with get_automation_proposal or list_automation_proposals before asking Jonas to approve.`;
+
+        const openDuplicate = proposalDedupState.dedupKey
+          ? findOpenAutomationProposalByDedupKey(proposalDedupState.dedupKey)
+          : undefined;
+        if (openDuplicate) {
+          recordStagedAutomationProposalId(deps.getCurrentMessageContext?.(), openDuplicate.id);
+          let entitySuffix = "";
+          if (proposalEntities.length > 0) {
+            try {
+              const linkedEntities = linkAutomationProposalEntities(openDuplicate.id, proposalEntities, {
+                workflowRunId,
+                workflowEntityEventKind: "proposal_staged",
+                workflowEntityEventPayload: {
+                  proposalKind: args.kind,
+                  proposalAction: args.action,
+                  sourceWorkflow: args.source_workflow,
+                  dedupReused: true,
+                },
+              });
+              const refreshedDedupState = buildAutomationProposalDedupState({
+                kind: args.kind,
+                action: args.action,
+                title: args.title,
+                summary: args.summary,
+                payload,
+                resolvedEntities: linkedEntities.map((entity) => ({
+                  canonicalId: entity.canonicalId,
+                  entityRole: entity.entityRole,
+                })),
+              });
+              updateAutomationProposalDedupFields({
+                id: openDuplicate.id,
+                primaryEntityId: refreshedDedupState.primaryEntityId,
+                linkedEntityIdsJson: refreshedDedupState.linkedEntityIdsJson,
+                dedupKey: refreshedDedupState.dedupKey,
+              });
+              recordAutomationProposalEntityRelationships(linkedEntities, {
+                proposalId: openDuplicate.id,
+                workflowRunId,
+                createdBy: workflowRunId ? "workflow" : "manual",
+              });
+              entitySuffix = ` Refreshed ${linkedEntities.length} canonical entit${linkedEntities.length === 1 ? "y" : "ies"}.`;
+            } catch (err) {
+              entitySuffix = ` Entity catalog warning: ${describeError(err)}.`;
+            }
+          }
+          return `Equivalent automation proposal #${openDuplicate.id} is already ${openDuplicate.status}; reused it instead of staging a duplicate. Show it to Jonas and wait for a fresh user reply or explicit Telegram/TUI approval before deciding it.${entitySuffix}`;
+        }
+
+        if (args.kind === "todoist" && isTodoistCreateAction(args.action)) {
+          const existingTaskMatch = findTodoistTaskEntityMatch(
+            listEntityCatalogRecords({
+              entityType: "task",
+              sourceSystem: "todoist",
+              limit: 500,
+            }),
+            todoistWorkgraph,
+          );
+          if (existingTaskMatch) {
+            let relationshipSuffix = "";
+            if (resolvedProposalEntities.length > 0) {
+              try {
+                const recorded = recordTaskTargetEntityRelationships(
+                  existingTaskMatch.record.canonicalId,
+                  resolvedProposalEntities.map((entity) => ({
+                    canonicalId: entity.record.canonicalId,
+                    entityRole: entity.entityRole,
+                  })),
+                  {
+                    workflowRunId,
+                    createdBy: workflowRunId ? "workflow" : "manual",
+                    metadata: {
+                      dedupMatch: existingTaskMatch.matchType,
+                      sourceWorkflow: args.source_workflow ?? null,
+                    },
+                  },
+                );
+                if (recorded > 0) {
+                  recordTaskTargetAutolinkEvents(
+                    existingTaskMatch.record.canonicalId,
+                    resolvedProposalEntities.map((entity) => ({
+                      canonicalId: entity.record.canonicalId,
+                      entityRole: entity.entityRole,
+                    })),
+                    {
+                      workflowRunId,
+                      payload: {
+                        dedupMatch: existingTaskMatch.matchType,
+                        sourceWorkflow: args.source_workflow ?? null,
+                      },
+                    },
+                  );
+                  relationshipSuffix = ` Linked ${recorded} relationship${recorded === 1 ? "" : "s"} to the existing task entity.`;
+                }
+              } catch (err) {
+                relationshipSuffix = ` Relationship warning: ${describeError(err)}.`;
+              }
+            }
+            const existingTitle = existingTaskMatch.record.title ?? existingTaskMatch.record.canonicalId;
+            return `Existing Todoist task '${existingTitle}' already covers this work (${describeTodoistTaskMatch(existingTaskMatch.matchType)}); skipped staging a duplicate proposal.${relationshipSuffix}`;
+          }
+        }
+
+        let id: number;
+        try {
+          id = createAutomationProposal({
+            kind: args.kind,
+            action: args.action,
+            title: args.title,
+            summary: args.summary,
+            details: args.details,
+            payloadJson,
+            sourceWorkflow: args.source_workflow,
+            workflowRunId,
+            primaryEntityId: proposalDedupState.primaryEntityId,
+            linkedEntityIdsJson: proposalDedupState.linkedEntityIdsJson,
+            dedupKey: proposalDedupState.dedupKey,
+          });
+        } catch (err) {
+          if (!proposalDedupState.dedupKey || !isAutomationProposalDedupConstraintError(err)) {
+            throw err;
+          }
+          const existingProposal = findOpenAutomationProposalByDedupKey(proposalDedupState.dedupKey);
+          if (!existingProposal) {
+            throw err;
+          }
+          recordStagedAutomationProposalId(deps.getCurrentMessageContext?.(), existingProposal.id);
+          let entitySuffix = "";
+          if (proposalEntities.length > 0) {
+            try {
+              const linkedEntities = linkAutomationProposalEntities(existingProposal.id, proposalEntities, {
+                workflowRunId,
+                workflowEntityEventKind: "proposal_staged",
+                workflowEntityEventPayload: {
+                  proposalKind: args.kind,
+                  proposalAction: args.action,
+                  sourceWorkflow: args.source_workflow,
+                  dedupReused: true,
+                },
+              });
+              const refreshedDedupState = buildAutomationProposalDedupState({
+                kind: args.kind,
+                action: args.action,
+                title: args.title,
+                summary: args.summary,
+                payload,
+                resolvedEntities: linkedEntities.map((entity) => ({
+                  canonicalId: entity.canonicalId,
+                  entityRole: entity.entityRole,
+                })),
+              });
+              updateAutomationProposalDedupFields({
+                id: existingProposal.id,
+                primaryEntityId: refreshedDedupState.primaryEntityId,
+                linkedEntityIdsJson: refreshedDedupState.linkedEntityIdsJson,
+                dedupKey: refreshedDedupState.dedupKey,
+              });
+              recordAutomationProposalEntityRelationships(linkedEntities, {
+                proposalId: existingProposal.id,
+                workflowRunId,
+                createdBy: workflowRunId ? "workflow" : "manual",
+              });
+              entitySuffix = ` Refreshed ${linkedEntities.length} canonical entit${linkedEntities.length === 1 ? "y" : "ies"}.`;
+            } catch (linkErr) {
+              entitySuffix = ` Entity catalog warning: ${describeError(linkErr)}.`;
+            }
+          }
+          return `Equivalent automation proposal #${existingProposal.id} is already ${existingProposal.status}; reused it instead of staging a duplicate. Show it to Jonas and wait for a fresh user reply or explicit Telegram/TUI approval before deciding it.${entitySuffix}`;
+        }
+
+        recordStagedAutomationProposalId(deps.getCurrentMessageContext?.(), id);
+        let entitySuffix = "";
+        if (proposalEntities.length > 0) {
+          try {
+            const linkedEntities = linkAutomationProposalEntities(id, proposalEntities, {
+              workflowRunId,
+              workflowEntityEventKind: "proposal_staged",
+              workflowEntityEventPayload: {
+                proposalKind: args.kind,
+                proposalAction: args.action,
+                sourceWorkflow: args.source_workflow,
+              },
+            });
+            recordAutomationProposalEntityRelationships(linkedEntities, {
+              proposalId: id,
+              workflowRunId,
+              createdBy: workflowRunId ? "workflow" : "manual",
+            });
+            entitySuffix = ` Linked ${linkedEntities.length} canonical entit${linkedEntities.length === 1 ? "y" : "ies"}.`;
+          } catch (err) {
+            entitySuffix = ` Entity catalog warning: ${describeError(err)}.`;
+          }
+        }
+
+        return `Automation proposal #${id} staged [${args.kind}/${args.action}]. Review it with get_automation_proposal or list_automation_proposals, then wait for a fresh user reply or explicit Telegram/TUI approval before deciding it.${entitySuffix}`;
       },
     }),
 
@@ -1058,7 +2042,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           return `No automation proposals found${scope}.`;
         }
         const lines = proposals.map((proposal) => formatAutomationProposalSummary(proposal));
-        return `Automation proposals:\n${lines.join("\n")}`;
+        return `Automation proposals:\n${lines.join("\n\n")}`;
       },
     }),
 
@@ -1074,43 +2058,112 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         if (!proposal) {
           return `Automation proposal #${args.proposal_id} not found.`;
         }
-        const details = proposal.details ? `\n\n<details>\n${proposal.details}\n</details>` : "";
+        const linkedEntities = listAutomationProposalEntities(args.proposal_id);
+        const details = proposal.details
+          ? `\n\n<details>\n${humanizeProposalBody(proposal.details)}\n</details>`
+          : "";
         const payload = proposal.payloadJson ? `\n\n<payload_json>\n${proposal.payloadJson}\n</payload_json>` : "";
-        const decision = proposal.decisionNote ? `\n\n<decision_note>\n${proposal.decisionNote}\n</decision_note>` : "";
-        const result = proposal.resultNote ? `\n\n<result_note>\n${proposal.resultNote}\n</result_note>` : "";
+        const entities = linkedEntities.length > 0
+          ? `\n\n<entities>\n${JSON.stringify(linkedEntities.map((entity) => ({
+            role: entity.entityRole,
+            canonical_id: entity.canonicalId,
+            type: entity.entityType,
+            source_system: entity.sourceSystem,
+            title: entity.title,
+            summary: entity.summary,
+            linked_at: entity.linkedAt,
+          })), null, 2)}\n</entities>`
+          : "";
+        const decision = proposal.decisionNote
+          ? `\n\n<decision_note>\n${humanizeProposalBody(proposal.decisionNote)}\n</decision_note>`
+          : "";
+        const result = proposal.resultNote
+          ? `\n\n<result_note>\n${humanizeProposalBody(proposal.resultNote)}\n</result_note>`
+          : "";
         const source = proposal.sourceWorkflow ? `\nSource workflow: ${proposal.sourceWorkflow}` : "";
         const decided = proposal.decidedAt ? `\nDecided at: ${proposal.decidedAt}` : "";
+        const executionStarted = proposal.executionStartedAt ? `\nExecution started: ${proposal.executionStartedAt}` : "";
         const completedLabel = proposal.status === "failed" ? "Failed at" : proposal.status === "applied" ? "Applied at" : "Completed at";
         const completed = proposal.completedAt ? `\n${completedLabel}: ${proposal.completedAt}` : "";
-        return `Automation proposal #${proposal.id}\nStatus: ${proposal.status}\nTarget: ${proposal.kind}/${proposal.action}\nTitle: ${proposal.title}\nSummary: ${proposal.summary}${source}\nCreated: ${proposal.createdAt}${decided}${completed}${details}${payload}${decision}${result}`;
+        return `Automation proposal #${proposal.id}\nStatus: ${proposal.status}\nTarget: ${proposal.kind}/${proposal.action}\nTitle: ${humanizeProposalTitle(proposal.title)}\nSummary: ${humanizeProposalBody(proposal.summary)}${source}\nCreated: ${proposal.createdAt}${decided}${executionStarted}${completed}${details}${payload}${entities}${decision}${result}`;
+      },
+    }),
+
+    defineTool("claim_automation_proposal_execution", {
+      description:
+        "Claim one approved automation proposal for execution so automatic workers do not apply it twice. " +
+        "Use this immediately before any non-local side effect for an approved proposal.",
+      parameters: z.object({
+        proposal_id: z.number().int().describe("Automation proposal ID"),
+      }),
+      handler: async (args) => {
+        const claimed = claimAutomationProposalExecution(args.proposal_id);
+        if (claimed) {
+          return `Automation proposal #${args.proposal_id} claimed for execution.`;
+        }
+
+        const proposal = getAutomationProposal(args.proposal_id);
+        if (!proposal) {
+          return `Automation proposal #${args.proposal_id} not found.`;
+        }
+        if (proposal.status !== "approved") {
+          return `Automation proposal #${args.proposal_id} was not claimed because it is ${proposal.status}.`;
+        }
+        if (proposal.executionStartedAt) {
+          return `Automation proposal #${args.proposal_id} was already claimed for execution at ${proposal.executionStartedAt}.`;
+        }
+        return `Automation proposal #${args.proposal_id} was not claimed.`;
       },
     }),
 
     defineTool("approve_automation_proposal", {
       description:
-        "Mark a staged automation proposal as approved after Jonas explicitly confirms it. " +
-        "Use before executing the corresponding Todoist, email, file, or note mutation.",
+        "Mark a staged automation proposal as approved after Jonas explicitly confirms it in a later user turn. " +
+        "Never use this in the same turn that staged or reused the proposal. " +
+        "Supported proposals will auto-execute in the background after approval.",
       parameters: z.object({
         proposal_id: z.number().int().describe("Automation proposal ID"),
         note: z.string().optional().describe("Optional approval note or scope clarification"),
       }),
       handler: async (args) => {
+        const blocked = guardAutomationProposalDecision({
+          proposalId: args.proposal_id,
+          decision: "approved",
+          context: deps.getCurrentMessageContext?.(),
+        });
+        if (blocked) {
+          return blocked;
+        }
+
         const updated = decideAutomationProposal(args.proposal_id, "approved", args.note);
-        return updated
-          ? `Automation proposal #${args.proposal_id} approved. You may now execute the approved action and then mark it applied or failed.`
-          : `Automation proposal #${args.proposal_id} could not be approved. It may not exist or may already be decided.`;
+        if (!updated) {
+          return `Automation proposal #${args.proposal_id} could not be approved. It may not exist or may already be decided.`;
+        }
+
+        queueApprovedProposalExecution(args.proposal_id);
+        return `Automation proposal #${args.proposal_id} approved. Automatic execution has been queued; do not execute it again manually unless Jonas explicitly asks for a retry after it fails.`;
       },
     }),
 
     defineTool("reject_automation_proposal", {
       description:
-        "Reject a staged automation proposal when Jonas does not want the mutation executed. " +
+        "Reject a staged automation proposal after Jonas explicitly declines it in a later user turn. " +
+        "Never use this in the same turn that staged or reused the proposal. " +
         "Use to clear pending side effects without deleting the audit trail.",
       parameters: z.object({
         proposal_id: z.number().int().describe("Automation proposal ID"),
         note: z.string().optional().describe("Optional rejection note"),
       }),
       handler: async (args) => {
+        const blocked = guardAutomationProposalDecision({
+          proposalId: args.proposal_id,
+          decision: "rejected",
+          context: deps.getCurrentMessageContext?.(),
+        });
+        if (blocked) {
+          return blocked;
+        }
+
         const updated = decideAutomationProposal(args.proposal_id, "rejected", args.note);
         return updated
           ? `Automation proposal #${args.proposal_id} rejected.`
@@ -1129,6 +2182,64 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       }),
       handler: async (args) => {
         const updated = completeAutomationProposal(args.proposal_id, args.outcome, args.note);
+        return updated
+          ? `Automation proposal #${args.proposal_id} marked ${args.outcome}.`
+          : `Automation proposal #${args.proposal_id} could not be marked ${args.outcome}. It may not exist or may not be approved yet.`;
+      },
+    }),
+
+    defineTool("complete_todoist_automation_proposal", {
+      description:
+        "Mark an approved Todoist automation proposal as applied or failed after execution, " +
+        "and register the verified Todoist task in the local work graph when creation succeeds.",
+      parameters: z.object({
+        proposal_id: z.number().int().describe("Automation proposal ID"),
+        outcome: z.enum(["applied", "failed"]).describe("Execution result"),
+        note: z.string().optional().describe("Optional execution note or failure reason"),
+        task: z.object({
+          id: z.string().describe("Verified Todoist task ID"),
+          content: z.string().optional().describe("Verified task title/content"),
+          projectId: z.string().optional().describe("Verified Todoist project ID"),
+          projectName: z.string().optional().describe("Verified project name"),
+          sectionId: z.string().optional().describe("Verified Todoist section ID"),
+          sectionName: z.string().optional().describe("Verified section name"),
+          dueDate: z.string().optional().describe("Verified due date in YYYY-MM-DD form when available"),
+          deadlineDate: z.string().optional().describe("Verified deadline date in YYYY-MM-DD form when available"),
+          priority: z.number().int().min(1).max(4).optional().describe("Verified Todoist priority"),
+          url: z.string().optional().describe("Verified Todoist deeplink or web URL"),
+        }).optional().describe("Required when outcome is applied"),
+      }),
+      handler: async (args) => {
+        if (args.outcome === "applied" && !args.task) {
+          return `Automation proposal #${args.proposal_id} could not be marked applied because the verified Todoist task details were missing.`;
+        }
+        const proposal = getAutomationProposal(args.proposal_id);
+        if (!proposal || proposal.kind !== "todoist") {
+          return `Automation proposal #${args.proposal_id} is not a Todoist proposal.`;
+        }
+
+        let note = args.note;
+        if (args.outcome === "applied" && args.task) {
+          const catalogWarning = linkAppliedTodoistTaskEntity(args.proposal_id, {
+            taskId: args.task.id,
+            content: args.task.content,
+            projectId: args.task.projectId,
+            projectName: args.task.projectName,
+            sectionId: args.task.sectionId,
+            sectionName: args.task.sectionName,
+            dueDate: args.task.dueDate,
+            deadlineDate: args.task.deadlineDate,
+            priority: args.task.priority as 1 | 2 | 3 | 4 | undefined,
+            url: args.task.url,
+          });
+          if (catalogWarning) {
+            note = note
+              ? `${note}\n\n${catalogWarning}`
+              : catalogWarning;
+          }
+        }
+
+        const updated = completeAutomationProposal(args.proposal_id, args.outcome, note);
         return updated
           ? `Automation proposal #${args.proposal_id} marked ${args.outcome}.`
           : `Automation proposal #${args.proposal_id} could not be marked ${args.outcome}. It may not exist or may not be approved yet.`;
@@ -1254,6 +2365,147 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           });
         }, 1000);
         return `Restarting Max${reason}. I'll be back in a few seconds.`;
+      },
+    }),
+
+    // Work Context
+    defineTool("get_accounts", {
+      description:
+        "List active accounts and customers Max is tracking. Use proactively when generating briefings, " +
+        "answering questions about work, or identifying which account a contact belongs to.",
+      parameters: z.object({
+        status: z.string().optional().default("active").describe("Filter by status (default: active)"),
+        priority: z.string().optional().describe("Filter by priority (critical/high/normal/low)"),
+        limit: z.number().int().optional().default(20).describe("Max results to return (default: 20)"),
+      }),
+      handler: async (args) => {
+        const rows = getAccounts({ status: args.status, priority: args.priority, limit: args.limit });
+        if (rows.length === 0) return "No accounts found.";
+        const lines = rows.map(
+          (a) => `• [${a.id}] ${a.name} | priority: ${a.priority} | status: ${a.status}${a.owner ? ` | owner: ${a.owner}` : ""}`,
+        );
+        return `${rows.length} account(s):\n${lines.join("\n")}`;
+      },
+    }),    defineTool("get_contacts", {
+      description:
+        "Search contacts Max is tracking. Use to find key people by name or email, " +
+        "or list contacts for a specific account.",
+      parameters: z.object({
+        query: z.string().optional().describe("Name or email search string"),
+        account_id: z.number().int().optional().describe("Filter by account ID"),
+        role: z.string().optional().describe("Filter by role (customer/partner/internal/stakeholder)"),
+        limit: z.number().int().optional().default(20).describe("Max results to return (default: 20)"),
+      }),
+      handler: async (args) => {
+        const rows = getContacts({ query: args.query, account_id: args.account_id, role: args.role, limit: args.limit });
+        if (rows.length === 0) return "No contacts found.";
+        const lines = rows.map(
+          (c) =>
+            `• ${c.name}${c.email ? ` <${c.email}>` : ""}` +
+            `${c.role ? ` | role: ${c.role}` : ""}` +
+            `${c.account_id ? ` | account_id: ${c.account_id}` : ""}` +
+            `${c.last_interaction ? ` | last: ${c.last_interaction}` : ""}`,
+        );
+        return `${rows.length} contact(s):\n${lines.join("\n")}`;
+      },
+    }),    defineTool("get_workstreams", {
+      description:
+        "List active workstreams and projects Max is tracking, with health scores. " +
+        "Use when briefing, identifying at-risk work, or checking project status.",
+      parameters: z.object({
+        account_id: z.number().int().optional().describe("Filter by account ID"),
+        status: z.string().optional().default("active").describe("Filter by status (default: active)"),
+        priority: z.string().optional().describe("Filter by priority"),
+        limit: z.number().int().optional().default(20).describe("Max results to return (default: 20)"),
+      }),
+      handler: async (args) => {
+        const rows = getWorkstreams({ account_id: args.account_id, status: args.status, priority: args.priority, limit: args.limit });
+        if (rows.length === 0) return "No workstreams found.";
+        const lines = rows.map(
+          (w) =>
+            `• ${w.name}${w.health_score <= 3 ? " ⚠️" : ""}` +
+            ` | status: ${w.status} | priority: ${w.priority}` +
+            ` | health: ${w.health_score}/10` +
+            `${w.deadline ? ` | deadline: ${w.deadline}` : ""}` +
+            `${w.account_id ? ` | account_id: ${w.account_id}` : ""}`,
+        );
+        return `${rows.length} workstream(s):\n${lines.join("\n")}`;
+      },
+    }),    defineTool("upsert_account", {
+      description:
+        "Create or update an account/customer Max is tracking. Call when the user mentions a customer, " +
+        "or when you detect a new account from WorkIQ context.",
+      parameters: z.object({
+        name: z.string().describe("Account name"),
+        slug: z.string().optional().describe("URL-safe unique identifier for the account"),
+        owner: z.string().optional().describe("Owner or primary contact at Max's org"),
+        priority: z.enum(["critical", "high", "normal", "low"]).optional().describe("Account priority"),
+        status: z.enum(["active", "paused", "closed"]).optional().describe("Account status"),
+        metadata_json: z.string().optional().describe("Optional JSON metadata string"),
+      }),
+      handler: async (args) => {
+        const id = upsertAccount({
+          name: args.name,
+          slug: args.slug ?? null,
+          owner: args.owner ?? null,
+          priority: args.priority ?? "normal",
+          status: args.status ?? "active",
+          metadata_json: args.metadata_json ?? null,
+        });
+        return `Account saved: ${args.name} (id: ${id})`;
+      },
+    }),    defineTool("upsert_contact", {
+      description:
+        "Create or update a contact Max is tracking. Call when you learn about a key person from WorkIQ, " +
+        "email signals, or user input. Updates last_interaction when email matches existing contact.",
+      parameters: z.object({
+        name: z.string().describe("Contact full name"),
+        email: z.string().optional().describe("Contact email address"),
+        account_id: z.number().int().optional().describe("Associated account ID"),
+        role: z.enum(["customer", "partner", "internal", "stakeholder"]).optional().describe("Contact role"),
+        relationship: z.string().optional().describe("Relationship notes (e.g. champion, blocker)"),
+        priority: z.enum(["critical", "high", "normal", "low"]).optional().describe("Contact priority"),
+        last_interaction: z.string().optional().describe("ISO date string of last interaction"),
+        notes: z.string().optional().describe("Free-form notes about this contact"),
+      }),
+      handler: async (args) => {
+        upsertContact({
+          name: args.name,
+          email: args.email ?? null,
+          account_id: args.account_id ?? null,
+          role: args.role ?? null,
+          relationship: args.relationship ?? null,
+          priority: args.priority ?? "normal",
+          last_interaction: args.last_interaction ?? null,
+          notes: args.notes ?? null,
+          metadata_json: null,
+        });
+        return `Contact saved: ${args.name}`;
+      },
+    }),    defineTool("upsert_workstream", {
+      description:
+        "Create or update a workstream or project Max is tracking. " +
+        "Call when you identify active work from meetings, tasks, or user input.",
+      parameters: z.object({
+        name: z.string().describe("Workstream or project name"),
+        account_id: z.number().int().optional().describe("Associated account ID"),
+        status: z.enum(["active", "paused", "closed"]).optional().describe("Workstream status"),
+        priority: z.enum(["critical", "high", "normal", "low"]).optional().describe("Workstream priority"),
+        deadline: z.string().optional().describe("ISO date string deadline"),
+        health_score: z.number().int().min(1).max(10).optional().describe("Health score 1–10 (≤3 flags at-risk)"),
+        metadata_json: z.string().optional().describe("Optional JSON metadata string"),
+      }),
+      handler: async (args) => {
+        upsertWorkstream({
+          name: args.name,
+          account_id: args.account_id ?? null,
+          status: args.status ?? "active",
+          priority: args.priority ?? "normal",
+          deadline: args.deadline ?? null,
+          health_score: args.health_score ?? 7,
+          metadata_json: args.metadata_json ?? null,
+        });
+        return `Workstream saved: ${args.name}`;
       },
     }),
   ];

@@ -293,8 +293,29 @@ export function buildFollowThroughLoopPrompt(opts?: { userInitiated?: boolean })
   return lines.join(" ");
 }
 
+export function buildContextRefreshPrompt(): string {
+  const lines = [
+    "Run a silent background work-context refresh. Do not send any Telegram message or user-facing briefing output — this is an internal store update only.",
+    "Step 1: Call `ask_work_iq` with the query: \"What meetings did I have in the last 7 days? List all attendees with their names and email addresses.\" For each attendee returned, call `get_contacts` with the attendee's email address as the query to check whether they are already tracked. If the contact is not tracked and the meeting appears substantive (not a one-off calendar block or ad hoc invite with no agenda), call `upsert_contact` with their name, email, and last_interaction set to the meeting date. If the email domain matches a known account slug (e.g. contoso.com → contoso), include the account_id field.",
+    "Step 2: Call `ask_work_iq` with the query: \"Who have I exchanged emails with most frequently in the last 7 days? List names and email addresses.\" Apply the same contact-check-and-upsert pattern as Step 1.",
+    "Step 3: Call `get_workstreams` with status set to active. For each active workstream, call `ask_work_iq` asking about recent activity related to that workstream's name. Count this toward the WorkIQ call cap. If the last meeting or email related to that workstream was more than 14 days ago, call `upsert_workstream` to set health_score to 3 (stale). If there has been activity in the last 3 days, call `upsert_workstream` to set health_score to 8 (healthy).",
+    "Cap total `ask_work_iq` calls at 5 across all steps to avoid rate limits. Prioritise the meeting-attendee query (Step 1) and the email-frequency query (Step 2) before workstream probes.",
+    "Do not surface anything to the user. If there are no contacts or workstreams to update, return a single brief internal status line only.",
+  ];
+  return lines.join(" ");
+}
+
 export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
   return [
+    {
+      slug: "context-refresh",
+      description: "Silently refresh the work context store from WorkIQ signals: contacts, accounts, and workstream health scores.",
+      prompt: buildContextRefreshPrompt(),
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 30,
+      enabled: true,
+    },
     {
       slug: "morning-brief",
       description: "Prepare a morning chief-of-staff briefing across mail, meetings, tasks, and notes.",

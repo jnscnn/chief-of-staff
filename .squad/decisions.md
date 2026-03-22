@@ -54,6 +54,14 @@
 **Reference:** `.squad/decisions/os-layer-architecture.md`  
 **Why:** Architecture must be agreed before implementation begins so all agents build toward the same target state.
 
+### 2026-07-22: Work context store added
+
+**By:** User (via session)  
+**What:** A persistent work context store was added to the SQLite database: three new tables (`accounts`, `contacts`, `workstreams`) plus a `push_events` audit table. Six orchestrator tools expose CRUD access (`get_accounts`, `get_contacts`, `get_workstreams`, `upsert_account`, `upsert_contact`, `upsert_workstream`). A `context-refresh` workflow fires at 7:30 AM daily to auto-populate contacts and workstream health from WorkIQ signals before the morning brief.  
+**Why:** Gives Max persistent memory of who the user works with and what workstreams are in flight, enabling smarter briefings and proactive health flagging without re-fetching from scratch every session.
+
+---
+
 ## Governance
 
 - All meaningful changes require team consensus
