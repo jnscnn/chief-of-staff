@@ -1,27 +1,144 @@
 import {
+  createWorkflowRun,
+  failWorkflowRun,
   listScheduledWorkflows,
   markScheduledWorkflowRun,
+  renameScheduledWorkflowSlug,
   seedScheduledWorkflows,
+  setScheduledWorkflowEnabled,
   setScheduledWorkflowNextRun,
+  startWorkflowRun,
   type ScheduledWorkflowRecord,
   type ScheduledWorkflowSeed,
 } from "../store/db.js";
 import { chiefOfStaffProfile } from "../config.js";
 
-type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt">) => void | Promise<void>;
+type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt"> & { runId?: number }) => void | Promise<void>;
+const TELEGRAM_SUMMARY_STYLE_GUIDANCE =
+  "Format the final user-facing summary for Telegram/mobile: lead with the answer, use short sections, bullets, and blank lines, and keep metadata light unless it changes the decision.";
 
-export function buildDailyBriefingPrompt(): string {
-  return [
-    "Run the daily briefing using the `briefings` skill.",
+export const AUTOPILOT_MODE_SLUGS = ["monitor", "delegate", "fully-agentic"] as const;
+export type AutopilotModeSlug = typeof AUTOPILOT_MODE_SLUGS[number];
+export type ResolvedAutopilotMode = AutopilotModeSlug | "custom";
+
+export interface AutopilotModeDefinition {
+  slug: AutopilotModeSlug;
+  label: string;
+  description: string;
+  workflowSlugs: string[];
+  autoRoutingEnabled: boolean;
+}
+
+export const AUTOPILOT_MODES: readonly AutopilotModeDefinition[] = [
+  {
+    slug: "monitor",
+    label: "Monitor",
+    description: "Keep the core executive pulse running without adding heavier autonomous drafting loops.",
+    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync"],
+    autoRoutingEnabled: false,
+  },
+  {
+    slug: "delegate",
+    label: "Delegate",
+    description: "Keep Max watching the core operating loops and let it proactively draft follow-through work.",
+    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "follow-through-loop"],
+    autoRoutingEnabled: true,
+  },
+  {
+    slug: "fully-agentic",
+    label: "Fully agentic",
+    description: "Run the full chief-of-staff cadence: pulse, inbox, task sync, follow-through, and meeting prep.",
+    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "follow-through-loop", "meeting-prep-scan"],
+    autoRoutingEnabled: true,
+  },
+] as const;
+
+type SharedWorkflowDedupPromptOptions = {
+  workflowSlug: string;
+  workflowSlugs?: string[];
+  itemType: string;
+  lookbackHours: number;
+  itemLabel: string;
+  repeatedChangeGuidance: string;
+  noChangeLine: string;
+  entityGuidance: string;
+  userInitiated?: boolean;
+  userInitiatedLine?: string;
+};
+
+function formatError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function appendSharedWorkflowDedupLines(lines: string[], options: SharedWorkflowDedupPromptOptions): void {
+  if (options.userInitiated) {
+    lines.push(
+      options.userInitiatedLine
+        ?? "This is a user-initiated review, not a background delta ping. Do not suppress items solely because they were shown in an earlier background report.",
+    );
+  } else {
+    const workflowScope = options.workflowSlugs && options.workflowSlugs.length > 0
+      ? `workflow_slug \`${options.workflowSlug}\`, workflow_slugs ${formatWorkflowSlugList(options.workflowSlugs)},`
+      : `workflow_slug \`${options.workflowSlug}\`,`;
+    lines.push(
+      `This is a repeating background workflow. Before finalizing the report, call \`get_shown_items\` with ${workflowScope} item_type \`${options.itemType}\`, and a recent lookback window (use ${options.lookbackHours} hours unless the request implies otherwise).`,
+    );
+    lines.push(options.repeatedChangeGuidance);
+    lines.push(options.noChangeLine);
+  }
+
+  lines.push(
+    `After you finalize the visible report, call \`mark_items_shown\` for each ${options.itemLabel} you actually surfaced to Jonas. ${options.entityGuidance}`,
+  );
+}
+
+function formatWorkflowSlugList(workflowSlugs: string[]): string {
+  return `[${workflowSlugs.map((slug) => `\`${slug}\``).join(", ")}]`;
+}
+
+export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): string {
+  const lines = [
+    "Run the morning briefing using the `briefings` skill.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
     "Use WorkIQ / M365 for email, calendar, and document context if available.",
     "Use Todoist for task hygiene, QMD for notes, and OneDrive / SharePoint context when available.",
     "Summarize urgent items, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
-    "Keep any side effects behind the current permission policy.",
-  ].join(" ");
+    TELEGRAM_SUMMARY_STYLE_GUIDANCE,
+  ];
+  appendSharedWorkflowDedupLines(lines, {
+    userInitiated: opts?.userInitiated,
+    workflowSlug: "morning-brief",
+    workflowSlugs: ["daily-briefing"],
+    itemType: "briefing-item",
+    lookbackHours: 36,
+    itemLabel: "briefing item",
+    repeatedChangeGuidance:
+      "Suppress only briefing items that are materially unchanged from the last briefing. Still re-surface anything due today, any blocker that still affects today's agenda, or any item whose priority, owner, deadline, or recommendation changed.",
+    noChangeLine:
+      "If the picture is materially unchanged, keep the briefing brief and say the day is steady instead of replaying the same unchanged nudges.",
+    entityGuidance:
+      "When possible include the strongest underlying `entity` descriptor (email, task, meeting, note, or document). If a briefing item spans several artifacts, anchor it to the one with the clearest owner or next step; otherwise use a stable raw item key.",
+  });
+  lines.push(
+    "Call `get_workstreams` with status=active to load all active workstreams." +
+    " If it returns one or more rows, include an 'Active workstreams' section in the briefing listing each workstream by name with its current health_score." +
+    " Flag any workstream whose health_score is ≤ 3 with ⚠️ at-risk." +
+    " If the table is empty (zero rows returned), skip the section entirely — do not say 'no workstreams found'.",
+  );
+  lines.push(
+    "Call `get_accounts` with status=active to load active accounts." +
+    " Use this account list as context when discussing today's meetings and emails — where relevant, note which named account a meeting or email relates to (e.g. 'this meeting is with your Contoso account')." +
+    " Do not list raw account rows in the briefing unless an account is directly referenced by a meeting or email.",
+  );
+  lines.push("Keep any side effects behind the current permission policy.");
+  return lines.join(" ");
 }
 
-export function buildInboxTriagePrompt(opts?: {
+export function buildDailyBriefingPrompt(opts?: { userInitiated?: boolean }): string {
+  return buildMorningBriefPrompt(opts);
+}
+
+export function buildInboxDeltaPrompt(opts?: {
   userInitiated?: boolean;
   forceReviewOnly?: boolean;
 }): string {
@@ -45,7 +162,9 @@ export function buildInboxTriagePrompt(opts?: {
     "Todoist or custom proposals belong under `Follow-up suggestions`; never describe them as auto-flagged emails.",
     "Do not mention proposal IDs, raw scores, worker names, timeout budgets, or execution mechanics unless Jonas explicitly asks for queue/debug details.",
     "Before staging new Todoist follow-up proposals, review existing pending or approved proposals and avoid duplicates for the same work.",
-    "For every clearly actionable item that belongs under `Follow-up suggestions`, stage a `todoist` automation proposal in the same run unless an equivalent pending or approved proposal already exists. Use `source_workflow` `inbox-triage` and include payload JSON that identifies the email and suggested task plan.",
+    "For every clearly actionable item that belongs under `Follow-up suggestions`, call `prepare_todoist_create_execution` before staging anything. If it reports an existing Todoist task match, reuse that context instead of staging a duplicate create.",
+    "When `prepare_todoist_create_execution` returns a proposal candidate, stage that exact `todoist` payload in the same run unless an equivalent pending or approved proposal already exists. Use `source_workflow` `inbox-delta` and keep the email/workgraph linkage intact in payload JSON.",
+    TELEGRAM_SUMMARY_STYLE_GUIDANCE,
   ];
 
   if (opts?.forceReviewOnly) {
@@ -61,75 +180,203 @@ export function buildInboxTriagePrompt(opts?: {
   if (opts?.userInitiated) {
     lines.push("This is a user-initiated review, not a background delta ping. Do not suppress items solely because they were shown in an earlier background report.");
   } else {
-    lines.push("This is a repeating background workflow. Before finalizing the report, call `get_shown_items` with workflow_slug `inbox-triage`, item_type `email`, and a recent lookback window (use 24 hours unless the request implies otherwise).");
+    lines.push("This is a repeating background workflow. Before finalizing the report, call `get_shown_items` with workflow_slug `inbox-delta`, workflow_slugs [`inbox-triage`], item_type `email`, and a recent lookback window (use 24 hours unless the request implies otherwise).");
     lines.push("Suppress previously shown items unless there is materially new urgency, a newly explicit owner or deadline, or the item now belongs in a different bucket than before.");
     lines.push("If the run produces no genuinely new items after dedup, return one short line saying there is no new inbox delta instead of repeating the old queue.");
   }
 
-  lines.push("After you finalize the visible report, call `mark_items_shown` for each email item you actually surfaced to Jonas. Use stable item keys: prefer an Outlook item ID or deeplink identifier; otherwise use sender + subject + received timestamp.");
+  lines.push("After you finalize the visible report, call `mark_items_shown` for each email item you actually surfaced to Jonas. When possible include the email as an `entity` descriptor so Max stores a canonical email ID; otherwise use a stable raw item key such as an Outlook item ID or deeplink identifier, and only fall back to sender + subject + received timestamp when no better identifier exists.");
   lines.push("Do not apply Outlook flags directly from this background run. Return proposal-ready candidate/action plans for any email mutation instead.");
   lines.push("Do not mutate remote systems unless the permission policy allows it.");
   return lines.join(" ");
 }
 
-export function buildTaskHygienePrompt(): string {
-  return [
-    "Run task hygiene using the `followup-ops` and `notes-and-scaffolding` skills.",
+export function buildInboxTriagePrompt(opts?: {
+  userInitiated?: boolean;
+  forceReviewOnly?: boolean;
+}): string {
+  return buildInboxDeltaPrompt(opts);
+}
+
+export function buildTaskSyncPrompt(opts?: { userInitiated?: boolean }): string {
+  const lines = [
+    "Run task sync using the `followup-ops` and `notes-and-scaffolding` skills.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
+    "Before you reconcile stale or overlapping Todoist work, call `backfill_todoist_tasks_workgraph` so existing Microsoft Todoist tasks carry current workgraph scope metadata. Use normal write mode for scheduled runs and `dry_run` only when Jonas explicitly asks for a preview.",
+    "Apply Microsoft task autonomy by scope class: only `managed` tasks may receive autonomous hygiene. `dedup-only` tasks should still block duplicate creation, but any edit stays proposal-first. `context-only` tasks are read-only context and should not be mutated.",
+    "For any concrete Todoist create, reschedule, low-risk metadata edit, or structured task enrichment pass, call `prepare_todoist_create_execution`, `prepare_todoist_reschedule_execution`, `prepare_todoist_update_execution`, or `prepare_todoist_enrichment_execution` before mutating anything. For note or document writes, call `prepare_note_write_proposal` or `prepare_file_write_proposal` before staging local write proposals. Use the returned direct MCP batch only for `managed` tasks, stage the returned proposal payloads for proposal-first work instead of improvising your own contract, and explicitly summarize rewrite-only enrichment blocks that still need review.",
+    "When `prepare_todoist_enrichment_execution` returns direct managed-task updates, apply those exact `todoist-update-tasks` batches in the same run when the supporting context is still current. When it returns proposal candidates for `dedup-only` tasks, stage those exact payloads in the same run unless an equivalent pending or approved proposal already exists.",
     "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
     "Use notes and workplace context when available.",
     "If Todoist, QMD, or other supporting systems are unavailable, still summarize the highest-confidence work signals you can verify, but describe Todoist edits or follow-up actions as recommendations unless you actually staged proposals in this run.",
     "Never say you staged, queued, applied, or closed tasks unless the corresponding automation proposal or mutation call succeeded in this run. If nothing was staged, say you can stage it on request.",
     "If you hit internal runtime or tooling problems, do not send raw ops/debug chatter to Jonas. Either retry quietly or return a brief user-facing blocker without worker names, timeout details, MCP startup notes, or env-var instructions unless he explicitly asks to debug Max.",
-  ].join(" ");
+    TELEGRAM_SUMMARY_STYLE_GUIDANCE,
+  ];
+  appendSharedWorkflowDedupLines(lines, {
+    userInitiated: opts?.userInitiated,
+    workflowSlug: "task-sync",
+    workflowSlugs: ["task-hygiene"],
+    itemType: "task-hygiene-item",
+    lookbackHours: 48,
+    itemLabel: "task sync item",
+    repeatedChangeGuidance:
+      "Suppress previously shown task hygiene findings unless the task status, owner, due date, project or section placement, blocker state, or recommended action changed in a meaningful way.",
+    noChangeLine:
+      "If there is no meaningful task sync delta after dedup, return one short line saying there is no new task sync delta instead of re-listing the same stale queue.",
+    entityGuidance:
+      "When possible include a `task` entity for an existing Todoist task. For follow-up work that is anchored to an email, meeting, or note instead of an existing task, include that source entity; otherwise use a stable raw task or suggestion key.",
+  });
+  return lines.join(" ");
 }
 
-export function buildMeetingPrepScanPrompt(): string {
-  return [
+export function buildTaskHygienePrompt(opts?: { userInitiated?: boolean }): string {
+  return buildTaskSyncPrompt(opts);
+}
+
+export function buildMeetingPrepScanPrompt(opts?: { userInitiated?: boolean }): string {
+  const lines = [
     "Run the meeting-prep scan using the `chief-of-staff` and `followup-ops` skills.",
     "Use the chief-of-staff profile defaults for notes, tasks, and drafting language.",
+    "Treat Obsidian/QMD as the canonical work knowledge base: retrieve relevant project, people, and recent meeting-note context before drafting prep.",
     "Look for upcoming meetings that need agendas, briefing notes, or supporting documents.",
     "Draft prep suggestions and highlight any missing material.",
     "Return a concise user-facing summary only. Leave proposal IDs and internal execution details out unless Jonas asks for them.",
-  ].join(" ");
+    TELEGRAM_SUMMARY_STYLE_GUIDANCE,
+  ];
+  appendSharedWorkflowDedupLines(lines, {
+    userInitiated: opts?.userInitiated,
+    workflowSlug: "meeting-prep-scan",
+    itemType: "meeting-prep-item",
+    lookbackHours: 72,
+    itemLabel: "meeting prep item",
+    repeatedChangeGuidance:
+      "Suppress previously shown prep items unless the meeting is materially closer, the owner or agenda changed, required material is still missing, or there is newly relevant prep context worth surfacing.",
+    noChangeLine:
+      "If there is no new meeting prep delta after dedup, return one short line saying there is no new meeting prep delta instead of repeating the same prep checklist.",
+    entityGuidance:
+      "When possible include the meeting as an `entity` descriptor. If the prep gap is better anchored to a decisive document or note, use that entity instead; otherwise use a stable meeting ID or deeplink as the raw item key.",
+  });
+  return lines.join(" ");
 }
 
-function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
+export function buildFollowThroughLoopPrompt(opts?: { userInitiated?: boolean }): string {
+  const lines = [
+    "Run the follow-through loop using the `chief-of-staff`, `followup-ops`, and `asset-generation` skills.",
+    "Use the chief-of-staff profile defaults for Todoist, QMD, vault conventions, and drafting language.",
+    "Start from first principles: a chief of staff should not drop commitments, should preserve context in notes, should keep the task system honest, and should turn raw work into operator-ready outputs.",
+    "Review recent WorkIQ / M365 signals, Todoist task state, and relevant QMD / Obsidian notes before deciding what to surface.",
+    "Prioritize four output lanes in this order: `Email drafts`, `Task updates`, `Notes to write`, and `Assets to generate`.",
+    "Use `Email drafts` for replies, nudges, follow-up asks, and stakeholder updates that Jonas is likely to send soon. Draft the email inline first, and keep any remote email mutation proposal-first.",
+    "Use `Task updates` for concrete follow-up capture, reschedules, or low-risk hygiene that prevents work from being dropped. Call `prepare_todoist_create_execution`, `prepare_todoist_reschedule_execution`, `prepare_todoist_update_execution`, or `prepare_todoist_enrichment_execution` before mutating or staging Todoist work, reuse exact returned payloads, and avoid duplicates when a matching task already exists.",
+    "Use `Notes to write` when knowledge should be preserved in Obsidian. Call `prepare_note_write_proposal` or `prepare_meeting_note_write_proposal` before staging note writes, and route context into project, people, or daily-note surfaces instead of leaving it in ephemeral chat form.",
+    "Use `Assets to generate` for agendas, briefs, recaps, stakeholder updates, status summaries, memos, and working documents. Call `prepare_file_write_proposal` or `prepare_note_write_proposal` before staging local asset drafts so the exact output path and mode are explicit.",
+    "Treat assets as the packaging layer for work that is already grounded in email, tasks, and notes. Do not generate decorative output without a clear operator use case.",
+    "If supporting systems are partially unavailable, still return the highest-confidence drafts and recommendations you can verify, but do not claim a task, note, email, or asset was staged unless the corresponding preparation or proposal call succeeded in this run.",
+    "Return a concise user-facing summary grouped under exactly these headings: `Email drafts`, `Task updates`, `Notes to write`, and `Assets to generate`.",
+    "Do not mention proposal IDs, worker names, timeout budgets, or internal execution mechanics unless Jonas explicitly asks for them.",
+    TELEGRAM_SUMMARY_STYLE_GUIDANCE,
+  ];
+  appendSharedWorkflowDedupLines(lines, {
+    userInitiated: opts?.userInitiated,
+    workflowSlug: "follow-through-loop",
+    itemType: "follow-through-item",
+    lookbackHours: 48,
+    itemLabel: "follow-through item",
+    repeatedChangeGuidance:
+      "Suppress previously shown follow-through items unless the owner, deadline, source signal, recommended lane, or concrete next step changed in a meaningful way.",
+    noChangeLine:
+      "If there is no meaningful follow-through delta after dedup, return one short line saying there is no new follow-through delta instead of replaying the same suggestions.",
+    entityGuidance:
+      "When possible include the strongest source `entity` descriptor for the work item, such as the email, task, meeting, note, or document that triggered the recommendation; otherwise use a stable raw item key.",
+  });
+  return lines.join(" ");
+}
+
+export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
   return [
     {
-      slug: "daily-briefing",
+      slug: "morning-brief",
       description: "Prepare a morning chief-of-staff briefing across mail, meetings, tasks, and notes.",
-      prompt: buildDailyBriefingPrompt(),
+      prompt: buildMorningBriefPrompt(),
       scheduleKind: "daily",
       hour: 8,
       minute: 0,
       enabled: true,
     },
     {
-      slug: "inbox-triage",
+      slug: "inbox-delta",
       description: "Review new inbox activity and highlight follow-up candidates.",
-      prompt: buildInboxTriagePrompt(),
+      prompt: buildInboxDeltaPrompt(),
       scheduleKind: "interval",
       intervalMinutes: 180,
-      enabled: false,
+      activeStartHour: chiefOfStaffProfile.schedule.activeHoursStartHour,
+      activeEndHour: chiefOfStaffProfile.schedule.activeHoursEndHour,
+      enabled: true,
     },
     {
-      slug: "task-hygiene",
+      slug: "task-sync",
       description: "Review Todoist structure, stale tasks, and follow-up drift.",
-      prompt: buildTaskHygienePrompt(),
+      prompt: buildTaskSyncPrompt(),
+      scheduleKind: "daily",
+      hour: 15,
+      minute: 30,
+      enabled: true,
+    },
+    {
+      slug: "follow-through-loop",
+      description: "Optional/manual operating loop that turns email, tasks, and notes into drafted follow-through and assets.",
+      prompt: buildFollowThroughLoopPrompt(),
       scheduleKind: "interval",
-      intervalMinutes: 360,
+      intervalMinutes: 240,
+      activeStartHour: chiefOfStaffProfile.schedule.activeHoursStartHour,
+      activeEndHour: chiefOfStaffProfile.schedule.activeHoursEndHour,
       enabled: false,
     },
     {
       slug: "meeting-prep-scan",
-      description: "Look ahead for upcoming meetings that need preparation.",
+      description: "Optional/manual meeting prep scan; no longer part of the recurring background cadence.",
       prompt: buildMeetingPrepScanPrompt(),
       scheduleKind: "interval",
       intervalMinutes: 240,
       enabled: false,
     },
   ];
+}
+
+export function getAutopilotModeDefinition(mode: AutopilotModeSlug): AutopilotModeDefinition {
+  return AUTOPILOT_MODES.find((entry) => entry.slug === mode) ?? AUTOPILOT_MODES[0];
+}
+
+export function resolveAutopilotMode(args: {
+  workflows: Pick<ScheduledWorkflowRecord, "slug" | "enabled">[];
+  autoRoutingEnabled: boolean;
+}): ResolvedAutopilotMode {
+  const enabledSlugs = new Set(
+    args.workflows
+      .filter((workflow) => workflow.enabled)
+      .map((workflow) => workflow.slug),
+  );
+
+  for (const mode of [...AUTOPILOT_MODES].reverse()) {
+    const matchesWorkflowSet = mode.workflowSlugs.every((slug) => enabledSlugs.has(slug))
+      && Array.from(enabledSlugs).every((slug) => mode.workflowSlugs.includes(slug));
+    if (matchesWorkflowSet && args.autoRoutingEnabled === mode.autoRoutingEnabled) {
+      return mode.slug;
+    }
+  }
+
+  return "custom";
+}
+
+function migrateWorkflowCadence(): void {
+  renameScheduledWorkflowSlug("daily-briefing", "morning-brief");
+  renameScheduledWorkflowSlug("inbox-triage", "inbox-delta");
+  renameScheduledWorkflowSlug("task-hygiene", "task-sync");
+  setScheduledWorkflowEnabled("daily-briefing", false);
+  setScheduledWorkflowEnabled("inbox-triage", false);
+  setScheduledWorkflowEnabled("task-hygiene", false);
+  setScheduledWorkflowEnabled("meeting-prep-scan", false);
 }
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -143,7 +390,55 @@ function clearTimers(): void {
   timers.clear();
 }
 
-function computeNextRun(workflow: ScheduledWorkflowRecord, now = new Date()): Date {
+function hasActiveHourWindow(workflow: ScheduledWorkflowRecord): boolean {
+  return workflow.scheduleKind === "interval"
+    && workflow.activeStartHour !== null
+    && workflow.activeEndHour !== null;
+}
+
+function isWithinActiveHourWindow(workflow: ScheduledWorkflowRecord, timestamp: Date): boolean {
+  if (!hasActiveHourWindow(workflow)) {
+    return true;
+  }
+
+  const dayStart = new Date(timestamp);
+  dayStart.setHours(workflow.activeStartHour ?? 0, 0, 0, 0);
+  const dayEnd = new Date(timestamp);
+  dayEnd.setHours(workflow.activeEndHour ?? 24, 0, 0, 0);
+  return timestamp.getTime() >= dayStart.getTime() && timestamp.getTime() < dayEnd.getTime();
+}
+
+function computeNextActiveIntervalRun(workflow: ScheduledWorkflowRecord, now: Date): Date {
+  const intervalMinutes = workflow.intervalMinutes ?? 60;
+  const intervalMs = intervalMinutes * 60_000;
+  const dayStart = new Date(now);
+  dayStart.setHours(workflow.activeStartHour ?? 0, 0, 0, 0);
+  const dayEnd = new Date(now);
+  dayEnd.setHours(workflow.activeEndHour ?? 24, 0, 0, 0);
+
+  if (now.getTime() < dayStart.getTime()) {
+    return dayStart;
+  }
+  if (now.getTime() >= dayEnd.getTime()) {
+    const nextDayStart = new Date(dayStart);
+    nextDayStart.setDate(nextDayStart.getDate() + 1);
+    return nextDayStart;
+  }
+
+  let next = new Date(dayStart);
+  while (next.getTime() < now.getTime()) {
+    next = new Date(next.getTime() + intervalMs);
+  }
+  if (next.getTime() < dayEnd.getTime()) {
+    return next;
+  }
+
+  const nextDayStart = new Date(dayStart);
+  nextDayStart.setDate(nextDayStart.getDate() + 1);
+  return nextDayStart;
+}
+
+export function computeNextRun(workflow: ScheduledWorkflowRecord, now = new Date()): Date {
   if (workflow.scheduleKind === "daily") {
     const next = new Date(now);
     next.setHours(workflow.hour ?? 8, workflow.minute ?? 0, 0, 0);
@@ -151,6 +446,10 @@ function computeNextRun(workflow: ScheduledWorkflowRecord, now = new Date()): Da
       next.setDate(next.getDate() + 1);
     }
     return next;
+  }
+
+  if (hasActiveHourWindow(workflow)) {
+    return computeNextActiveIntervalRun(workflow, now);
   }
 
   const intervalMinutes = workflow.intervalMinutes ?? 60;
@@ -172,9 +471,15 @@ function computeNextRun(workflow: ScheduledWorkflowRecord, now = new Date()): Da
 function scheduleWorkflow(workflow: ScheduledWorkflowRecord): void {
   if (!triggerWorkflow || !workflow.enabled || runningWorkflows.has(workflow.slug)) return;
 
-  const nextRun = workflow.nextRunAt ? new Date(workflow.nextRunAt) : computeNextRun(workflow);
-  if (!workflow.nextRunAt) {
-    setScheduledWorkflowNextRun(workflow.slug, nextRun.toISOString());
+  const existingNextRun = workflow.nextRunAt ? new Date(workflow.nextRunAt) : undefined;
+  const nextRun = !existingNextRun
+    || Number.isNaN(existingNextRun.getTime())
+    || !isWithinActiveHourWindow(workflow, existingNextRun)
+    ? computeNextRun(workflow)
+    : existingNextRun;
+  const scheduledFor = nextRun.toISOString();
+  if (!workflow.nextRunAt || scheduledFor !== workflow.nextRunAt) {
+    setScheduledWorkflowNextRun(workflow.slug, scheduledFor);
   }
 
   const delay = Math.max(1_000, nextRun.getTime() - Date.now());
@@ -193,9 +498,34 @@ function scheduleWorkflow(workflow: ScheduledWorkflowRecord): void {
     );
     markScheduledWorkflowRun(workflow.slug, startedAt.toISOString(), next.toISOString());
 
+    let runId: number | undefined;
+    try {
+      const createdRunId = createWorkflowRun({
+        workflowSlug: workflow.slug,
+        triggerKind: "scheduled",
+        scheduledFor,
+      });
+      runId = createdRunId;
+      startWorkflowRun(createdRunId, { startedAt: startedAt.toISOString() });
+    } catch (err) {
+      console.error(`[max] Could not persist workflow run for '${workflow.slug}': ${formatError(err)}`);
+    }
+
     runningWorkflows.add(workflow.slug);
     try {
-      await Promise.resolve().then(() => trigger({ slug: workflow.slug, prompt: workflow.prompt }));
+      await Promise.resolve().then(() => trigger({ slug: workflow.slug, prompt: workflow.prompt, runId }));
+    } catch (err) {
+      if (runId) {
+        try {
+          failWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            errorMessage: formatError(err),
+          });
+        } catch (persistErr) {
+          console.error(`[max] Could not mark workflow run ${runId} as failed: ${formatError(persistErr)}`);
+        }
+      }
+      console.error(`[max] Scheduled workflow '${workflow.slug}' failed: ${formatError(err)}`);
     } finally {
       runningWorkflows.delete(workflow.slug);
       refreshChiefOfStaffScheduler();
@@ -218,6 +548,7 @@ export function refreshChiefOfStaffScheduler(): void {
 
 export function startChiefOfStaffScheduler(trigger: WorkflowTrigger): void {
   triggerWorkflow = trigger;
+  migrateWorkflowCadence();
   seedScheduledWorkflows(buildDefaultWorkflows());
   refreshChiefOfStaffScheduler();
 }
