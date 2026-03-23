@@ -36,7 +36,13 @@ const DEVICE_CONTROL_SERVER_HINTS = [/^windows-mcp$/iu, /windows[-_]?mcp/iu, /ui
 const EXCEL_WORKER_SERVER_HINTS = [/\bexcel\b/iu, /\bxlsx\b/iu, /\bspreadsheet\b/iu, /\bworkbook\b/iu, /\bpivot\b/iu, /\bformula\b/iu];
 const POWERPOINT_WORKER_SERVER_HINTS = [/\bpowerpoint\b/iu, /\bpptx?\b/iu, /\bslides?\b/iu, /\bdeck\b/iu, /\bpresentation\b/iu];
 const FABRIC_WORKER_SERVER_HINTS = [/\bfabric\b/iu, /\bpower\s*bi\b/iu, /\bdax\b/iu, /\bsemantic model\b/iu, /\bdataset\b/iu, /\bmeasure\b/iu];
-const CORE_MAX_SERVER_NAMES = new Set(["context7", "microsoft-learn", "playwright", "qmd", "todoist", "workiq"]);
+/**
+ * Orchestrator only needs workflow-essential servers; reference/browser servers
+ * are delegated to workers. Keeps the orchestrator tool count under the API
+ * limit (128) as native tools grow.
+ */
+const ORCHESTRATOR_SERVER_NAMES = new Set(["qmd", "todoist", "workiq"]);
+const WORKER_BASE_SERVER_NAMES = new Set(["context7", "microsoft-learn", "playwright", "qmd", "todoist", "workiq"]);
 const EXCEL_SERVER_NAMES = ["excel-mcp"] as const;
 const POWERPOINT_SERVER_NAMES = ["powerpoint", "ppt-mcp"] as const;
 const FABRIC_SERVER_NAMES = ["fabric"] as const;
@@ -114,7 +120,9 @@ export function selectMaxSessionMcpServers(
   options: MaxSessionMcpSelectionOptions,
 ): Record<string, MCPServerConfig> {
   const filteredServers = applyMaxSessionMcpPolicy(servers);
-  const allowedServerNames = new Set(CORE_MAX_SERVER_NAMES);
+  const allowedServerNames = new Set(
+    options.role === "orchestrator" ? ORCHESTRATOR_SERVER_NAMES : WORKER_BASE_SERVER_NAMES,
+  );
   const prompt = options.prompt ?? "";
   const excludedServerNames = new Set(options.excludeServerNames ?? []);
   warnOnExcludedCoreServers(excludedServerNames);
@@ -144,7 +152,7 @@ export function selectMaxSessionMcpServers(
 }
 
 function warnOnExcludedCoreServers(excludedServerNames: ReadonlySet<string>): void {
-  const excludedCoreServers = Array.from(CORE_MAX_SERVER_NAMES)
+  const excludedCoreServers = Array.from(WORKER_BASE_SERVER_NAMES)
     .filter((serverName) => excludedServerNames.has(serverName))
     .sort();
   if (excludedCoreServers.length === 0) {

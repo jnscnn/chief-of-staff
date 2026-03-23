@@ -85,6 +85,27 @@ test("worker MCP selection warns when a specialist excludes core Max servers", (
   assert.match(warnings[0] ?? "", /excludes core server\(s\): qmd, todoist/i);
 });
 
+test("orchestrator MCP profile only includes workflow-essential servers", () => {
+  const servers: Record<string, MCPServerConfig> = {
+    context7: localServer("context7"),
+    workiq: localServer("workiq"),
+    qmd: localServer("qmd"),
+    todoist: localServer("todoist"),
+    playwright: localServer("playwright"),
+    "microsoft-learn": localServer("microsoft-learn"),
+    "excel-mcp": localServer("excel-mcp"),
+  };
+
+  const selected = selectMaxSessionMcpServers(servers, {
+    role: "orchestrator",
+  });
+
+  assert.deepEqual(
+    Object.keys(selected).sort(),
+    ["qmd", "todoist", "workiq"],
+  );
+});
+
 function localServer(name: string): MCPServerConfig {
   return {
     type: "local",
