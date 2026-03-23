@@ -162,6 +162,51 @@
 
 ---
 
+### 2026-03-23: Tank Phase 4 — Batch Pickup Staging
+
+**By:** Tank (Automation Engineer)  
+**Date:** 2026-03-23  
+**Status:** Implemented (build passing)
+
+**What:** Added deterministic batch staging for pickup candidates. Instead of manual per-item staging, `batch_stage_pickup_proposals` scans + stages all qualifying proposals in one call with triple deduplication (in-flight tracking, dedup key lookup, runtime set). Entity linking is best-effort (non-blocking on entity catalog errors).
+
+**Key decisions:**
+- Action-to-kind mapping is hardcoded, not LLM-inferred: `draft-email`→`email`, `create-note`→`notes`, `enrich-context`→`todoist`
+- Triple dedup: in-flight task ID check, dedup key lookup, runtime set within batch
+- Entity linking wraps `linkAutomationProposalEntities` in try/catch to prevent entity catalog issues from blocking staging
+
+**Why:** Closes gap between scanning and staging. Previously the orchestrator had to interpret scanner output and make individual calls — error-prone and non-deterministic. Now it's one tool call with deterministic dedup and entity linking built in.
+
+**Dependent:** `evolve-task-sync-closed-loop` Phase 4 complete; Phase 5 (Graph delta sync) deferred pending Graph module refinement.
+
+---
+
+### 2026-03-23: Task-sync Phases 1-3 — Enrichment metadata and auto-approval architecture
+
+**By:** Tank (Automation Engineer)  
+**Date:** 2026-03-23  
+**Status:** Implemented
+
+**What:** Enrichment state (`enrichedAt`, `enrichmentVersion`) stored on `entity_catalog` metadata_json, not separate table. Auto-approve uses existing `decideAutomationProposal()` not custom status. Cooldown check applied at preparation time, 7-day hardcoded. Recursive feedback guard uses `sourceWorkflow` string match. `created-from-proposal` relationships are non-blocking (wrapped in try/catch).
+
+**Why:** Keeps schema stable, avoids migrations, and reuses existing machinery. Reliably prevents loops and prevents entity catalog issues from breaking primary execution.
+
+---
+
+### 2026-03-23: Tank — Split orchestrator and worker MCP server profiles
+
+**By:** Tank (Automation Engineer)  
+**Date:** 2026-03-23  
+**Status:** Shipped
+
+**What:** Split MCP server set into role-specific profiles to stay under 128-tool API limit. Orchestrator uses 3 servers (`qmd`, `todoist`, `workiq`); workers use full 6-server set. Gives orchestrator ~30+ tools headroom.
+
+**Rationale:** Orchestrator dispatches coding/research to workers; doesn't need `context7`, `microsoft-learn`, or `playwright`. If direct orchestrator access needed, delegates to worker.
+
+**Watch-outs:** 128-tool limit per session. At 66 native tools, orchestrator can accommodate ~62 MCP tools. New MCP servers need explicit addition to profiles and total verification.
+
+---
+
 ### 2026-03-22: Ralph — Autonomous work loop initiated
 
 **By:** Ralph (Work Monitor)  

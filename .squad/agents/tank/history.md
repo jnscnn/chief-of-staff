@@ -49,3 +49,14 @@ The orchestrator delegates coding/research to workers — it doesn't need refere
 **Files touched:** `src/copilot/mcp-config.ts`, `src/copilot/mcp-config.test.ts`.
 
 **Key insight:** Every new `defineTool()` eats into the 128-tool budget. The orchestrator currently has 66 native tools, leaving room for ~62 MCP tools. Monitor this as new tools are added.
+
+### Task-sync closed-loop Phase 4 — Batch Pickup Staging (2026-07-23)
+
+**What:** Added `batchStagePickupProposals()` to `src/todoist/pickup-scanner.ts` — takes scanner candidates, creates proposals for high/medium-confidence items, links source task entities, deduplicates against in-flight proposals.
+
+- New tool `batch_stage_pickup_proposals` registered in `src/copilot/tools.ts` — scans + stages in one operation. Updated `scan_actionable_tasks` description to clarify it's dry-run only.
+- Updated `buildTaskSyncPrompt()` in `src/scheduler/index.ts` to instruct the orchestrator to call `batch_stage_pickup_proposals` instead of manually iterating candidates.
+- Action-to-kind mapping: `draft-email`→`email`, `create-note`→`notes`, `enrich-context`→`todoist`.
+- Dedup key format: `{sourceWorkflow}:{action}:{taskId}`.
+
+**Tool budget note:** This adds 1 new `defineTool()` to the orchestrator. Budget is now ~67 native tools.

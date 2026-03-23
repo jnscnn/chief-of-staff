@@ -1,12 +1,12 @@
 ---
-updated_at: 2026-03-22T00:51:32.012Z
-focus_area: Closed-loop task sync
+updated_at: 2026-03-23T19:10:00.000Z
+focus_area: Telegram operator console expansion
 active_issues:
-  - status.md backlog drift was reconciled against later session history
-  - task-sync is still not fully closed-loop across Todoist, notes, and linked entities
-  - Telegram remains functional but is still short of the intended operator-console experience
+  - Telegram operator console identified 7 gaps blocking full closed-loop self-service operator experience
+  - Task-sync closed-loop Phases 1-4 complete and fully operational
+  - Next roadmap: expand-telegram-operator-loop (product definition by Trinity, then implementation)
 ---
 
 # What We're Focused On
 
-Queue is reconciled. Current active push is `evolve-task-sync-closed-loop`, with `expand-telegram-operator-loop` next and decision/briefing surfaces behind that.
+Task-sync closed-loop is complete (Phases 1-4 done). Pushing next: `expand-telegram-operator-loop` product definition and implementation. Parallel lanes: Tank Phase 5 awaits Graph module signal; Trinity defines Telegram operator console; Neo continues entity-linking refinements.
