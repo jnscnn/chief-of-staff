@@ -180,20 +180,18 @@ test("default workflow seeds match the core cadence plus optional follow-through
   assert.deepEqual(
     followThrough && {
       scheduleKind: followThrough.scheduleKind,
-      intervalMinutes: followThrough.intervalMinutes,
-      activeStartHour: followThrough.activeStartHour,
-      activeEndHour: followThrough.activeEndHour,
+      hour: followThrough.hour,
+      minute: followThrough.minute,
       enabled: followThrough.enabled,
     },
     {
-      scheduleKind: "interval",
-      intervalMinutes: 240,
-      activeStartHour: 8,
-      activeEndHour: 18,
+      scheduleKind: "daily",
+      hour: 11,
+      minute: 0,
       enabled: true,
     },
   );
-  assert.equal(meetingPrep?.enabled, true);
+  assert.equal(meetingPrep?.enabled, false);
   assert.equal(meetingPrep?.intervalMinutes, 120);
 });
 

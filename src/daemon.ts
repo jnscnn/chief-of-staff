@@ -27,6 +27,22 @@ function truncate(text: string, max = 200): string {
   return oneLine.length > max ? oneLine.slice(0, max) + "…" : oneLine;
 }
 
+const NO_DELTA_PATTERNS = [
+  /no (?:new |meaningful )?inbox delta/i,
+  /no (?:new |meaningful )?task sync delta/i,
+  /no (?:new |meaningful )?follow.through delta/i,
+  /no (?:new |meaningful )?meeting prep delta/i,
+  /picture is (?:materially )?(?:unchanged|steady)/i,
+  /day is steady/i,
+  /nothing new to report/i,
+];
+
+function isNoDeltaMessage(text: string): boolean {
+  const normalized = text.replace(/<[^>]*>/g, "").trim();
+  if (normalized.length > 400) return false;
+  return NO_DELTA_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 function formatRecoveredProposalSummary(count: number, titles: readonly string[]): string {
   if (titles.length === 0) {
     return `Recovered ${count} stuck automation proposal${count === 1 ? "" : "s"} and marked ${count === 1 ? "it" : "them"} failed for a clean retry.`;
@@ -83,7 +99,7 @@ function stopProposalRecoveryLoop(): void {
 
 async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {
   // 1. Push breaking changes to Telegram
-  const breakingTypes: Set<string> = new Set(["new-meeting", "cancelled-meeting", "rescheduled-meeting", "high-importance-mail"]);
+  const breakingTypes: Set<string> = new Set(["new-meeting", "cancelled-meeting", "high-importance-mail"]);
   const breaking = changes.filter((c) => breakingTypes.has(c.type));
   if (breaking.length > 0) {
     const summary = breaking.map((c) => c.summary).join("\n");
@@ -161,7 +177,7 @@ async function main(): Promise<void> {
   setProactiveNotify((text, channel) => {
     console.log(`[max] bg-notify (${channel ?? "all"}) ⟵  ${truncate(text)}`);
     if (!channel || channel === "telegram") {
-      if (config.telegramEnabled) sendProactiveMessage(text);
+      if (config.telegramEnabled && !isNoDeltaMessage(text)) sendProactiveMessage(text);
     }
     if (!channel || channel === "tui") {
       broadcastToSSE(text);

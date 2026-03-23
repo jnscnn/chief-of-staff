@@ -1,5 +1,6 @@
 import { InlineKeyboard } from "grammy";
 import {
+  getAutomationProposal,
   listAutomationProposals,
   type AutomationProposalRecord,
   type AutomationProposalEntityRecord,
@@ -450,12 +451,21 @@ export function buildProposalQuickActionKeyboard(text: string): InlineKeyboard |
     return undefined;
   }
 
+  const nav: ProposalNavigation = { filter: "pending", page: 0 };
   const keyboard = new InlineKeyboard();
   for (const proposalId of ids) {
-    keyboard.text(
-      `Open #${proposalId}`,
-      buildDetailCallbackData(proposalId, { filter: "pending", page: 0 }),
-    ).row();
+    const proposal = getAutomationProposal(proposalId);
+    if (proposal?.status === "pending") {
+      keyboard
+        .text(`✅ Approve #${proposalId}`, buildDecisionCallbackData("approve", proposalId, nav))
+        .text(`🚫 Reject #${proposalId}`, buildDecisionCallbackData("reject", proposalId, nav))
+        .row();
+    } else {
+      keyboard.text(
+        `Open #${proposalId}`,
+        buildDetailCallbackData(proposalId, nav),
+      ).row();
+    }
   }
   keyboard
     .text("⏳ Pending", buildListCallbackData("pending", 0))
