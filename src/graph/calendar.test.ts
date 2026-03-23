@@ -15,6 +15,8 @@ const fullRawEvent = {
   onlineMeeting: { joinUrl: "https://teams.microsoft.com/l/meetup-join/abc" },
   location: { displayName: "Conference Room A" },
   bodyPreview: "Daily standup meeting",
+  organizer: { emailAddress: { name: "Jonas Coenen", address: "jcoenen@microsoft.com" } },
+  isOrganizer: true,
 };
 
 test("parseCalendarEvent maps all fields from a full Graph API response", () => {
@@ -30,6 +32,9 @@ test("parseCalendarEvent maps all fields from a full Graph API response", () => 
   assert.equal(event.teamsLink, "https://teams.microsoft.com/l/meetup-join/abc");
   assert.equal(event.location, "Conference Room A");
   assert.equal(event.bodyPreview, "Daily standup meeting");
+  assert.equal(event.organizerName, "Jonas Coenen");
+  assert.equal(event.organizerEmail, "jcoenen@microsoft.com");
+  assert.equal(event.isOrganizer, true);
 });
 
 test("parseCalendarEvent returns null for optional absent fields", () => {
@@ -38,6 +43,9 @@ test("parseCalendarEvent returns null for optional absent fields", () => {
   assert.equal(event.teamsLink, null);
   assert.equal(event.location, null);
   assert.equal(event.bodyPreview, null);
+  assert.equal(event.organizerName, null);
+  assert.equal(event.organizerEmail, null);
+  assert.equal(event.isOrganizer, false);
   assert.deepEqual(event.attendees, []);
 });
 
@@ -48,7 +56,19 @@ test("parseCalendarEvent uses fallback subject when subject is absent", () => {
 
 test("parseCalendarEvent model shape has all required CalendarEvent fields", () => {
   const event: CalendarEvent = parseCalendarEvent(fullRawEvent);
-  const keys: (keyof CalendarEvent)[] = ["id", "subject", "start", "end", "attendees", "teamsLink", "location", "bodyPreview"];
+  const keys: (keyof CalendarEvent)[] = [
+    "id",
+    "subject",
+    "start",
+    "end",
+    "attendees",
+    "teamsLink",
+    "location",
+    "bodyPreview",
+    "organizerName",
+    "organizerEmail",
+    "isOrganizer",
+  ];
   for (const key of keys) {
     assert.ok(key in event, `Missing field: ${key}`);
   }

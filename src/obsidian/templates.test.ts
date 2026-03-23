@@ -81,6 +81,9 @@ describe("renderWeeklyReview", () => {
     peopleScanRows: [
       { person: "Jane Doe", whyNow: "60 days since last contact", nextTouch: "Schedule call", done: "[ ]" },
     ],
+    vaultHealthFindings: [
+      "50 People\\Client\\Jane Doe.md — no recent interactions recorded",
+    ],
   };
 
   test("produces valid frontmatter with type and week", () => {
@@ -119,17 +122,21 @@ describe("renderWeeklyReview", () => {
       taskControlRows: [],
       projectScanRows: [],
       peopleScanRows: [],
+      vaultHealthFindings: [],
     });
     assert.ok(output.includes("_No tasks to review_"), "should show task placeholder");
     assert.ok(output.includes("_No project signals_"), "should show project placeholder");
     assert.ok(output.includes("_No stale contacts_"), "should show people placeholder");
+    assert.ok(output.includes("_No vault health findings_"), "should show vault health placeholder");
   });
 
-  test("includes lifecycle, archive, commitments, and reflection sections", () => {
+  test("includes lifecycle, archive, commitments, and vault health sections without reflections", () => {
     const output = renderWeeklyReview(baseVars);
+    assert.ok(output.includes("## Vault health"), "should have vault health section");
+    assert.ok(output.includes("no recent interactions recorded"), "should include vault health findings");
     assert.ok(output.includes("## Lifecycle review"), "should have lifecycle section");
     assert.ok(output.includes("## Archive decisions"), "should have archive section");
     assert.ok(output.includes("## Next week commitments"), "should have commitments section");
-    assert.ok(output.includes("## Reflection"), "should have reflection section");
+    assert.ok(!output.includes("## Reflection"), "should not have reflection section");
   });
 });

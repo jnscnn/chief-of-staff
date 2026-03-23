@@ -28,7 +28,12 @@ import type { GraphChangeEvent } from "./graph/change-detection.js";
 import { ensureGraphChangeTable } from "./graph/change-detection.js";
 import { ensureDailySnapshotTable } from "./risk/daily-snapshot.js";
 import { initObsidian } from "./obsidian/index.js";
-import { scanForMeetingPrepNudges, markNudgesSent, ensureMeetingNudgeTable } from "./proactive/meeting-prep.js";
+import {
+  scanForMeetingPrepNudges,
+  markNudgesSent,
+  ensureMeetingNudgeTable,
+  formatMeetingPrepNotification,
+} from "./proactive/meeting-prep.js";
 import { detectEndedMeetings, markMeetingsProcessed, buildPostMeetingPrompt, ensurePostMeetingTable } from "./proactive/post-meeting.js";
 import {
   getScheduledWorkflowRetryDelayMs,
@@ -351,7 +356,7 @@ async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {
     const nudges = scanForMeetingPrepNudges(events);
     for (const nudge of nudges) {
       if (config.telegramEnabled) {
-        sendProactiveMessage(nudge.message);
+        await sendProactiveMessage(formatMeetingPrepNotification(nudge)).catch(() => {});
       }
     }
     if (nudges.length > 0) {

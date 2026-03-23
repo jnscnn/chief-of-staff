@@ -43,8 +43,8 @@ export const AUTOPILOT_MODES: readonly AutopilotModeDefinition[] = [
   {
     slug: "delegate",
     label: "Delegate",
-    description: "Keep Max watching the core operating loops and let it proactively draft follow-through work.",
-    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "daily-summary", "follow-through-loop"],
+    description: "Keep Max watching the core operating loops, drafting follow-through work, and running live meeting prep scans.",
+    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "daily-summary", "follow-through-loop", "meeting-prep-scan"],
     autoRoutingEnabled: true,
   },
   {
@@ -219,6 +219,13 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     " For each stale proposal, include its title, age, and whether it should be approved, rejected, or refreshed." +
     " If there are no stale pending proposals, skip that detail.",
   );
+  lines.push(
+    "Check for compound risks using existing tools and keep the output inside the `Risk flags` section as a `⚠️ Heads up` subsection, never as a separate message." +
+    " Limit this subsection to a maximum of 3 items so the briefing stays high-signal." +
+    " Use `get_calendar_events`, `get_recent_mail`, `get_commitments`, and `get_stakeholder_briefing` to verify cross-system evidence before surfacing a risk." +
+    " Explicitly check for: QBR in ≤5 days plus no prep note plus open action items from the last meeting; key contact unanswered email older than 48 hours plus an upcoming meeting with that contact; commitment due today plus no linked completed task; and overdue commitment plus a meeting with that stakeholder this week." +
+    " Only include risks that are supported by concrete evidence from the available tools.",
+  );
   lines.push("Keep any side effects behind the current permission policy.");
   return lines.join(" ");
 }
@@ -358,6 +365,31 @@ export function buildMeetingPrepScanPrompt(opts?: { userInitiated?: boolean }): 
   return lines.join(" ");
 }
 
+export function buildWeeklyReviewDraftPrompt(): string {
+  const lines = [
+    "This is the weekly review draft workflow for the Friday 16:30 local-time review window.",
+    "If today is not Friday in local time, return exactly `No weekly review due.` and do not write any note.",
+    "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
+    "Create a fact-only weekly review draft for Jonas. Max may write only facts, open items, stale commitments, and health signals — never conclusions, reflections, or personal coaching.",
+    "Use the shared PARA review surface in `40 Resources/` by calling `create_weekly_review_draft`; do not create additional project or people notes from this workflow.",
+    "Use the existing Todoist and task tools in the chief-of-staff profile to query open items by workstream and list tasks completed during the current local workweek (Monday through today).",
+    "Call `get_workstreams` with status=active to load active workstreams, then convert them into `project_scan_rows`." +
+      " Put the workstream or project name in `project`, summarize health score and current status in `signal`, and put the strongest factual open item or next follow-up in `next_move`." +
+      " Keep `archive_flag` as `no` unless the source explicitly supports archiving or downgrade.",
+    "Call `get_commitments` with status=open and again with status=overdue." +
+      " Surface stale and overdue commitments as factual open items, including stakeholder and deadline where available." +
+      " Do not invent owners, dates, or next steps.",
+    "Call `run_vault_health_check` and include stale notes, people notes with no recent interactions, and projects with no linked tasks in `vault_health_findings`." +
+      " Flag findings only — never delete, archive, or modify notes from this workflow.",
+    "If risk or ownership context is unclear for a critical item, call `get_stakeholder_briefing` for the relevant stakeholder before finalizing the draft.",
+    "Build `completed_tasks` from verified completed work this week, `inbox_task_summary` from open items that still need review or carryover, and `meeting_notes_summary` from verified meeting-note writes or important meeting follow-up coverage this week.",
+    "Then call `create_weekly_review_draft` with `week_label`, `completed_tasks`, `project_scan_rows`, `project_health_summary` (only if you need a plain-text fallback), `inbox_task_summary`, `meeting_notes_summary`, and `vault_health_findings`.",
+    "If evidence is missing, leave fields empty rather than fabricating content.",
+    "Keep any side effects behind the current permission policy.",
+  ];
+  return lines.join(" ");
+}
+
 export function buildFollowThroughLoopPrompt(opts?: { userInitiated?: boolean }): string {
   const lines = [
     "Run the follow-through loop using the `chief-of-staff`, `followup-ops`, and `asset-generation` skills.",
@@ -488,11 +520,13 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
     },
     {
       slug: "meeting-prep-scan",
-      description: "Optional/manual meeting prep scan; covered by morning brief and meeting prep nudges.",
+      description: "Live meeting prep scan that keeps proactive nudges and prep deltas flowing during working hours.",
       prompt: buildMeetingPrepScanPrompt(),
       scheduleKind: "interval",
       intervalMinutes: 120,
-      enabled: false,
+      activeStartHour: chiefOfStaffProfile.schedule.activeHoursStartHour,
+      activeEndHour: chiefOfStaffProfile.schedule.activeHoursEndHour,
+      enabled: true,
     },
     {
       slug: "graph-refresh",
@@ -515,11 +549,11 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
     {
       slug: "weekly-review-draft",
       description: "Create the weekly review draft note in Obsidian every Friday afternoon.",
-      prompt: "",
+      prompt: buildWeeklyReviewDraftPrompt(),
       scheduleKind: "daily",
       hour: 16,
       minute: 30,
-      enabled: false, // activated when M4 ships
+      enabled: true,
     },
     {
       slug: "vault-health-check",

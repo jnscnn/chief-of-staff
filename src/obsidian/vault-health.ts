@@ -1,9 +1,11 @@
 import { join } from "path";
 import { readdirSync, statSync, readFileSync, existsSync } from "fs";
-import { getVaultRoot } from "./paths.js";
+import { getVaultRoot, loadProjectRegistry } from "./paths.js";
 
 export interface VaultHealthReport {
   staleNotes: Array<{ path: string; daysSinceUpdate: number; type: string }>;
+  peopleWithoutRecentInteractions: Array<{ path: string; name: string; lastInteraction: string | null; daysSinceInteraction: number | null }>;
+  projectsWithoutLinkedTasks: Array<{ projectId: string | null; project: string; path: string }>;
   orphanedTasks: Array<{ path: string; taskText: string }>;
   inboxFileCount: number;
   generatedAt: Date;
@@ -11,7 +13,10 @@ export interface VaultHealthReport {
 
 const NOTE_TYPE_RE = /^type:\s*(.+)$/m;
 const TASK_RE = /^- \[[ x]\] (.+)$/gm;
+const TODOIST_TASK_LINK_RE = /todoist\.com\/(?:app|showTask)/i;
+const LAST_CONTACT_RE = /^last-contact:\s*["']?(\d{4}-\d{2}-\d{2})["']?$/m;
 const STALE_DAYS = 30;
+const PEOPLE_STALE_DAYS = 45;
 
 function walkMarkdown(dir: string, results: string[]): void {
   if (!existsSync(dir)) return;
@@ -33,9 +38,51 @@ function daysSince(mtime: Date): number {
   return Math.floor((Date.now() - mtime.getTime()) / 86400000);
 }
 
-export async function runVaultHealthCheck(): Promise<VaultHealthReport> {
+function toVaultRelativePath(vaultRoot: string, filePath: string): string {
+  return filePath.replace(vaultRoot, "").replace(/^[/\\]/, "");
+}
+
+function parseLastInteraction(content: string): { lastInteraction: string | null; daysSinceInteraction: number | null } {
+  const match = content.match(LAST_CONTACT_RE);
+  if (!match) {
+    return { lastInteraction: null, daysSinceInteraction: null };
+  }
+
+  const lastInteraction = match[1];
+  const timestamp = new Date(lastInteraction).getTime();
+  if (Number.isNaN(timestamp)) {
+    return { lastInteraction, daysSinceInteraction: null };
+  }
+
+  return {
+    lastInteraction,
+    daysSinceInteraction: Math.floor((Date.now() - timestamp) / 86400000),
+  };
+}
+
+function projectHasLinkedTasks(folderPath: string): boolean {
+  const files: string[] = [];
+  walkMarkdown(folderPath, files);
+  for (const filePath of files) {
+    try {
+      const content = readFileSync(filePath, "utf-8");
+      if (TASK_RE.test(content) || TODOIST_TASK_LINK_RE.test(content)) {
+        TASK_RE.lastIndex = 0;
+        return true;
+      }
+      TASK_RE.lastIndex = 0;
+    } catch {
+      TASK_RE.lastIndex = 0;
+    }
+  }
+  return false;
+}
+
+export async function scanVaultHealth(): Promise<VaultHealthReport> {
   const vaultRoot = getVaultRoot();
   const staleNotes: VaultHealthReport["staleNotes"] = [];
+  const peopleWithoutRecentInteractions: VaultHealthReport["peopleWithoutRecentInteractions"] = [];
+  const projectsWithoutLinkedTasks: VaultHealthReport["projectsWithoutLinkedTasks"] = [];
   const orphanedTasks: VaultHealthReport["orphanedTasks"] = [];
 
   // Scan for stale notes (skip 10 Daily Notes — they're expected to be old)
@@ -51,13 +98,55 @@ export async function runVaultHealthCheck(): Promise<VaultHealthReport> {
           const content = readFileSync(filePath, "utf-8");
           const typeMatch = content.match(NOTE_TYPE_RE);
           staleNotes.push({
-            path: filePath.replace(vaultRoot, "").replace(/^[/\\]/, ""),
+            path: toVaultRelativePath(vaultRoot, filePath),
             daysSinceUpdate: days,
             type: typeMatch ? typeMatch[1].trim() : "unknown",
           });
+          if (filePath.includes(`${join("50 People", "")}`)) {
+            const interaction = parseLastInteraction(content);
+            if (
+              interaction.lastInteraction === null
+              || (interaction.daysSinceInteraction !== null && interaction.daysSinceInteraction >= PEOPLE_STALE_DAYS)
+            ) {
+              peopleWithoutRecentInteractions.push({
+                path: toVaultRelativePath(vaultRoot, filePath),
+                name: filePath.split(/[/\\]/).pop()?.replace(/\.md$/, "") ?? filePath,
+                lastInteraction: interaction.lastInteraction,
+                daysSinceInteraction: interaction.daysSinceInteraction,
+              });
+            }
+          }
+        } else if (filePath.includes(`${join("50 People", "")}`)) {
+          const content = readFileSync(filePath, "utf-8");
+          const interaction = parseLastInteraction(content);
+          if (
+            interaction.lastInteraction === null
+            || (interaction.daysSinceInteraction !== null && interaction.daysSinceInteraction >= PEOPLE_STALE_DAYS)
+          ) {
+            peopleWithoutRecentInteractions.push({
+              path: toVaultRelativePath(vaultRoot, filePath),
+              name: filePath.split(/[/\\]/).pop()?.replace(/\.md$/, "") ?? filePath,
+              lastInteraction: interaction.lastInteraction,
+              daysSinceInteraction: interaction.daysSinceInteraction,
+            });
+          }
         }
       } catch { /* skip */ }
     }
+  }
+
+  const projectEntries = await loadProjectRegistry().catch(() => []);
+  const activeProjects = projectEntries.filter((entry) => entry.status === "active");
+  for (const entry of activeProjects) {
+    try {
+      if (!projectHasLinkedTasks(entry.folderPath)) {
+        projectsWithoutLinkedTasks.push({
+          projectId: entry.id,
+          project: entry.displayName,
+          path: toVaultRelativePath(vaultRoot, entry.folderPath),
+        });
+      }
+    } catch { /* skip */ }
   }
 
   // Scan meeting notes for orphaned tasks (open tasks in old notes)
@@ -76,7 +165,7 @@ export async function runVaultHealthCheck(): Promise<VaultHealthReport> {
       for (const match of matches) {
         if (match[0].includes("[ ]")) { // Open task only
           orphanedTasks.push({
-            path: filePath.replace(vaultRoot, "").replace(/^[/\\]/, ""),
+            path: toVaultRelativePath(vaultRoot, filePath),
             taskText: match[1].trim(),
           });
         }
@@ -93,8 +182,18 @@ export async function runVaultHealthCheck(): Promise<VaultHealthReport> {
 
   return {
     staleNotes: staleNotes.sort((a, b) => b.daysSinceUpdate - a.daysSinceUpdate),
+    peopleWithoutRecentInteractions: peopleWithoutRecentInteractions.sort((a, b) => {
+      const left = a.daysSinceInteraction ?? Number.MAX_SAFE_INTEGER;
+      const right = b.daysSinceInteraction ?? Number.MAX_SAFE_INTEGER;
+      return right - left;
+    }),
+    projectsWithoutLinkedTasks,
     orphanedTasks,
     inboxFileCount,
     generatedAt: new Date(),
   };
+}
+
+export async function runVaultHealthCheck(): Promise<VaultHealthReport> {
+  return scanVaultHealth();
 }

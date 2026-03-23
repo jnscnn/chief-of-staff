@@ -1,11 +1,12 @@
 ---
-updated_at: 2026-03-23T21:30:00.000Z
-focus_area: R3 Smooth Operator complete; starting R4 Max Initiates
+updated_at: 2026-03-23T22:00:00.000Z
+focus_area: Both roadmaps complete; entering production observation
 active_issues:
-  - R3 Smooth Operator is complete
-  - Start R4 Max Initiates
+  - Observe production behavior
+  - Build M5 dashboard
+  - Start M6 OS layer
 ---
 
 # What We're Focused On
 
-R3 Smooth Operator is complete. The next stretch is R4 Max Initiates.
+Both roadmaps are complete. Max has reached the "forget about the machinery" target. The next stretch is production observation, then M5 dashboard, then M6 OS layer.

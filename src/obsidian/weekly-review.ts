@@ -10,8 +10,10 @@ export interface WeeklyReviewInput {
   meetingNotesSummary: string[];
   completedTasks: string[];
   projectHealthSummary: string[];
+  projectScanRows?: Array<{ project: string; signal: string; nextMove?: string; archiveFlag?: string }>;
   staleContacts?: Array<{ name: string; daysSince: number }>;
   inboxTaskSummary: string[];
+  vaultHealthFindings?: string[];
 }
 
 function isoWeekLabel(date: Date): string {
@@ -39,12 +41,19 @@ export async function createWeeklyReviewDraft(
     ...input.inboxTaskSummary.map((t) => ({ item: t, decision: "(draft — confirm)", location: "00 Inbox" })),
   ];
 
-  const projectScanRows = input.projectHealthSummary.map((line) => ({
-    project: line,
-    signal: "(draft — confirm)",
-    nextMove: "",
-    archiveFlag: "no",
-  }));
+  const projectScanRows = input.projectScanRows && input.projectScanRows.length > 0
+    ? input.projectScanRows.map((row) => ({
+      project: row.project,
+      signal: row.signal,
+      nextMove: row.nextMove ?? "",
+      archiveFlag: row.archiveFlag ?? "no",
+    }))
+    : input.projectHealthSummary.map((line) => ({
+      project: line,
+      signal: "(draft — confirm)",
+      nextMove: "",
+      archiveFlag: "no",
+    }));
 
   const peopleScanRows = staleContacts.map((c) => ({
     person: c.name,
@@ -58,6 +67,7 @@ export async function createWeeklyReviewDraft(
     taskControlRows,
     projectScanRows,
     peopleScanRows,
+    vaultHealthFindings: input.vaultHealthFindings,
   });
 
   const resolved = resolveWeeklyReviewPath(input.weekLabel);

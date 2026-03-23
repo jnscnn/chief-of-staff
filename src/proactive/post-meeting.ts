@@ -1,4 +1,5 @@
 import { getDb } from "../store/db.js";
+import { getExternalAttendees, hasExternalAttendees } from "./meeting-eligibility.js";
 import type { CalendarEvent } from "../graph/calendar.js";
 
 export function ensurePostMeetingTable(): void {
@@ -22,6 +23,30 @@ function markProcessed(eventId: string): void {
   db.prepare("INSERT OR IGNORE INTO post_meeting_processed (event_id, processed_at) VALUES (?, ?)").run(eventId, Date.now());
 }
 
+export function buildPostMeetingDraftSourceKey(eventId: string): string {
+  return `post-meeting-email:${eventId}`;
+}
+
+export function hasExistingFollowUpDraftProposal(eventId: string): boolean {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT 1
+    FROM automation_proposals ap
+    JOIN automation_proposal_entities ape
+      ON ape.proposal_id = ap.id
+    JOIN entity_catalog ec
+      ON ec.canonical_id = ape.canonical_entity_id
+    WHERE ap.kind = 'email'
+      AND ap.action = 'create_draft'
+      AND ap.status IN ('pending', 'approved', 'applied', 'expired')
+      AND ec.entity_type = 'email'
+      AND ec.source_system = 'outlook'
+      AND ec.source_key = ?
+    LIMIT 1
+  `).get(buildPostMeetingDraftSourceKey(eventId));
+  return !!row;
+}
+
 export interface EndedMeeting {
   event: CalendarEvent;
   endedMinutesAgo: number;
@@ -32,6 +57,12 @@ export function detectEndedMeetings(events: CalendarEvent[], windowMinutes = 30)
   const ended: EndedMeeting[] = [];
 
   for (const e of events) {
+    if (!hasExternalAttendees(e)) {
+      continue;
+    }
+    if (hasExistingFollowUpDraftProposal(e.id)) {
+      continue;
+    }
     const endMs = new Date(e.end).getTime();
     const minutesAgo = (now - endMs) / 60_000;
 
@@ -51,6 +82,8 @@ export function markMeetingsProcessed(meetings: EndedMeeting[]): void {
 
 export function buildPostMeetingPrompt(meeting: EndedMeeting): string {
   const attendees = meeting.event.attendees.map((a) => a.name || a.email).join(", ");
+  const externalAttendees = getExternalAttendees(meeting.event);
+  const externalRecipientList = externalAttendees.map((a) => a.name ? `${a.name} <${a.email}>` : a.email).join(", ");
   const meetingEntity = JSON.stringify({
     type: "meeting",
     provider: "outlook-calendar",
@@ -76,7 +109,7 @@ export function buildPostMeetingPrompt(meeting: EndedMeeting): string {
   const emailTargetTemplate = JSON.stringify({
     type: "email",
     provider: "outlook",
-    source_id: `post-meeting-email:${meeting.event.id}`,
+    source_id: buildPostMeetingDraftSourceKey(meeting.event.id),
     title: `Follow-up · ${meeting.event.subject}`,
     summary: `Draft follow-up email for ${meeting.event.subject}`,
     role: "target",
@@ -102,6 +135,9 @@ export function buildPostMeetingPrompt(meeting: EndedMeeting): string {
     `   - Deduplicate every task by calendar event ID: set workgraph.workspaceScope='microsoft', managedBy='max', originWorkflowSlug='post-meeting-followup', familyKey='meeting:${meeting.event.id}', and a stable sourceDedupKey derived from the calendar event ID plus the owner/action text. This must prevent duplicate tasks on reruns.`,
     "   - When staging each Todoist proposal, include the meeting entity as `role: source`. If the note exists, include it as a supporting/related note entity so the entity catalog can connect the meeting, note, and downstream tasks.",
     "3. Draft the follow-up email after task extraction, but keep it gated. Stage exactly one email draft proposal with `stage_automation_proposal` (kind=`email`, action=`create_draft`) when a substantive follow-up is warranted. Never send the email directly, never approve it in the same turn, and never auto-send it.",
+    `   - External recipients only: ${externalRecipientList || "none detected — skip the draft if no external attendee remains after filtering"}. Exclude Microsoft/internal attendees from the draft recipients unless they are strictly needed as informational CC context.`,
+    "   - Before staging the draft, check whether a follow-up draft proposal already exists for this meeting event. If any pending, approved, applied, or expired email draft already targets this event, skip staging another one.",
+    "   - Ground the email in the action items captured in step 2 and the meeting note from step 1. Reference the concrete action items, owners, deadlines, and promised follow-ups from the note instead of writing a generic recap.",
     `   - Keep reruns idempotent by using a stable subject/body intent plus a deterministic target email entity such as: ${emailTargetTemplate}`,
     "   - Include the meeting entity as `role: source`. If available, include the note entity and any relevant task entities as supporting context so the entity catalog links meeting → email draft and preserves surrounding context.",
     "4. Link all artifacts in the entity catalog. Minimum target state: meeting event → note, meeting → Todoist tasks, meeting → email draft. Prefer explicit `entities` arrays on staged proposals and keep provider/source identifiers stable across reruns.",

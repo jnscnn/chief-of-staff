@@ -9,6 +9,7 @@ import {
   buildMeetingPrepScanPrompt,
   buildMorningBriefPrompt,
   buildTaskSyncPrompt,
+  buildWeeklyReviewDraftPrompt,
   computeNextRun,
   getDayShape,
   resolveAutopilotMode,
@@ -124,6 +125,15 @@ test("morning brief prompt prioritizes Graph cache and fixed section order", () 
   assert.match(prompt, /meetings with no prep, back-to-back meetings with no buffer, and unanswered email from key contacts older than 24 hours/i);
 });
 
+test("morning brief prompt appends compound risk heads-up guidance", () => {
+  const prompt = buildMorningBriefPrompt();
+  assert.match(prompt, /`⚠️ Heads up` subsection/i);
+  assert.match(prompt, /maximum of 3 items/i);
+  assert.match(prompt, /QBR in ≤5 days/i);
+  assert.match(prompt, /unanswered email older than 48 hours/i);
+  assert.match(prompt, /overdue commitment plus a meeting with that stakeholder this week/i);
+});
+
 test("day shape detection classifies heavy, normal, and light meeting loads", () => {
   const now = new Date("2026-07-24T08:00:00");
   const makeEvent = (hour: number) => ({
@@ -215,6 +225,7 @@ test("default workflow seeds match the core cadence plus optional follow-through
   const dailySummary = workflows.find((workflow) => workflow.slug === "daily-summary");
   const followThrough = workflows.find((workflow) => workflow.slug === "follow-through-loop");
   const meetingPrep = workflows.find((workflow) => workflow.slug === "meeting-prep-scan");
+  const weeklyReview = workflows.find((workflow) => workflow.slug === "weekly-review-draft");
 
   assert.deepEqual(
     inboxDelta && {
@@ -274,8 +285,33 @@ test("default workflow seeds match the core cadence plus optional follow-through
       enabled: true,
     },
   );
-  assert.equal(meetingPrep?.enabled, false);
+  assert.equal(meetingPrep?.enabled, true);
   assert.equal(meetingPrep?.intervalMinutes, 120);
+  assert.equal(meetingPrep?.activeStartHour, 8);
+  assert.equal(meetingPrep?.activeEndHour, 18);
+  assert.deepEqual(
+    weeklyReview && {
+      scheduleKind: weeklyReview.scheduleKind,
+      hour: weeklyReview.hour,
+      minute: weeklyReview.minute,
+      enabled: weeklyReview.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 16,
+      minute: 30,
+      enabled: true,
+    },
+  );
+});
+
+test("weekly review prompt enforces Friday-only fact drafting with vault health findings", () => {
+  const prompt = buildWeeklyReviewDraftPrompt();
+  assert.match(prompt, /If today is not Friday/i);
+  assert.match(prompt, /fact-only weekly review draft/i);
+  assert.match(prompt, /never conclusions, reflections/i);
+  assert.match(prompt, /call `run_vault_health_check`/i);
+  assert.match(prompt, /call `create_weekly_review_draft`/i);
 });
 
 test("interval workflows honor active-hour windows", () => {
@@ -333,11 +369,11 @@ test("autopilot mode resolver distinguishes exact presets from custom tuning", (
         { slug: "task-sync", enabled: true },
         { slug: "daily-summary", enabled: true },
         { slug: "follow-through-loop", enabled: true },
-        { slug: "meeting-prep-scan", enabled: false },
+        { slug: "meeting-prep-scan", enabled: true },
       ],
       autoRoutingEnabled: true,
     }),
-    "delegate",
+    "fully-agentic",
   );
 
   assert.equal(

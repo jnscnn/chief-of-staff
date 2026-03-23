@@ -380,6 +380,22 @@ Entity block in proposal detail now shows type-specific icons and quoted title p
 **Why:** The system has moved past core feature delivery; the next phase is cohesion, reliability, and the user experience of a system that feels integrated instead of stitched together.
 **Reference:** `.squad/decisions/inbox/trinity-next-roadmap.md`
 
+## Inbox Merge — 2026-03-23 (R4 Max Initiates)
+
+### 2026-03-23: Tank — R4.1 meeting prep nudges and R4.2 follow-up draft automation
+
+**By:** Tank (Automation Engineer)  
+**What:** Meeting prep nudges are external-only, deduped, include a meeting packet, and run in delegate mode; follow-up draft automation is gated, external-attendee only, action-grounded, and deduped by event.  
+**Why:** Keeps proactive outreach safe and deterministic while preserving human review on external send paths.  
+**Status:** Build/tests clean.
+
+### 2026-03-23: Tank — R4.3 weekly review auto-draft, R4.4 cross-signal risk detection, R4.5 vault health scan
+
+**By:** Tank (Automation Engineer)  
+**What:** Weekly review auto-draft runs Friday 16:30, writes facts-only structured project rows; morning brief gets a compound-risk “Heads up” section; vault health scan finds stale notes/people/unlinked projects and feeds the weekly review.  
+**Why:** Automates the weekly maintenance loop and surfaces compound risk early without adding noise.  
+**Status:** Build/tests clean.
+
 ## Governance
 
 - All meaningful changes require team consensus

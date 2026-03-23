@@ -13,6 +13,7 @@ export interface WeeklyReviewTemplateVars {
   taskControlRows: Array<{ item: string; decision: string; location: string }>;
   projectScanRows: Array<{ project: string; signal: string; nextMove: string; archiveFlag: string }>;
   peopleScanRows: Array<{ person: string; whyNow: string; nextTouch: string; done: string }>;
+  vaultHealthFindings?: string[];
 }
 
 function tagSlug(name: string): string {
@@ -72,6 +73,7 @@ export function renderWeeklyReview(vars: WeeklyReviewTemplateVars): string {
     vars.peopleScanRows.map((r) => ({ Person: r.person, "Why now": r.whyNow, "Next touch": r.nextTouch, Done: r.done || "[ ]" })),
     ["Person", "Why now", "Next touch", "Done"],
   );
+  const vaultHealthLines = (vars.vaultHealthFindings ?? []).map((finding) => `- ${finding}`);
 
   return `---
 type: weekly-review
@@ -94,6 +96,10 @@ ${projectRows.join("\n") || "_No project signals_"}
 
 ${peopleRows.join("\n") || "_No stale contacts_"}
 
+## Vault health
+
+${vaultHealthLines.join("\n") || "_No vault health findings_"}
+
 ## Lifecycle review
 
 _Review inbox, archive, and project status._
@@ -109,11 +115,5 @@ _Review inbox, archive, and project status._
 1.
 2.
 3.
-
-## Reflection
-
-- Done:
-- Blocked:
-- Tomorrow-first:
 `;
 }

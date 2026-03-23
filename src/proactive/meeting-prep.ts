@@ -1,6 +1,9 @@
 import { getDb } from "../store/db.js";
 import type { CalendarEvent } from "../graph/calendar.js";
-import { buildMeetingPacket, type MeetingPacket } from "./meeting-packet.js";
+import { getContacts } from "../store/work-context.js";
+import { getCommitments } from "../store/stakeholder-memory.js";
+import { buildMeetingPacket, formatMeetingPacket, type MeetingPacket } from "./meeting-packet.js";
+import { getExternalAttendees, hasExternalAttendees, isInternalOnlyMeeting, isUserCreatedMeeting } from "./meeting-eligibility.js";
 
 export function ensureMeetingNudgeTable(): void {
   const db = getDb();
@@ -32,6 +35,13 @@ export interface MeetingPrepNudge {
   packet?: MeetingPacket;
 }
 
+interface AttendeePrepContext {
+  name: string;
+  email: string;
+  lastInteraction: string | null;
+  openItems: number;
+}
+
 export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNudge[] {
   const now = Date.now();
   const nudges: MeetingPrepNudge[] = [];
@@ -43,27 +53,28 @@ export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNu
     // Skip past events
     if (hoursUntil < 0) continue;
 
-    // Only nudge for meetings with external attendees
-    const hasExternal = e.attendees.some((a) => !a.email.endsWith("@microsoft.com"));
-    if (!hasExternal && e.attendees.length > 0) continue;
+    if (isUserCreatedMeeting(e)) continue;
+    if (isInternalOnlyMeeting(e) || !hasExternalAttendees(e)) continue;
+
+    const externalAttendees = getExternalAttendees(e);
+    const attendeeNames = externalAttendees.map((a) => a.name || a.email).join(", ");
+    const attendeeContext = buildAttendeePrepContext(externalAttendees);
 
     // 24h nudge: between 20h and 25h before meeting
-    if (hoursUntil <= 25 && hoursUntil > 2 && !wasNudged(e.id, "24h")) {
-      const attendeeNames = e.attendees.map((a) => a.name || a.email).join(", ");
+    if (hoursUntil <= 25 && hoursUntil > 20 && !wasNudged(e.id, "24h")) {
       nudges.push({
         event: e,
         nudgeType: "24h",
-        message: formatNudgeMessage(e, "24h", attendeeNames, hoursUntil),
+        message: formatNudgeMessage(e, "24h", attendeeNames, attendeeContext, hoursUntil),
       });
     }
 
     // 1h nudge: between 30min and 90min before meeting
     if (hoursUntil <= 1.5 && hoursUntil > 0.5 && !wasNudged(e.id, "1h")) {
-      const attendeeNames = e.attendees.map((a) => a.name || a.email).join(", ");
       nudges.push({
         event: e,
         nudgeType: "1h",
-        message: formatNudgeMessage(e, "1h", attendeeNames, hoursUntil),
+        message: formatNudgeMessage(e, "1h", attendeeNames, attendeeContext, hoursUntil),
         packet: buildMeetingPacket(e),
       });
     }
@@ -72,7 +83,55 @@ export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNu
   return nudges;
 }
 
-function formatNudgeMessage(event: CalendarEvent, type: "24h" | "1h", attendees: string, hoursUntil: number): string {
+function buildAttendeePrepContext(attendees: Array<{ name: string; email: string }>): AttendeePrepContext[] {
+  return attendees.flatMap((attendee) => {
+    const email = attendee.email.trim();
+    if (!email) {
+      return [];
+    }
+
+    const contact = getContacts({ query: email, limit: 5 }).find((entry) => entry.email?.toLowerCase() === email.toLowerCase());
+    if (!contact) {
+      return [{
+        name: attendee.name || email,
+        email,
+        lastInteraction: null,
+        openItems: 0,
+      }];
+    }
+
+    const openItems = getCommitments({ contact_id: contact.id, status: "open" }).length
+      + getCommitments({ contact_id: contact.id, status: "overdue" }).length;
+
+    return [{
+      name: contact.name || attendee.name || email,
+      email,
+      lastInteraction: contact.last_interaction,
+      openItems,
+    }];
+  });
+}
+
+function formatAttendeePrepContext(context: AttendeePrepContext[]): string {
+  if (context.length === 0) {
+    return "";
+  }
+
+  const lines = ["", "🧠 Context"];
+  for (const attendee of context.slice(0, 4)) {
+    const lastInteraction = attendee.lastInteraction ? `last touch ${attendee.lastInteraction}` : "no recorded last touch";
+    lines.push(`• ${attendee.name} — ${lastInteraction}; open items ${attendee.openItems}`);
+  }
+  return lines.join("\n");
+}
+
+function formatNudgeMessage(
+  event: CalendarEvent,
+  type: "24h" | "1h",
+  attendees: string,
+  attendeeContext: AttendeePrepContext[],
+  hoursUntil: number,
+): string {
   const timeStr = new Date(event.start).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const icon = type === "1h" ? "🔔" : "📋";
   const urgency = type === "1h" ? `in ${Math.round(hoursUntil * 60)}min` : `tomorrow at ${timeStr}`;
@@ -80,6 +139,8 @@ function formatNudgeMessage(event: CalendarEvent, type: "24h" | "1h", attendees:
   let msg = `${icon} <b>Meeting prep: ${event.subject}</b>\n`;
   msg += `⏰ ${urgency}\n`;
   if (attendees) msg += `👥 ${attendees}\n`;
+  const attendeeContextBlock = formatAttendeePrepContext(attendeeContext);
+  if (attendeeContextBlock) msg += `${attendeeContextBlock}\n`;
   if (event.teamsLink) msg += `🔗 <a href="${event.teamsLink}">Join Teams</a>\n`;
   if (event.location) msg += `📍 ${event.location}\n`;
 
@@ -89,6 +150,13 @@ function formatNudgeMessage(event: CalendarEvent, type: "24h" | "1h", attendees:
   }
 
   return msg;
+}
+
+export function formatMeetingPrepNotification(nudge: MeetingPrepNudge): string {
+  if (!nudge.packet) {
+    return nudge.message;
+  }
+  return `${nudge.message}\n\n${formatMeetingPacket(nudge.packet)}`;
 }
 
 export function markNudgesSent(nudges: MeetingPrepNudge[]): void {

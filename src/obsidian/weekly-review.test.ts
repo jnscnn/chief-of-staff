@@ -61,8 +61,12 @@ describe("createWeeklyReviewDraft", () => {
       meetingNotesSummary: ["3 meeting notes synced"],
       completedTasks: ["Reply to Sandra", "Update deck"],
       projectHealthSummary: ["CoBank Migration: green"],
+      projectScanRows: [
+        { project: "CoBank Migration", signal: "health 7/10", nextMove: "Close open prep items", archiveFlag: "no" },
+      ],
       staleContacts: [{ name: "Old Contact", daysSince: 60 }],
       inboxTaskSummary: ["Review PR #42"],
+      vaultHealthFindings: ["50 People\\Client\\Old Contact.md — 60 days since last interaction"],
     };
 
     const result = await weeklyReview.createWeeklyReviewDraft(input);
@@ -79,8 +83,12 @@ describe("createWeeklyReviewDraft", () => {
     assert.ok(content.includes("Reply to Sandra"), "should include completed tasks");
     assert.ok(content.includes("Review PR #42"), "should include inbox tasks");
     assert.ok(content.includes("CoBank Migration"), "should include project health");
+    assert.ok(content.includes("health 7/10"), "should include structured project signal");
     assert.ok(content.includes("Old Contact"), "should include stale contacts");
     assert.ok(content.includes("60 days since last contact"), "should include stale contact detail");
+    assert.ok(content.includes("## Vault health"), "should include vault health section");
+    assert.ok(content.includes("60 days since last interaction"), "should include vault health findings");
+    assert.ok(!content.includes("## Reflection"), "should not include reflections");
   });
 
   test("dry run does not create file", async () => {
@@ -118,6 +126,7 @@ describe("createWeeklyReviewDraft", () => {
     assert.ok(content.includes("_No tasks to review_"), "should show empty task placeholder");
     assert.ok(content.includes("_No project signals_"), "should show empty project placeholder");
     assert.ok(content.includes("_No stale contacts_"), "should show empty people placeholder");
+    assert.ok(content.includes("_No vault health findings_"), "should show empty vault health placeholder");
   });
 });
 

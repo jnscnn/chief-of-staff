@@ -18,6 +18,9 @@ export interface CalendarEvent {
   teamsLink: string | null;
   location: string | null;
   bodyPreview: string | null;
+  organizerName?: string | null;
+  organizerEmail?: string | null;
+  isOrganizer?: boolean;
 }
 
 interface RawAttendee {
@@ -33,6 +36,8 @@ interface RawEvent {
   onlineMeeting?: { joinUrl?: string } | null;
   location?: { displayName?: string } | null;
   bodyPreview?: string | null;
+  organizer?: { emailAddress?: { name?: string; address?: string } } | null;
+  isOrganizer?: boolean | null;
 }
 
 export function parseCalendarEvent(raw: RawEvent): CalendarEvent {
@@ -48,6 +53,9 @@ export function parseCalendarEvent(raw: RawEvent): CalendarEvent {
     teamsLink: raw.onlineMeeting?.joinUrl ?? null,
     location: raw.location?.displayName ?? null,
     bodyPreview: raw.bodyPreview ?? null,
+    organizerName: raw.organizer?.emailAddress?.name ?? null,
+    organizerEmail: raw.organizer?.emailAddress?.address ?? null,
+    isOrganizer: raw.isOrganizer ?? false,
   };
 }
 
@@ -58,7 +66,7 @@ async function fetchCalendarRange(startIso: string, endIso: string): Promise<Cal
   url.searchParams.set("endDateTime", endIso);
   url.searchParams.set(
     "$select",
-    "id,subject,start,end,attendees,onlineMeeting,location,bodyPreview",
+    "id,subject,start,end,attendees,onlineMeeting,location,bodyPreview,organizer,isOrganizer",
   );
   url.searchParams.set("$top", "100");
   url.searchParams.set("$orderby", "start/dateTime asc");

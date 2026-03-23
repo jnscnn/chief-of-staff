@@ -2730,15 +2730,23 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
     defineTool("create_weekly_review_draft", {
       description:
         "Create a weekly review draft note in 40 Resources/ following the vault template. " +
-        "Pre-fills task control, project scan, and people scan sections from provided data. " +
+        "Pre-fills task control, project scan, people scan, and vault health sections from provided data. " +
+        "This is a fact-only draft for user ratification — no reflections or autonomous conclusions. " +
         "Idempotent — overwrites only if Max wrote the current version. " +
         "Run every Friday afternoon.",
       parameters: z.object({
         week_label: z.string().describe("ISO week label e.g. '2026-W13'"),
         completed_tasks: z.array(z.string()).describe("Tasks completed this week from Todoist"),
         project_health_summary: z.array(z.string()).describe("One-line health signal per active project"),
+        project_scan_rows: z.array(z.object({
+          project: z.string(),
+          signal: z.string(),
+          next_move: z.string().optional(),
+          archive_flag: z.string().optional(),
+        })).optional().describe("Structured workstream/project scan rows for the weekly review table"),
         inbox_task_summary: z.array(z.string()).describe("Open inbox tasks to review"),
         meeting_notes_summary: z.array(z.string()).optional().describe("Meeting notes written by Max this week"),
+        vault_health_findings: z.array(z.string()).optional().describe("Vault health findings to surface as facts only"),
       }),
       handler: async (args) => {
         const now = new Date();
@@ -2748,8 +2756,15 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           weekEndDate: now,
           completedTasks: args.completed_tasks,
           projectHealthSummary: args.project_health_summary,
+          projectScanRows: args.project_scan_rows?.map((row) => ({
+            project: row.project,
+            signal: row.signal,
+            nextMove: row.next_move,
+            archiveFlag: row.archive_flag,
+          })),
           inboxTaskSummary: args.inbox_task_summary,
           meetingNotesSummary: args.meeting_notes_summary ?? [],
+          vaultHealthFindings: args.vault_health_findings ?? [],
         });
         return JSON.stringify(result);
       },
@@ -2757,7 +2772,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
     defineTool("run_vault_health_check", {
       description:
-        "Scan the Obsidian vault for stale notes (not updated in 30+ days), orphaned open tasks in old meeting notes, and inbox file backlog. " +
+        "Scan the Obsidian vault for stale notes (not updated in 30+ days), people notes with no recent interactions, projects with no linked tasks, orphaned open tasks in old meeting notes, and inbox file backlog. " +
         "Read-only — no writes. Returns a health report for use in the morning briefing or weekly review.",
       parameters: z.object({}),
       handler: async () => {
