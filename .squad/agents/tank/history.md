@@ -10,6 +10,30 @@
 
 <!-- Append learnings below -->
 
+### M2 Batch 3 — Integration hooks, relationship tool, scheduler wiring (2026-03-23)
+
+- `recordDecision()`, `recordCommitment()`, `fulfillCommitment()`, and `upsertContact()` now emit best-effort `logInteraction()` hooks; the `upsertContact()` mention hook only fires on existing-email updates when `last_interaction` actually changes.
+- Relationship scheduler wiring is split between direct daily jobs (`health-refresh` at 07:00, `people-notes-sync` at 07:15) and the daemon maintenance loop, which now sends commitment/staleness Telegram pushes and records the corresponding `push_events` dedup entries on send.
+- `buildMorningBriefPrompt()` now regenerates at trigger time for scheduled runs so People Radar, overdue commitment escalation, and current relationship-risk context are fresh instead of being frozen at scheduler startup.
+
+### M2.1a — Health scoring foundation (2026-07-26)
+
+- Added the M2 relationship-health schema in `src/store/db.ts`: `contact_interactions`, `relationship_health_history`, and the four contact health/cadence columns, with contact-column ALTERs executed immediately after `contacts` table creation so same-session reads can rely on them.
+- Added `src/relationships/types.ts` and `src/relationships/health-scorer.ts` implementing Neo's six-signal scoring model, daily refresh/history persistence, interaction logging helpers, and weekly relationship delta reporting.
+- `getContacts()` now surfaces contact health metadata, and the people-note audit treats `name:` as an explicit required frontmatter field instead of counting inferred headings as compliant.
+
+### M2.3 — People note frontmatter module (2026-07-25)
+
+- Added `src/relationships/people-notes.ts` as a standalone library for Obsidian people-note frontmatter parsing, merging, contact-driven updates, and vault scans under `50 People`.
+- The module preserves unknown frontmatter fields when writing, unions array fields like `aliases` and `topics`, and only touches standardized fields that changed.
+- Contact linkage during scans prefers exact email matches, then exact name matches against `getContacts()`, so downstream workflows can audit note coverage without adding a new orchestrator tool.
+
+### M2.2 / M2.5 — Staleness alerts + commitment watchdog (2026-03-23)
+
+- Added `src/relationships/staleness-detector.ts` and `src/relationships/commitment-watchdog.ts` for hourly relationship nudges, People Radar formatting, Telegram inline actions, and `push_events`-backed suppression.
+- Relationship alert dedup keys are `staleness_alert` + `contact:{id}` and commitment nudges use `commitment_nudge` + `commitment:{id}`; Telegram callback handlers log custom channel markers so future scans can distinguish 3-day defer, 7-day action, and post-deadline re-escalation.
+- `src/telegram/bot.ts` now routes `rel:stale:*` and `rel:commit:*` callbacks directly, while `src/relationships/health-scorer.ts` keeps the database-backed scorer and also exports pure compatibility helpers that existing TDD spec files compile against.
+
 ### Workflow Healing & Cleanup (2026-03-23)
 
 - Scheduled workflow self-healing now lives at the daemon boundary so every scheduler-triggered workflow, including `graph-refresh` and `vault-health-check`, gets the same exponential backoff, degraded-state alerting, and recovery reset path.
@@ -68,3 +92,9 @@
 - `src/graph/index.ts` treats Graph auth loss as a scoped outage: it logs the failure, sends one Telegram alert per outage window, skips Graph refresh work, and clears the alert latch after auth succeeds again.
 - `src/copilot/tools.ts` now retries managed worker MCP sessions with reconnect backoff on recoverable disconnect/connection errors, so a dropped MCP server is retried in-session instead of taking down the whole runtime.
 - `src/store/db.ts` owns the 24h workflow health scorecard, and the same scorecard is now surfaced in Telegram `/status` plus the morning brief prompt via `get_workflow_health_scorecard`.
+
+### M2 Batches 1–3 shipped (2026-07-26)
+
+- Health scoring, staleness alerts, commitment watchdog behavior, interaction hooks, the relationship-health tool, and scheduler wiring are in place.
+- Batch 1 migration ordering and neutral defaults are documented for same-session safety.
+- Build and tests passed, so the M2 foundation is ready for the next wave.
