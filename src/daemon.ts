@@ -9,6 +9,7 @@ import { checkForUpdate } from "./update.js";
 import { startChiefOfStaffScheduler, stopChiefOfStaffScheduler } from "./scheduler/index.js";
 import { recoverStuckApprovedProposalExecutions } from "./automation/execution.js";
 import { API_TOKEN_PATH } from "./paths.js";
+import { initGraph, startGraphRefreshLoop, stopGraphRefreshLoop, runGraphRefresh } from "./graph/index.js";
 
 const STUCK_PROPOSAL_RECOVERY_INTERVAL_MS = 5 * 60_000;
 const STUCK_PROPOSAL_THRESHOLD_MINUTES = 120;
@@ -93,6 +94,7 @@ async function main(): Promise<void> {
   // Initialize SQLite
   getDb();
   console.log("[max] Database initialized");
+  initGraph();
 
   // Start Copilot SDK client
   console.log("[max] Starting Copilot SDK client...");
@@ -132,7 +134,14 @@ async function main(): Promise<void> {
     console.log("[max] Telegram user ID missing — skipping bot. Run 'max setup' and enter your Telegram user ID (get it from @userinfobot).");
   }
 
-  startChiefOfStaffScheduler((workflow) => runScheduledWorkflow(workflow.slug, workflow.prompt, { runId: workflow.runId }));
+  startChiefOfStaffScheduler(async (workflow) => {
+    if (workflow.slug === "graph-refresh") {
+      await runGraphRefresh().catch((err) => console.error("[max] Graph refresh failed:", err));
+      return;
+    }
+    runScheduledWorkflow(workflow.slug, workflow.prompt, { runId: workflow.runId });
+  });
+  startGraphRefreshLoop();
   console.log("[max] Chief-of-staff scheduler ready");
 
   await recoverStuckProposals("Startup automation recovery");
@@ -190,6 +199,7 @@ async function shutdown(): Promise<void> {
     try { await stopBot(); } catch { /* best effort */ }
   }
   stopChiefOfStaffScheduler();
+  stopGraphRefreshLoop();
   stopProposalRecoveryLoop();
 
   // Destroy all active worker sessions to free memory
@@ -219,6 +229,7 @@ export async function restartDaemon(): Promise<void> {
     try { await stopBot(); } catch { /* best effort */ }
   }
   stopChiefOfStaffScheduler();
+  stopGraphRefreshLoop();
   stopProposalRecoveryLoop();
 
   // Destroy all active worker sessions to free memory

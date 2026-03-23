@@ -362,6 +362,14 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       intervalMinutes: 240,
       enabled: false,
     },
+    {
+      slug: "graph-refresh",
+      description: "Silently refresh Microsoft Graph calendar and mail cache every 20 minutes.",
+      prompt: "",
+      scheduleKind: "interval" as const,
+      intervalMinutes: 20,
+      enabled: true,
+    },
   ];
 }
 

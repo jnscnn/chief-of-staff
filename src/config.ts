@@ -32,6 +32,8 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_DESTRUCTIVE_ACTION_SCOPES: z.string().optional(),
   CHIEF_OF_STAFF_ACTIVE_HOURS_START: z.string().optional(),
   CHIEF_OF_STAFF_ACTIVE_HOURS_END: z.string().optional(),
+  GRAPH_CLIENT_ID: z.string().min(1).optional(),
+  GRAPH_TENANT_ID: z.string().optional(),
 });
 
 const raw = configSchema.parse(process.env);
@@ -212,3 +214,11 @@ function persistEnvVar(key: string, value: string): void {
 export function persistModel(model: string): void {
   persistEnvVar("COPILOT_MODEL", model);
 }
+
+export const graphConfig = {
+  clientId: raw.GRAPH_CLIENT_ID,
+  tenantId: raw.GRAPH_TENANT_ID || "common",
+  get isConfigured(): boolean {
+    return !!this.clientId;
+  },
+};

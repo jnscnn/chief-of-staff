@@ -697,6 +697,28 @@ export function getDb(): Database.Database {
       CREATE INDEX IF NOT EXISTS idx_workstreams_status
       ON workstreams(status)
     `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS graph_tokens (
+        id TEXT PRIMARY KEY DEFAULT 'singleton',
+        access_token TEXT NOT NULL,
+        refresh_token TEXT,
+        expires_at INTEGER NOT NULL
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS graph_calendar_cache (
+        id TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS graph_mail_cache (
+        id TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+      )
+    `);
   }
   return db;
 }
