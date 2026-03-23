@@ -548,6 +548,227 @@ export function renderDashboardPage(): string {
         font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
       }
 
+      /* Decision timeline */
+      .timeline-list {
+        display: grid;
+        gap: 0;
+        max-height: 520px;
+        overflow-y: auto;
+        padding-right: 4px;
+      }
+
+      .timeline-item {
+        display: grid;
+        grid-template-columns: 20px 1fr;
+        gap: 10px;
+        cursor: pointer;
+        padding: 2px 0;
+      }
+
+      .timeline-item:hover .timeline-content {
+        background: rgba(96, 165, 250, 0.06);
+        border-radius: 10px;
+      }
+
+      .timeline-track {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .timeline-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        flex-shrink: 0;
+        background: var(--muted);
+        border: 2px solid var(--panel);
+        box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.3);
+      }
+
+      .timeline-dot.accent {
+        background: var(--accent);
+        box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.4);
+      }
+
+      .timeline-dot.good {
+        background: var(--good);
+        box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.4);
+      }
+
+      .timeline-dot.warn {
+        background: var(--warn);
+        box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4);
+      }
+
+      .timeline-dot.bad {
+        background: var(--bad);
+        box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.4);
+      }
+
+      .timeline-line {
+        width: 2px;
+        flex: 1;
+        min-height: 12px;
+        background: rgba(148, 163, 184, 0.15);
+      }
+
+      .timeline-content {
+        padding: 4px 8px 12px;
+        min-width: 0;
+      }
+
+      .timeline-header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 2px;
+      }
+
+      .timeline-kind {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--accent);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      .timeline-event {
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .timeline-title {
+        font-weight: 600;
+        font-size: 13px;
+        margin-bottom: 2px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .timeline-detail {
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.4;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .timeline-time {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+
+      /* Activity feed */
+      .activity-feed {
+        display: grid;
+        gap: 6px;
+        max-height: 380px;
+        overflow-y: auto;
+        padding-right: 4px;
+      }
+
+      .activity-item {
+        display: grid;
+        grid-template-columns: 10px 1fr auto;
+        gap: 10px;
+        align-items: center;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.44);
+        border: 1px solid rgba(148, 163, 184, 0.08);
+        cursor: pointer;
+        font-size: 13px;
+        line-height: 1.4;
+      }
+
+      .activity-item:hover {
+        background: rgba(96, 165, 250, 0.08);
+        border-color: rgba(96, 165, 250, 0.15);
+      }
+
+      .activity-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--muted);
+      }
+
+      .activity-dot.accent { background: var(--accent); }
+      .activity-dot.good { background: var(--good); }
+      .activity-dot.warn { background: var(--warn); }
+      .activity-dot.bad { background: var(--bad); }
+
+      .activity-body {
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .activity-time {
+        color: var(--muted);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+
+      /* Urgency badges */
+      .urgency-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        vertical-align: middle;
+        margin-left: 6px;
+      }
+
+      .urgency-high {
+        background: rgba(239, 68, 68, 0.18);
+        color: var(--bad);
+      }
+
+      .urgency-medium {
+        background: rgba(251, 191, 36, 0.15);
+        color: var(--warn);
+      }
+
+      .urgency-low {
+        background: rgba(52, 211, 153, 0.12);
+        color: var(--good);
+      }
+
+      .outcome-line {
+        margin-top: 6px;
+        padding: 5px 9px;
+        border-radius: 8px;
+        font-size: 12px;
+        line-height: 1.35;
+      }
+
+      .outcome-line.success {
+        background: rgba(52, 211, 153, 0.08);
+        color: var(--good);
+      }
+
+      .outcome-line.failure {
+        background: rgba(239, 68, 68, 0.08);
+        color: var(--bad);
+      }
+
+      .source-workflow {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+
       @media (max-width: 1180px) {
         .layout {
           grid-template-columns: 1fr;
@@ -595,6 +816,18 @@ export function renderDashboardPage(): string {
             </div>
             <div id="cos-grid" class="cos-grid" style="margin-bottom: 14px"></div>
             <div id="overview-grid" class="overview-grid"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Decision timeline</h2>
+                <p>Causal chain: event → proposal → decision → outcome.</p>
+              </div>
+            </div>
+            <div id="timeline-list" class="timeline-list">
+              <div class="empty">Loading timeline...</div>
+            </div>
           </section>
 
           <section class="panel">
@@ -664,6 +897,18 @@ export function renderDashboardPage(): string {
           <section class="panel">
             <div class="panel-header">
               <div>
+                <h3>Activity feed</h3>
+                <p>Live stream of what Max is doing right now.</p>
+              </div>
+            </div>
+            <div id="activity-feed" class="activity-feed">
+              <div class="empty">Loading activity...</div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <div>
                 <h3>Scheduled workflows</h3>
                 <p>Enable, disable, and inspect recurring routines.</p>
               </div>
@@ -730,7 +975,8 @@ export function renderDashboardPage(): string {
           refreshTimer: null,
           modelOptions: [],
           lastSnapshot: null,
-          selectedDetail: null
+          selectedDetail: null,
+          timelineEvents: []
         };
 
         function $(id) {
@@ -1008,15 +1254,30 @@ export function renderDashboardPage(): string {
 
           $('proposals-list').innerHTML = proposals.map(function (proposal) {
             var canDecide = proposal.status === 'pending';
+            var urgency = proposalUrgency(proposal);
+            var urgencyBadge = urgency
+              ? '<span class="urgency-badge urgency-' + urgency + '">' + urgency + '</span>'
+              : '';
+            var sourceTag = proposal.sourceWorkflow
+              ? '<div class="source-workflow">via ' + escapeHtml(proposal.sourceWorkflow) + '</div>'
+              : '';
+            var outcomeLine = '';
+            if (proposal.status === 'applied' && proposal.resultNote) {
+              outcomeLine = '<div class="outcome-line success">' + escapeHtml(proposal.resultNote) + '</div>';
+            } else if (proposal.status === 'failed' && proposal.resultNote) {
+              outcomeLine = '<div class="outcome-line failure">' + escapeHtml(proposal.resultNote) + '</div>';
+            }
             return '' +
               '<div class="list-item">' +
                 '<div class="list-item-header">' +
-                  '<div><div class="list-item-title">' + escapeHtml(proposal.title || ('Proposal #' + proposal.id)) + '</div>' +
+                  '<div><div class="list-item-title">' + escapeHtml(proposal.title || ('Proposal #' + proposal.id)) + urgencyBadge + '</div>' +
                   '<div class="list-item-meta">' + escapeHtml((proposal.kind || 'unknown') + ' / ' + (proposal.action || 'action')) + '</div></div>' +
                   '<div class="list-item-meta">#' + escapeHtml(String(proposal.id)) + ' | ' + escapeHtml(proposal.status || 'unknown') + '</div>' +
                 '</div>' +
                 '<div class="list-item-summary">' + escapeHtml(proposal.summary || '') + '</div>' +
-                '<div class="list-item-meta" style="margin-top: 8px">Created: ' + escapeHtml(formatDate(proposal.created_at)) + '</div>' +
+                sourceTag +
+                '<div class="list-item-meta" style="margin-top: 8px">Created: ' + escapeHtml(formatDate(proposal.createdAt || proposal.created_at)) + '</div>' +
+                outcomeLine +
                 '<div class="list-item-actions">' +
                   '<button type="button" class="ghost-button" data-action="proposal-detail" data-id="' + escapeHtml(String(proposal.id)) + '">View details</button>' +
                   (canDecide
@@ -1098,7 +1359,7 @@ export function renderDashboardPage(): string {
             ? (detail.data.summary || 'No summary recorded.')
             : (detail.data.errorMessage || 'No run error recorded.');
           var createdLine = detail.kind === 'proposal'
-            ? 'Created: ' + formatDate(detail.data.created_at)
+            ? 'Created: ' + formatDate(detail.data.createdAt || detail.data.created_at)
             : 'Started: ' + formatDate(detail.data.startedAt || detail.data.createdAt);
           var entitiesBlock = detail.kind === 'proposal' && Array.isArray(detail.data.entities) && detail.data.entities.length > 0
             ? '<div class="detail-section"><h4>Linked entities</h4><pre class="detail-pre">' + escapeHtml(detail.data.entities.map(function (entity) {
@@ -1132,6 +1393,107 @@ export function renderDashboardPage(): string {
               payloadBlock +
               '<div class="detail-section"><h4>Execution traces</h4><pre class="detail-pre">' + escapeHtml(traceList) + '</pre></div>' +
             '</div>';
+        }
+
+        function relativeTime(value) {
+          if (!value) return '';
+          var date = new Date(value);
+          if (Number.isNaN(date.getTime())) return String(value);
+          var diff = Math.floor((Date.now() - date.getTime()) / 1000);
+          if (diff < 0) return 'just now';
+          if (diff < 60) return diff + 's ago';
+          if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+          if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+          return Math.floor(diff / 86400) + 'd ago';
+        }
+
+        function proposalUrgency(proposal) {
+          if (proposal.status !== 'pending') return null;
+          var created = new Date(proposal.createdAt);
+          if (Number.isNaN(created.getTime())) return null;
+          var hours = (Date.now() - created.getTime()) / 3600000;
+          if (hours > 24) return 'high';
+          if (hours > 8) return 'medium';
+          return 'low';
+        }
+
+        function timelineDotClass(ev) {
+          if (ev.event === 'approved' || ev.event === 'applied' || ev.event === 'completed') return 'good';
+          if (ev.event === 'rejected' || ev.event === 'failed') return 'bad';
+          if (ev.event === 'started') return 'warn';
+          return 'accent';
+        }
+
+        function timelineKindLabel(kind) {
+          var labels = { proposal: 'Proposal', decision: 'Decision', execution: 'Execution', outcome: 'Outcome', workflow: 'Workflow' };
+          return labels[kind] || kind;
+        }
+
+        function activityVerb(ev) {
+          if (ev.kind === 'workflow') return 'Workflow ' + ev.event;
+          if (ev.kind === 'proposal') return 'Proposal created';
+          if (ev.kind === 'decision') return 'Decision: ' + ev.event;
+          if (ev.kind === 'execution') return 'Execution ' + ev.event;
+          if (ev.kind === 'outcome') return 'Outcome: ' + ev.event;
+          return ev.event;
+        }
+
+        function renderTimeline(events) {
+          if (!Array.isArray(events) || events.length === 0) {
+            $('timeline-list').innerHTML = '<div class="empty">No decision activity recorded yet.</div>';
+            return;
+          }
+
+          var items = events.slice(0, 25);
+          $('timeline-list').innerHTML = items.map(function (ev, i) {
+            var colorClass = timelineDotClass(ev);
+            var isLast = i === items.length - 1;
+            var entityChips = '';
+            if (Array.isArray(ev.entities) && ev.entities.length > 0) {
+              entityChips = '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">' +
+                ev.entities.map(function (ent) {
+                  return '<span style="font-size:10px;padding:1px 6px;border-radius:6px;background:rgba(96,165,250,0.1);border:1px solid rgba(96,165,250,0.18);color:var(--muted)">' +
+                    escapeHtml((ent.entityType || '').toUpperCase()) + ' ' + escapeHtml(ent.title || ent.sourceSystem || '') +
+                  '</span>';
+                }).join('') +
+              '</div>';
+            }
+            return '' +
+              '<div class="timeline-item" data-action="timeline-detail" data-ref-kind="' + escapeHtml(ev.refKind) + '" data-ref-id="' + escapeHtml(String(ev.refId)) + '">' +
+                '<div class="timeline-track">' +
+                  '<div class="timeline-dot ' + colorClass + '"></div>' +
+                  (!isLast ? '<div class="timeline-line"></div>' : '') +
+                '</div>' +
+                '<div class="timeline-content">' +
+                  '<div class="timeline-header">' +
+                    '<span class="timeline-kind">' + escapeHtml(timelineKindLabel(ev.kind)) + '</span>' +
+                    '<span class="timeline-event">' + escapeHtml(ev.event) + '</span>' +
+                  '</div>' +
+                  '<div class="timeline-title">' + escapeHtml(ev.title) + '</div>' +
+                  (ev.detail ? '<div class="timeline-detail">' + escapeHtml(String(ev.detail).substring(0, 140)) + '</div>' : '') +
+                  entityChips +
+                  '<div class="timeline-time">' + escapeHtml(relativeTime(ev.timestamp)) + '</div>' +
+                '</div>' +
+              '</div>';
+          }).join('');
+        }
+
+        function renderActivityFeed(events) {
+          if (!Array.isArray(events) || events.length === 0) {
+            $('activity-feed').innerHTML = '<div class="empty">No recent activity.</div>';
+            return;
+          }
+
+          $('activity-feed').innerHTML = events.slice(0, 15).map(function (ev) {
+            var colorClass = timelineDotClass(ev);
+            var verb = activityVerb(ev);
+            return '' +
+              '<div class="activity-item" data-action="activity-detail" data-ref-kind="' + escapeHtml(ev.refKind) + '" data-ref-id="' + escapeHtml(String(ev.refId)) + '">' +
+                '<div class="activity-dot ' + colorClass + '"></div>' +
+                '<div class="activity-body"><strong>' + escapeHtml(verb) + '</strong> ' + escapeHtml(ev.title) + '</div>' +
+                '<div class="activity-time">' + escapeHtml(relativeTime(ev.timestamp)) + '</div>' +
+              '</div>';
+          }).join('');
         }
 
         async function loadProposalDetail(id) {
@@ -1216,9 +1578,10 @@ export function renderDashboardPage(): string {
           }
 
           try {
-            var results = await Promise.all([apiFetch('/dashboard/bootstrap'), apiFetch('/models')]);
+            var results = await Promise.all([apiFetch('/dashboard/bootstrap'), apiFetch('/models'), apiFetch('/dashboard/timeline')]);
             var data = results[0];
             var modelData = results[1];
+            var timelineData = results[2];
             $('daemon-label').textContent = data.status && data.status.status ? data.status.status : 'unknown';
             $('model-label').textContent = data.model && data.model.model ? data.model.model : 'unknown';
             $('router-label').textContent = data.auto ? (data.auto.enabled ? 'Auto-routing on' : 'Auto-routing off') : 'unknown';
@@ -1231,6 +1594,11 @@ export function renderDashboardPage(): string {
             renderSessions(data.sessions || []);
             renderRuns(data.runs || []);
             renderCapabilities(data);
+            if (timelineData && Array.isArray(timelineData.events)) {
+              state.timelineEvents = timelineData.events;
+              renderTimeline(timelineData.events);
+              renderActivityFeed(timelineData.events);
+            }
             if (state.selectedDetail) {
               if (state.selectedDetail.kind === 'proposal') {
                 loadProposalDetail(state.selectedDetail.id);
@@ -1541,6 +1909,30 @@ export function renderDashboardPage(): string {
           $('clear-detail').addEventListener('click', function () {
             state.selectedDetail = null;
             renderDetailPlaceholder('Select a proposal or workflow run to inspect the full context.');
+          });
+
+          $('timeline-list').addEventListener('click', function (event) {
+            var target = event.target;
+            while (target && target !== event.currentTarget) {
+              if (target instanceof HTMLElement && target.dataset.action === 'timeline-detail') {
+                if (target.dataset.refKind === 'proposal') loadProposalDetail(target.dataset.refId);
+                else if (target.dataset.refKind === 'run') loadRunDetail(target.dataset.refId);
+                return;
+              }
+              target = target.parentElement;
+            }
+          });
+
+          $('activity-feed').addEventListener('click', function (event) {
+            var target = event.target;
+            while (target && target !== event.currentTarget) {
+              if (target instanceof HTMLElement && target.dataset.action === 'activity-detail') {
+                if (target.dataset.refKind === 'proposal') loadProposalDetail(target.dataset.refId);
+                else if (target.dataset.refKind === 'run') loadRunDetail(target.dataset.refId);
+                return;
+              }
+              target = target.parentElement;
+            }
           });
         }
 

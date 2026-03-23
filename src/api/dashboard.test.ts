@@ -35,3 +35,36 @@ test("dashboard page renders the core control tower surfaces", () => {
   assert.match(page, /\/workflows\/' \+ encodeURIComponent\(slug\) \+ '\/run/);
   assert.match(page, /\/stream\?token=/);
 });
+
+test("dashboard page renders the decision timeline panel", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /id="timeline-list"/);
+  assert.match(page, /Decision timeline/);
+  assert.match(page, /class="timeline-list"/);
+  assert.match(page, /\/dashboard\/timeline/);
+});
+
+test("dashboard page renders the activity feed panel", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /id="activity-feed"/);
+  assert.match(page, /Activity feed/);
+  assert.match(page, /class="activity-feed"/);
+});
+
+test("dashboard page includes timeline and activity rendering functions", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /function renderTimeline/);
+  assert.match(page, /function renderActivityFeed/);
+  assert.match(page, /function relativeTime/);
+  assert.match(page, /function proposalUrgency/);
+  assert.match(page, /function timelineDotClass/);
+  assert.match(page, /function activityVerb/);
+});
+
+test("dashboard proposal cards include urgency badges and outcome indicators", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /urgency-badge/);
+  assert.match(page, /proposalUrgency/);
+  assert.match(page, /outcome-line/);
+  assert.match(page, /sourceWorkflow/);
+});

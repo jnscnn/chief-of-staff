@@ -221,6 +221,118 @@ app.get("/dashboard/bootstrap", (_req: Request, res: Response) => {
   });
 });
 
+// Decision timeline: enriched proposal + run events for the causal-chain view
+app.get("/dashboard/timeline", (_req: Request, res: Response) => {
+  const proposals = listAutomationProposals(undefined, 30);
+  const runs = listWorkflowRuns({ limit: 20 });
+
+  interface TimelineEvent {
+    timestamp: string;
+    kind: string;
+    event: string;
+    title: string;
+    detail: string;
+    refKind: string;
+    refId: number;
+    status?: string;
+    entities?: Array<{ entityType: string; title: string | null; sourceSystem: string }>;
+  }
+
+  const events: TimelineEvent[] = [];
+
+  for (const p of proposals) {
+    const entities = listAutomationProposalEntities(p.id);
+    const entitySummary = entities.length > 0
+      ? entities.slice(0, 3).map((e) => ({
+          entityType: e.entityType,
+          title: e.title,
+          sourceSystem: e.sourceSystem,
+        }))
+      : undefined;
+
+    events.push({
+      timestamp: p.createdAt,
+      kind: "proposal",
+      event: "created",
+      title: p.title,
+      detail: p.summary,
+      refKind: "proposal",
+      refId: p.id,
+      status: p.status,
+      entities: entitySummary,
+    });
+
+    if (p.decidedAt) {
+      events.push({
+        timestamp: p.decidedAt,
+        kind: "decision",
+        event: p.status === "rejected" ? "rejected" : "approved",
+        title: p.title,
+        detail: p.decisionNote || "",
+        refKind: "proposal",
+        refId: p.id,
+        status: p.status,
+      });
+    }
+
+    if (p.executionStartedAt) {
+      events.push({
+        timestamp: p.executionStartedAt,
+        kind: "execution",
+        event: "started",
+        title: p.title,
+        detail: "Execution started",
+        refKind: "proposal",
+        refId: p.id,
+        status: p.status,
+      });
+    }
+
+    if (p.completedAt && (p.status === "applied" || p.status === "failed")) {
+      events.push({
+        timestamp: p.completedAt,
+        kind: "outcome",
+        event: p.status,
+        title: p.title,
+        detail: p.resultNote || (p.status === "applied" ? "Applied" : "Failed"),
+        refKind: "proposal",
+        refId: p.id,
+        status: p.status,
+      });
+    }
+  }
+
+  for (const r of runs) {
+    if (r.startedAt) {
+      events.push({
+        timestamp: r.startedAt,
+        kind: "workflow",
+        event: "started",
+        title: r.workflowSlug,
+        detail: r.triggerKind + " run",
+        refKind: "run",
+        refId: r.id,
+        status: r.status,
+      });
+    }
+    if (r.completedAt) {
+      events.push({
+        timestamp: r.completedAt,
+        kind: "workflow",
+        event: r.status === "failed" ? "failed" : "completed",
+        title: r.workflowSlug,
+        detail: r.errorMessage || r.resultSummary || "",
+        refKind: "run",
+        refId: r.id,
+        status: r.status,
+      });
+    }
+  }
+
+  events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  res.json({ events: events.slice(0, 50) });
+});
+
 // List MCP servers loaded for the current session
 app.get("/mcp", (_req: Request, res: Response) => {
   const snapshot = getLoadedMcpSnapshot();
