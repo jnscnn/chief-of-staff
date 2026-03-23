@@ -42,202 +42,282 @@ export function renderDashboardPage(): string {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Max Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=Outfit:wght@300;400;500;600&family=Azeret+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <style>
       :root {
         color-scheme: dark;
-        --bg: #0b1020;
-        --panel: rgba(15, 23, 42, 0.88);
-        --panel-strong: #111827;
-        --panel-soft: rgba(30, 41, 59, 0.78);
-        --border: rgba(148, 163, 184, 0.18);
-        --text: #e5eefb;
-        --muted: #9fb0c8;
-        --accent: #60a5fa;
-        --accent-strong: #3b82f6;
-        --good: #34d399;
-        --warn: #fbbf24;
-        --bad: #f87171;
-        --shadow: 0 18px 60px rgba(2, 6, 23, 0.34);
-        --radius: 18px;
+        --bg: #0a0e1a;
+        --bg-subtle: #0f1424;
+        --surface: #141926;
+        --surface-raised: #1a2033;
+        --surface-overlay: rgba(20, 25, 38, 0.95);
+        --border: rgba(148, 163, 184, 0.10);
+        --border-subtle: rgba(148, 163, 184, 0.06);
+        --border-focus: rgba(245, 158, 11, 0.40);
+        --text: #e8ecf4;
+        --text-secondary: #8b97b0;
+        --text-tertiary: #5b6580;
+        --accent: #f59e0b;
+        --accent-muted: rgba(245, 158, 11, 0.18);
+        --accent-strong: #d97706;
+        --accent-glow: rgba(245, 158, 11, 0.08);
+        --good: #14b8a6;
+        --good-muted: rgba(20, 184, 166, 0.15);
+        --warn: #f59e0b;
+        --warn-muted: rgba(245, 158, 11, 0.15);
+        --bad: #ef4444;
+        --bad-muted: rgba(239, 68, 68, 0.12);
+        --info: #6366f1;
+        --info-muted: rgba(99, 102, 241, 0.12);
+        --radius-sm: 8px;
+        --radius: 12px;
+        --radius-lg: 16px;
+        --shadow: 0 4px 24px rgba(0, 0, 0, 0.40);
+        --shadow-lg: 0 12px 48px rgba(0, 0, 0, 0.50);
+        --font-display: 'Syne', sans-serif;
+        --font-body: 'Outfit', sans-serif;
+        --font-mono: 'Azeret Mono', monospace;
+        --rail-height: 56px;
+        --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+        --duration-fast: 120ms;
+        --duration: 200ms;
+        --duration-slow: 350ms;
       }
 
-      * {
-        box-sizing: border-box;
-      }
+      * { box-sizing: border-box; }
 
       body {
         margin: 0;
         min-height: 100vh;
-        font-family: Inter, Segoe UI, Arial, sans-serif;
-        color: var(--text);
-        background:
-          radial-gradient(circle at top left, rgba(59, 130, 246, 0.22), transparent 35%),
-          radial-gradient(circle at top right, rgba(14, 165, 233, 0.16), transparent 30%),
-          linear-gradient(180deg, #0b1020 0%, #0f172a 100%);
-      }
-
-      .shell {
-        max-width: 1600px;
-        margin: 0 auto;
-        padding: 24px;
-      }
-
-      .hero {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 16px;
-        justify-content: space-between;
-        align-items: flex-start;
-        margin-bottom: 20px;
-      }
-
-      .hero-copy h1 {
-        margin: 0 0 10px;
-        font-size: 32px;
-      }
-
-      .hero-copy p {
-        margin: 0;
-        max-width: 760px;
-        color: var(--muted);
-        line-height: 1.55;
-      }
-
-      .token-panel,
-      .panel,
-      .card {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        box-shadow: var(--shadow);
-        backdrop-filter: blur(14px);
-      }
-
-      .token-panel {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px;
-        align-items: center;
-        padding: 16px;
-        margin-bottom: 20px;
-      }
-
-      .token-panel label {
-        min-width: 130px;
-        color: var(--muted);
+        font-family: var(--font-body);
+        font-weight: 400;
         font-size: 14px;
-      }
-
-      .token-panel .help {
-        width: 100%;
-        font-size: 13px;
-        color: var(--muted);
-      }
-
-      input,
-      textarea,
-      select,
-      button {
-        font: inherit;
-      }
-
-      input,
-      textarea {
         color: var(--text);
-        background: rgba(15, 23, 42, 0.92);
-        border: 1px solid rgba(148, 163, 184, 0.24);
-        border-radius: 12px;
-        padding: 12px 14px;
+        background: var(--bg);
+        background-image:
+          radial-gradient(ellipse at 0% 0%, rgba(245, 158, 11, 0.04), transparent 50%);
       }
 
-      input:focus,
-      textarea:focus {
-        outline: 2px solid rgba(96, 165, 250, 0.35);
-        border-color: rgba(96, 165, 250, 0.55);
+      /* ── Rail ── */
+      .rail {
+        position: fixed;
+        top: 0; left: 0; right: 0;
+        height: var(--rail-height);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 24px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        z-index: 100;
+        font-family: var(--font-body);
+      }
+      .rail-left {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+      .rail-brand {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--accent);
+        text-decoration: none;
+        cursor: pointer;
+        letter-spacing: 0.04em;
+      }
+      .rail-view-title {
+        font-family: var(--font-display);
+        font-size: 28px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text);
+        line-height: 1;
+      }
+      .rail-center {
+        display: flex;
+        gap: 4px;
+      }
+      .rail-tab {
+        font-family: var(--font-body);
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text-secondary);
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
+        padding: 6px 14px;
+        cursor: pointer;
+        transition: all var(--duration-fast) ease;
+      }
+      .rail-tab:hover {
+        color: var(--text);
+        background: var(--accent-glow);
+        border-color: var(--border);
+      }
+      .rail-tab.active {
+        color: var(--accent);
+        background: var(--accent-muted);
+        border-color: rgba(245, 158, 11, 0.25);
+      }
+      .rail-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--bad);
+        color: white;
+        font-size: 10px;
+        font-weight: 700;
+        font-family: var(--font-mono);
+        margin-left: 4px;
+      }
+      .rail-badge:empty { display: none; }
+      .rail-right {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+      .rail-status {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--text-secondary);
+      }
+      .rail-status-label {
+        color: var(--text-tertiary);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        font-size: 10px;
+      }
+      .rail-icon {
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 6px 8px;
+        font-size: 14px;
+        cursor: pointer;
+        color: var(--text-secondary);
+        transition: border-color var(--duration-fast) ease, color var(--duration-fast) ease;
+      }
+      .rail-icon:hover {
+        border-color: var(--accent);
+        color: var(--accent);
       }
 
+      /* ── Token drawer ── */
+      .token-drawer {
+        position: fixed;
+        top: var(--rail-height);
+        left: 0; right: 0;
+        padding: 12px 24px;
+        background: var(--surface-raised);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        z-index: 99;
+        animation: drawerSlide var(--duration) var(--ease-out) both;
+      }
+      @keyframes drawerSlide {
+        from { transform: translateY(-100%); opacity: 0; }
+        to { transform: translateY(0); opacity: 1; }
+      }
+
+      /* ── View container ── */
+      .view-container {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: calc(var(--rail-height) + 24px) 24px 24px;
+      }
+
+      /* ── View transitions ── */
+      .view {
+        animation: viewEnter var(--duration-slow) var(--ease-out) both;
+      }
+      @keyframes viewEnter {
+        from { opacity: 0; transform: translateX(20px); }
+        to { opacity: 1; transform: translateX(0); }
+      }
+
+      /* ── Shared components ── */
+      input, textarea, select, button { font: inherit; }
+      input, textarea {
+        color: var(--text);
+        background: var(--bg-subtle);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+        border-radius: var(--radius-sm);
+        padding: 10px 14px;
+        font-family: var(--font-body);
+      }
+      input:focus, textarea:focus {
+        outline: 2px solid var(--border-focus);
+        border-color: var(--accent-strong);
+      }
+      select {
+        color: var(--text);
+        background: var(--bg-subtle);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+        border-radius: var(--radius-sm);
+        padding: 10px 14px;
+      }
       button {
         border: 0;
-        border-radius: 12px;
-        padding: 10px 14px;
+        border-radius: var(--radius-sm);
+        padding: 8px 14px;
         cursor: pointer;
         color: white;
         background: var(--accent-strong);
-        transition: transform 120ms ease, opacity 120ms ease, background 120ms ease;
+        font-family: var(--font-body);
+        font-weight: 500;
+        font-size: 13px;
+        transition: transform var(--duration-fast) ease, background var(--duration-fast) ease;
       }
-
-      button:hover {
-        transform: translateY(-1px);
-      }
-
+      button:hover { transform: translateY(-1px); }
+      button:active { transform: scale(0.97); }
       button.secondary {
         color: var(--text);
-        background: rgba(148, 163, 184, 0.18);
+        background: rgba(148, 163, 184, 0.12);
       }
-
-      button.good {
-        background: rgba(16, 185, 129, 0.85);
+      button.good { background: rgba(20, 184, 166, 0.85); }
+      button.warn { background: rgba(245, 158, 11, 0.9); }
+      button.bad { background: rgba(239, 68, 68, 0.9); }
+      button.ghost {
+        color: var(--text-secondary);
+        background: transparent;
+        border: 1px solid var(--border);
       }
-
-      button.warn {
-        background: rgba(245, 158, 11, 0.9);
-      }
-
-      button.bad {
-        background: rgba(239, 68, 68, 0.9);
-      }
-
       button:disabled {
         opacity: 0.5;
         cursor: not-allowed;
         transform: none;
       }
 
-      .status-bar {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        align-items: center;
-        margin-bottom: 20px;
-      }
-
-      .pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        padding: 8px 12px;
-        border-radius: 999px;
-        background: rgba(15, 23, 42, 0.82);
-        border: 1px solid rgba(148, 163, 184, 0.18);
-        color: var(--muted);
-        font-size: 13px;
-      }
-
-      .pill strong {
-        color: var(--text);
-      }
-
-      .layout {
-        display: grid;
-        grid-template-columns: minmax(300px, 2fr) minmax(320px, 1fr);
-        gap: 20px;
-      }
-
-      .column {
-        display: grid;
-        gap: 20px;
-        align-content: start;
-      }
-
       .panel {
-        padding: 18px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 20px;
+        transition: border-color var(--duration) ease;
       }
-
-      .panel h2,
+      .panel:hover { border-color: rgba(148, 163, 184, 0.18); }
+      .panel h2, .panel h3 { margin: 0 0 12px; }
+      .panel h2 {
+        font-family: var(--font-display);
+        font-size: 18px;
+        font-weight: 700;
+      }
       .panel h3 {
-        margin: 0 0 12px;
+        font-family: var(--font-display);
+        font-size: 16px;
+        font-weight: 700;
       }
-
       .panel-header {
         display: flex;
         justify-content: space-between;
@@ -245,106 +325,46 @@ export function renderDashboardPage(): string {
         align-items: center;
         margin-bottom: 14px;
       }
-
       .panel-header p {
         margin: 0;
-        color: var(--muted);
+        color: var(--text-secondary);
         font-size: 13px;
       }
 
-      .overview-grid {
+      /* Staggered card reveal */
+      .view .panel:nth-child(1) { animation-delay: 0ms; }
+      .view .panel:nth-child(2) { animation-delay: 40ms; }
+      .view .panel:nth-child(3) { animation-delay: 80ms; }
+      .view .panel:nth-child(4) { animation-delay: 120ms; }
+      .view .panel:nth-child(5) { animation-delay: 160ms; }
+      .view .panel:nth-child(6) { animation-delay: 200ms; }
+      .view .panel {
+        animation: viewEnter var(--duration-slow) var(--ease-out) both;
+      }
+
+      /* ── Pulse view ── */
+      .pulse-layout {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-        gap: 12px;
+        grid-template-columns: 2fr 1fr;
+        gap: 20px;
       }
-
-      .card {
-        padding: 14px;
-      }
-
-      .metric {
-        font-size: 28px;
-        font-weight: 700;
-        margin-bottom: 6px;
-      }
-
-      .metric-label {
-        color: var(--muted);
-        font-size: 13px;
-      }
-
-      .quick-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px;
-        margin-bottom: 14px;
-      }
-
-      .quick-action {
-        background: rgba(96, 165, 250, 0.15);
-        color: var(--text);
-        border: 1px solid rgba(96, 165, 250, 0.24);
-      }
-
-      .compose {
+      .pulse-main {
         display: grid;
-        gap: 12px;
+        gap: 20px;
+        align-content: start;
       }
-
-      .compose textarea {
-        width: 100%;
-        min-height: 120px;
-        resize: vertical;
-      }
-
-      .compose-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px;
-        justify-content: space-between;
-      }
-
-      .compose-actions .left,
-      .compose-actions .right {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px;
-      }
-
-      .controls-grid {
+      .pulse-sidebar {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 14px;
+        gap: 20px;
+        align-content: start;
+        position: sticky;
+        top: calc(var(--rail-height) + 24px);
+        max-height: calc(100vh - var(--rail-height) - 48px);
+        overflow-y: auto;
       }
-
-      .autopilot-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: 12px;
-      }
-
-      .autopilot-card {
-        padding: 14px;
-        border-radius: 16px;
-        border: 1px solid var(--border);
-        background: rgba(15, 23, 42, 0.72);
-      }
-
-      .autopilot-card.active {
-        border-color: rgba(96, 165, 250, 0.65);
-        box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.3);
-      }
-
-      .autopilot-card h4,
-      .autopilot-card p {
-        margin: 0;
-      }
-
-      .autopilot-card p {
-        margin-top: 8px;
-        color: var(--muted);
-        line-height: 1.5;
-        font-size: 13px;
+      @media (max-width: 1100px) {
+        .pulse-layout { grid-template-columns: 1fr; }
+        .pulse-sidebar { position: static; max-height: none; }
       }
 
       .cos-grid {
@@ -352,211 +372,197 @@ export function renderDashboardPage(): string {
         grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
         gap: 14px;
       }
-
       .cos-card {
-        border: 1px solid rgba(96, 165, 250, 0.14);
-        border-radius: 16px;
-        padding: 14px;
-        background: linear-gradient(180deg, rgba(30, 41, 59, 0.72), rgba(15, 23, 42, 0.86));
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        background: var(--surface-raised);
+        transition: border-color var(--duration-fast) ease;
+        cursor: pointer;
       }
-
+      .cos-card:hover { border-color: var(--accent); }
       .cos-card h3 {
         margin: 0 0 8px;
-        font-size: 15px;
+        font-family: var(--font-display);
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--accent);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
       }
-
       .cos-card p {
         margin: 0;
-        color: var(--muted);
+        color: var(--text-secondary);
         font-size: 13px;
         line-height: 1.5;
         white-space: pre-wrap;
+        font-family: var(--font-body);
       }
+      .cos-card strong { color: var(--text); }
 
-      .cos-card strong {
-        color: var(--text);
-      }
-
-      .section-stack {
+      .overview-grid {
         display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
         gap: 12px;
       }
-
-      .detail-panel {
-        min-height: 320px;
+      .metric-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        cursor: pointer;
+        transition: border-color var(--duration-fast) ease;
       }
-
-      .detail-block {
-        display: grid;
-        gap: 12px;
+      .metric-card:hover { border-color: var(--accent); }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
       }
-
-      .detail-section {
-        border: 1px solid rgba(148, 163, 184, 0.14);
-        border-radius: 14px;
-        padding: 12px 14px;
-        background: rgba(15, 23, 42, 0.52);
+      .metric {
+        font-family: var(--font-mono);
+        font-size: 32px;
+        font-weight: 600;
+        margin-bottom: 6px;
+        line-height: 1;
       }
-
-      .detail-section h4 {
-        margin: 0 0 8px;
-        font-size: 13px;
-        color: var(--muted);
+      .metric-label {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-tertiary);
         text-transform: uppercase;
         letter-spacing: 0.04em;
       }
 
-      .detail-pre {
-        margin: 0;
-        white-space: pre-wrap;
-        word-break: break-word;
-        font-size: 13px;
-        line-height: 1.5;
-        color: var(--text);
-      }
-
-      .ghost-button {
-        color: var(--text);
-        background: transparent;
-        border: 1px solid rgba(148, 163, 184, 0.2);
-      }
-
-      .field {
+      /* ── Activity feed ── */
+      .activity-feed {
         display: grid;
-        gap: 8px;
-      }
-
-      .field span {
-        color: var(--muted);
-        font-size: 13px;
-      }
-
-      .feed {
-        display: grid;
-        gap: 12px;
-        max-height: 760px;
-        overflow: auto;
-        padding-right: 4px;
-      }
-
-      .message {
-        border: 1px solid rgba(148, 163, 184, 0.15);
-        border-radius: 16px;
-        padding: 14px;
-        background: rgba(15, 23, 42, 0.72);
-      }
-
-      .message.user {
-        border-color: rgba(96, 165, 250, 0.26);
-        background: rgba(30, 41, 59, 0.95);
-      }
-
-      .message.system {
-        border-color: rgba(251, 191, 36, 0.28);
-      }
-
-      .message-header {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 8px;
-        font-size: 12px;
-        color: var(--muted);
-      }
-
-      .message-body {
-        white-space: pre-wrap;
-        line-height: 1.5;
-        word-break: break-word;
-      }
-
-      .message-meta {
-        margin-top: 10px;
-        color: var(--muted);
-        font-size: 12px;
-      }
-
-      .list {
-        display: grid;
-        gap: 10px;
-      }
-
-      .list-item {
-        border: 1px solid rgba(148, 163, 184, 0.14);
-        border-radius: 14px;
-        padding: 12px 14px;
-        background: rgba(15, 23, 42, 0.62);
-      }
-
-      .list-item-header {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 6px;
-      }
-
-      .list-item-title {
-        font-weight: 600;
-      }
-
-      .list-item-meta {
-        color: var(--muted);
-        font-size: 12px;
-      }
-
-      .list-item-summary {
-        color: var(--muted);
-        font-size: 13px;
-        line-height: 1.45;
-        white-space: pre-wrap;
-      }
-
-      .list-item-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 10px;
-      }
-
-      .status-dot {
-        width: 10px;
-        height: 10px;
-        border-radius: 999px;
-        display: inline-block;
-        background: var(--muted);
-      }
-
-      .status-dot.ok {
-        background: var(--good);
-      }
-
-      .status-dot.warn {
-        background: var(--warn);
-      }
-
-      .status-dot.bad {
-        background: var(--bad);
-      }
-
-      .empty {
-        color: var(--muted);
-        font-size: 13px;
-        padding: 8px 0;
-      }
-
-      .mono {
-        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-      }
-
-      /* Decision timeline */
-      .timeline-list {
-        display: grid;
-        gap: 0;
-        max-height: 520px;
+        gap: 6px;
+        max-height: calc(100vh - var(--rail-height) - 120px);
         overflow-y: auto;
         padding-right: 4px;
       }
+      .activity-item {
+        display: grid;
+        grid-template-columns: 10px 1fr auto;
+        gap: 10px;
+        align-items: center;
+        padding: 8px 10px;
+        border-radius: var(--radius-sm);
+        background: var(--bg-subtle);
+        border: 1px solid var(--border-subtle);
+        cursor: pointer;
+        font-size: 13px;
+        line-height: 1.4;
+        transition: background var(--duration-fast) ease;
+      }
+      .activity-item:hover {
+        background: var(--accent-glow);
+        border-color: var(--border);
+      }
+      .activity-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--text-tertiary);
+      }
+      .activity-dot.accent { background: var(--accent); }
+      .activity-dot.good { background: var(--good); }
+      .activity-dot.warn { background: var(--warn); }
+      .activity-dot.bad { background: var(--bad); }
+      .activity-body {
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .activity-time {
+        color: var(--text-tertiary);
+        font-size: 11px;
+        font-family: var(--font-mono);
+        white-space: nowrap;
+      }
 
+      /* ── Decisions view ── */
+      .decisions-layout {
+        display: grid;
+        grid-template-columns: 300px 1fr 320px;
+        gap: 20px;
+        min-height: calc(100vh - var(--rail-height) - 48px);
+      }
+      .decisions-list {
+        overflow-y: auto;
+        max-height: calc(100vh - var(--rail-height) - 48px);
+      }
+      .decisions-detail { overflow-y: auto; }
+      .decisions-timeline {
+        overflow-y: auto;
+        max-height: calc(100vh - var(--rail-height) - 48px);
+      }
+      @media (max-width: 1100px) {
+        .decisions-layout { grid-template-columns: 1fr; }
+      }
+
+      .proposal-filter {
+        display: flex;
+        gap: 4px;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+      }
+      .proposal-filter button {
+        font-size: 11px;
+        padding: 4px 10px;
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .proposal-filter button.active {
+        background: var(--accent-muted);
+        color: var(--accent);
+      }
+
+      .proposal-item {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+        padding: 12px 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        cursor: pointer;
+        transition: all var(--duration-fast) ease;
+        margin-bottom: 6px;
+      }
+      .proposal-item:hover {
+        background: var(--accent-glow);
+        border-color: var(--border);
+      }
+      .proposal-item.selected {
+        background: var(--accent-muted);
+        border-color: rgba(245, 158, 11, 0.30);
+        border-left: 3px solid var(--accent);
+        padding-left: 11px;
+      }
+      .proposal-item-title {
+        font-weight: 600;
+        font-size: 14px;
+        margin-bottom: 2px;
+      }
+      .proposal-item-meta {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--text-tertiary);
+      }
+      .proposal-item-status { flex-shrink: 0; }
+
+      /* ── Timeline ── */
+      .timeline-list {
+        display: grid;
+        gap: 0;
+        max-height: calc(100vh - var(--rail-height) - 120px);
+        overflow-y: auto;
+        padding-right: 4px;
+      }
       .timeline-item {
         display: grid;
         grid-template-columns: 20px 1fr;
@@ -564,80 +570,69 @@ export function renderDashboardPage(): string {
         cursor: pointer;
         padding: 2px 0;
       }
-
       .timeline-item:hover .timeline-content {
-        background: rgba(96, 165, 250, 0.06);
-        border-radius: 10px;
+        background: var(--accent-glow);
+        border-radius: var(--radius-sm);
       }
-
       .timeline-track {
         display: flex;
         flex-direction: column;
         align-items: center;
       }
-
       .timeline-dot {
         width: 12px;
         height: 12px;
         border-radius: 999px;
         flex-shrink: 0;
-        background: var(--muted);
-        border: 2px solid var(--panel);
-        box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.3);
+        background: var(--text-tertiary);
+        border: 2px solid var(--surface);
+        box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.2);
       }
-
       .timeline-dot.accent {
         background: var(--accent);
-        box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.4);
+        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.3);
       }
-
       .timeline-dot.good {
         background: var(--good);
-        box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.4);
+        box-shadow: 0 0 0 1px var(--good-muted);
       }
-
       .timeline-dot.warn {
         background: var(--warn);
-        box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4);
+        box-shadow: 0 0 0 1px var(--warn-muted);
       }
-
       .timeline-dot.bad {
         background: var(--bad);
-        box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.4);
+        box-shadow: 0 0 0 1px var(--bad-muted);
       }
-
       .timeline-line {
         width: 2px;
         flex: 1;
         min-height: 12px;
-        background: rgba(148, 163, 184, 0.15);
+        background: rgba(148, 163, 184, 0.10);
       }
-
       .timeline-content {
         padding: 4px 8px 12px;
         min-width: 0;
       }
-
       .timeline-header {
         display: flex;
         gap: 8px;
         align-items: center;
         margin-bottom: 2px;
       }
-
       .timeline-kind {
-        font-size: 11px;
+        font-size: 10px;
         font-weight: 600;
+        font-family: var(--font-mono);
         color: var(--accent);
         text-transform: uppercase;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.06em;
       }
-
       .timeline-event {
         font-size: 11px;
-        color: var(--muted);
+        color: var(--text-tertiary);
+        font-family: var(--font-mono);
       }
-
       .timeline-title {
         font-weight: 600;
         font-size: 13px;
@@ -646,230 +641,460 @@ export function renderDashboardPage(): string {
         overflow: hidden;
         text-overflow: ellipsis;
       }
-
       .timeline-detail {
         font-size: 12px;
-        color: var(--muted);
+        color: var(--text-secondary);
         line-height: 1.4;
         display: -webkit-box;
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
-
       .timeline-time {
         font-size: 11px;
-        color: var(--muted);
+        color: var(--text-tertiary);
+        font-family: var(--font-mono);
         margin-top: 2px;
       }
 
-      /* Activity feed */
-      .activity-feed {
+      /* ── Comms view ── */
+      .comms-layout {
+        max-width: 860px;
+        margin: 0 auto;
         display: grid;
-        gap: 6px;
-        max-height: 380px;
+        gap: 20px;
+      }
+      .comms-feed {
+        max-height: calc(100vh - var(--rail-height) - 340px);
         overflow-y: auto;
+      }
+      .quick-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .quick-action {
+        background: var(--accent-glow);
+        color: var(--text);
+        border: 1px solid var(--accent-muted);
+        font-size: 13px;
+      }
+      .quick-action:hover {
+        background: var(--accent-muted);
+        border-color: var(--accent);
+      }
+      .compose { display: grid; gap: 12px; }
+      .compose textarea {
+        width: 100%;
+        min-height: 100px;
+        resize: vertical;
+        font-family: var(--font-body);
+      }
+      .compose-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        justify-content: space-between;
+      }
+      .compose-actions .left,
+      .compose-actions .right {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .feed {
+        display: grid;
+        gap: 10px;
         padding-right: 4px;
       }
-
-      .activity-item {
-        display: grid;
-        grid-template-columns: 10px 1fr auto;
-        gap: 10px;
-        align-items: center;
-        padding: 8px 10px;
-        border-radius: 10px;
-        background: rgba(15, 23, 42, 0.44);
-        border: 1px solid rgba(148, 163, 184, 0.08);
-        cursor: pointer;
-        font-size: 13px;
-        line-height: 1.4;
+      .message {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 14px;
+        background: var(--surface);
       }
-
-      .activity-item:hover {
-        background: rgba(96, 165, 250, 0.08);
-        border-color: rgba(96, 165, 250, 0.15);
+      .message.user {
+        border-color: var(--accent-muted);
+        background: var(--surface-raised);
       }
-
-      .activity-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 999px;
-        background: var(--muted);
+      .message.system {
+        border-color: var(--warn-muted);
       }
-
-      .activity-dot.accent { background: var(--accent); }
-      .activity-dot.good { background: var(--good); }
-      .activity-dot.warn { background: var(--warn); }
-      .activity-dot.bad { background: var(--bad); }
-
-      .activity-body {
-        min-width: 0;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+      .message-header {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 8px;
+        font-size: 12px;
+        color: var(--text-secondary);
+        font-family: var(--font-mono);
       }
-
-      .activity-time {
-        color: var(--muted);
+      .message-body {
+        white-space: pre-wrap;
+        line-height: 1.5;
+        word-break: break-word;
+      }
+      .message-meta {
+        margin-top: 10px;
+        color: var(--text-tertiary);
         font-size: 11px;
-        white-space: nowrap;
+        font-family: var(--font-mono);
       }
 
-      /* Urgency badges */
-      .urgency-badge {
-        display: inline-flex;
-        align-items: center;
-        padding: 1px 7px;
-        border-radius: 999px;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
+      /* ── Ops view ── */
+      .ops-layout {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+      }
+      .ops-column {
+        display: grid;
+        gap: 20px;
+        align-content: start;
+      }
+      @media (max-width: 900px) {
+        .ops-layout { grid-template-columns: 1fr; }
+      }
+
+      .autopilot-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 12px;
+      }
+      .autopilot-card {
+        padding: 14px;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg-subtle);
+      }
+      .autopilot-card.active {
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent-muted);
+      }
+      .autopilot-card h4, .autopilot-card p { margin: 0; }
+      .autopilot-card h4 { font-family: var(--font-display); font-size: 14px; font-weight: 700; }
+      .autopilot-card p {
+        margin-top: 8px;
+        color: var(--text-secondary);
+        line-height: 1.5;
+        font-size: 13px;
+      }
+
+      /* ── System view ── */
+      .system-layout {
+        max-width: 960px;
+        display: grid;
+        gap: 20px;
+      }
+      .system-controls-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      @media (max-width: 700px) {
+        .system-controls-grid { grid-template-columns: 1fr; }
+      }
+
+      .controls-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 14px;
+      }
+
+      /* ── Shared list/detail styles ── */
+      .list { display: grid; gap: 10px; }
+      .list-item {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px 14px;
+        background: var(--bg-subtle);
+      }
+      .list-item-header {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 6px;
+      }
+      .list-item-title {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .list-item-meta {
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-family: var(--font-mono);
+      }
+      .list-item-summary {
+        color: var(--text-secondary);
+        font-size: 13px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+      }
+      .list-item-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .section-stack { display: grid; gap: 12px; }
+      .detail-panel { min-height: 280px; }
+      .detail-block { display: grid; gap: 12px; }
+      .detail-section {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px 14px;
+        background: var(--bg-subtle);
+      }
+      .detail-section h4 {
+        margin: 0 0 8px;
+        font-size: 11px;
+        font-family: var(--font-mono);
+        color: var(--text-tertiary);
         text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .detail-pre {
+        margin: 0;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--text);
+        font-family: var(--font-mono);
+      }
+      .ghost-button {
+        color: var(--text);
+        background: transparent;
+        border: 1px solid var(--border);
+      }
+
+      .field { display: grid; gap: 8px; }
+      .field span {
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      /* ── Status dot ── */
+      .status-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        display: inline-block;
+        background: var(--text-tertiary);
+      }
+      .status-dot.ok {
+        background: var(--good);
+        box-shadow: 0 0 0 3px var(--good-muted);
+      }
+      .status-dot.warn {
+        background: var(--warn);
+        box-shadow: 0 0 0 3px var(--warn-muted);
+      }
+      .status-dot.bad {
+        background: var(--bad);
+        box-shadow: 0 0 0 3px var(--bad-muted);
+      }
+      .status-dot.active {
+        animation: pulse 2s ease-in-out infinite;
+      }
+      @keyframes pulse {
+        0%, 100% { box-shadow: 0 0 0 3px var(--accent-muted); }
+        50% { box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.08); }
+      }
+
+      /* ── Urgency badges ── */
+      .urgency-badge {
+        font-family: var(--font-mono);
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 2px 6px;
+        border-radius: 4px;
         vertical-align: middle;
         margin-left: 6px;
+        display: inline-flex;
+        align-items: center;
       }
-
       .urgency-high {
-        background: rgba(239, 68, 68, 0.18);
+        background: var(--bad-muted);
         color: var(--bad);
+        border: 1px solid rgba(239, 68, 68, 0.20);
       }
-
       .urgency-medium {
-        background: rgba(251, 191, 36, 0.15);
+        background: var(--warn-muted);
         color: var(--warn);
+        border: 1px solid rgba(245, 158, 11, 0.20);
       }
-
       .urgency-low {
-        background: rgba(52, 211, 153, 0.12);
+        background: var(--good-muted);
         color: var(--good);
+        border: 1px solid rgba(20, 184, 166, 0.15);
       }
-
       .outcome-line {
         margin-top: 6px;
         padding: 5px 9px;
-        border-radius: 8px;
+        border-radius: var(--radius-sm);
         font-size: 12px;
         line-height: 1.35;
+        font-family: var(--font-mono);
       }
-
-      .outcome-line.success {
-        background: rgba(52, 211, 153, 0.08);
-        color: var(--good);
-      }
-
-      .outcome-line.failure {
-        background: rgba(239, 68, 68, 0.08);
-        color: var(--bad);
-      }
-
+      .outcome-line.success { background: var(--good-muted); color: var(--good); }
+      .outcome-line.failure { background: var(--bad-muted); color: var(--bad); }
       .source-workflow {
         font-size: 11px;
-        color: var(--muted);
+        color: var(--text-tertiary);
+        font-family: var(--font-mono);
         margin-top: 4px;
       }
 
-      @media (max-width: 1180px) {
-        .layout {
-          grid-template-columns: 1fr;
-        }
+      .empty {
+        color: var(--text-tertiary);
+        font-size: 13px;
+        padding: 8px 0;
       }
+      .mono { font-family: var(--font-mono); }
+
+      /* scrollbar */
+      ::-webkit-scrollbar { width: 6px; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.15); border-radius: 3px; }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(148,163,184,0.25); }
     </style>
   </head>
   <body>
-    <div class="shell">
-      <section class="hero">
-        <div class="hero-copy">
-          <h1>Max Dashboard</h1>
-          <p>
-            A live control tower for the chief-of-staff daemon. Inspect the system, steer workflows,
-            review proposals, and talk to Max from the browser.
-          </p>
+
+    <!-- ── RAIL ── -->
+    <nav class="rail">
+      <div class="rail-left">
+        <a class="rail-brand" data-view="pulse">\u25C6 MAX</a>
+        <span class="rail-view-title" id="view-title">PULSE</span>
+      </div>
+      <div class="rail-center">
+        <button class="rail-tab active" data-view="pulse">Pulse</button>
+        <button class="rail-tab" data-view="decisions">Decisions <span class="rail-badge" id="decisions-badge"></span></button>
+        <button class="rail-tab" data-view="comms">Comms</button>
+        <button class="rail-tab" data-view="ops">Ops</button>
+        <button class="rail-tab" data-view="system">System</button>
+      </div>
+      <div class="rail-right">
+        <span class="rail-status">
+          <span class="status-dot" id="connection-dot"></span>
+          <span id="connection-label">Ready</span>
+        </span>
+        <span class="rail-status">
+          <span class="rail-status-label">model</span>
+          <span id="model-label">gpt-4.1</span>
+        </span>
+        <span class="rail-status">
+          <span class="rail-status-label">router</span>
+          <span id="router-label">auto</span>
+        </span>
+        <button class="rail-icon" id="token-toggle" title="API token">\uD83D\uDD11</button>
+      </div>
+    </nav>
+
+    <!-- ── TOKEN DRAWER ── -->
+    <div class="token-drawer" id="token-drawer" style="display:none">
+      <input id="token-input" type="password" placeholder="Paste ~/.max/api-token" style="flex:1" />
+      <button id="save-token">Save</button>
+      <button id="clear-token" class="ghost">Clear</button>
+    </div>
+
+    <!-- ── VIEW CONTAINER ── -->
+    <div class="view-container">
+
+      <!-- ═══ PULSE ═══ -->
+      <section class="view" data-view="pulse">
+        <div class="pulse-layout">
+          <div class="pulse-main">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2>Chief of staff command center</h2>
+                  <p>See what matters now, what needs a decision, and where follow-through may slip.</p>
+                </div>
+                <button id="refresh-dashboard" type="button" class="secondary">Refresh</button>
+              </div>
+              <div id="cos-grid" class="cos-grid" style="margin-bottom: 14px"></div>
+              <div id="overview-grid" class="overview-grid"></div>
+            </div>
+          </div>
+          <div class="pulse-sidebar">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Activity feed</h3>
+                  <p>Live stream of what Max is doing right now.</p>
+                </div>
+              </div>
+              <div id="activity-feed" class="activity-feed">
+                <div class="empty">Loading activity...</div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <section class="token-panel">
-        <label for="token-input">API token</label>
-        <input id="token-input" type="password" placeholder="Paste ~/.max/api-token" style="flex: 1 1 320px" />
-        <button id="save-token" type="button">Save token</button>
-        <button id="clear-token" type="button" class="secondary">Clear</button>
-        <div class="help">The dashboard page is public on localhost, but data and controls use the same Max bearer token stored in <span class="mono">~/.max/api-token</span>.</div>
-      </section>
-
-      <section class="status-bar">
-        <div class="pill"><span id="connection-dot" class="status-dot"></span><strong id="connection-label">Disconnected</strong></div>
-        <div class="pill">Daemon <strong id="daemon-label">Unknown</strong></div>
-        <div class="pill">Model <strong id="model-label">Unknown</strong></div>
-        <div class="pill">Router <strong id="router-label">Unknown</strong></div>
-        <div class="pill">Last refresh <strong id="refresh-label">Never</strong></div>
-      </section>
-
-      <main class="layout">
-        <div class="column">
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h2>Chief of staff command center</h2>
-                <p>See what matters now, what needs a decision, and where follow-through may slip.</p>
-              </div>
-              <button id="refresh-dashboard" type="button" class="secondary">Refresh</button>
-            </div>
-            <div id="cos-grid" class="cos-grid" style="margin-bottom: 14px"></div>
-            <div id="overview-grid" class="overview-grid"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h2>Decision timeline</h2>
-                <p>Causal chain: event → proposal → decision → outcome.</p>
-              </div>
-            </div>
-            <div id="timeline-list" class="timeline-list">
-              <div class="empty">Loading timeline...</div>
-            </div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h2>Autopilot</h2>
-                <p>Choose how much of the chief-of-staff operating rhythm Max should carry for you.</p>
-              </div>
-            </div>
-            <div id="autopilot-summary" class="list-item-meta" style="margin-bottom: 14px">Loading autopilot posture...</div>
-            <div id="autopilot-modes" class="autopilot-grid"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h2>System controls</h2>
-                <p>Steer the daemon without leaving the browser.</p>
-              </div>
-              <button id="reconnect-stream" type="button" class="secondary">Reconnect stream</button>
-            </div>
-            <div class="controls-grid">
-              <label class="field">
-                <span>Copilot model</span>
-                <select id="model-select">
-                  <option value="">Loading models...</option>
-                </select>
-              </label>
-              <div class="field">
-                <span>Auto-routing</span>
-                <div id="router-summary" class="list-item-meta">Loading router status...</div>
-                <div class="list-item-actions">
-                  <button id="toggle-router" type="button" class="secondary">Toggle auto-routing</button>
+      <!-- ═══ DECISIONS ═══ -->
+      <section class="view" data-view="decisions" style="display:none">
+        <div class="decisions-layout">
+          <div class="decisions-list">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Proposals</h3>
                 </div>
               </div>
+              <div class="proposal-filter" id="proposal-filter">
+                <button class="secondary active" data-filter="all">All</button>
+                <button class="secondary" data-filter="pending">Pending</button>
+                <button class="secondary" data-filter="approved">Approved</button>
+                <button class="secondary" data-filter="rejected">Rejected</button>
+                <button class="secondary" data-filter="failed">Failed</button>
+              </div>
+              <div id="proposals-list" class="list"></div>
             </div>
-            <div class="list-item-actions" style="margin-top: 14px">
-              <button id="apply-model" type="button">Apply model</button>
+          </div>
+          <div class="decisions-detail">
+            <div class="panel detail-panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Detail</h3>
+                  <p>Inspect a proposal or workflow run before deciding or debugging.</p>
+                </div>
+                <button id="clear-detail" type="button" class="secondary">Clear</button>
+              </div>
+              <div id="detail-panel" class="section-stack">
+                <div class="empty">Select a proposal or workflow run to inspect the full context.</div>
+              </div>
             </div>
-          </section>
+          </div>
+          <div class="decisions-timeline">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Decision timeline</h3>
+                  <p>Causal chain: event \u2192 proposal \u2192 decision \u2192 outcome.</p>
+                </div>
+              </div>
+              <div id="timeline-list" class="timeline-list">
+                <div class="empty">Loading timeline...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
-          <section class="panel">
+      <!-- ═══ COMMS ═══ -->
+      <section class="view" data-view="comms" style="display:none">
+        <div class="comms-layout">
+          <div class="panel">
             <div class="panel-header">
               <div>
                 <h2>Talk to Max</h2>
@@ -889,79 +1114,113 @@ export function renderDashboardPage(): string {
                 </div>
               </div>
             </div>
-            <div id="chat-feed" class="feed" style="margin-top: 16px"></div>
-          </section>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <div><h3>Conversation</h3></div>
+            </div>
+            <div id="chat-feed" class="feed comms-feed"></div>
+          </div>
         </div>
+      </section>
 
-        <div class="column">
-          <section class="panel">
+      <!-- ═══ OPS ═══ -->
+      <section class="view" data-view="ops" style="display:none">
+        <div class="ops-layout">
+          <div class="ops-column">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2>Scheduled workflows</h2>
+                  <p>Enable, disable, and inspect recurring routines.</p>
+                </div>
+              </div>
+              <div id="workflows-list" class="list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2>Autopilot</h2>
+                  <p>Choose how much of the chief-of-staff operating rhythm Max should carry for you.</p>
+                </div>
+              </div>
+              <div id="autopilot-summary" class="list-item-meta" style="margin-bottom: 14px">Loading autopilot posture...</div>
+              <div id="autopilot-modes" class="autopilot-grid"></div>
+            </div>
+          </div>
+          <div class="ops-column">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2>Recent runs</h2>
+                  <p>See what the daemon just did.</p>
+                </div>
+              </div>
+              <div id="runs-list" class="list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2>Active workers</h2>
+                  <p>Running daemon sessions.</p>
+                </div>
+              </div>
+              <div id="sessions-list" class="list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ SYSTEM ═══ -->
+      <section class="view" data-view="system" style="display:none">
+        <div class="system-layout">
+          <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Activity feed</h3>
-                <p>Live stream of what Max is doing right now.</p>
+                <h2>System controls</h2>
+                <p>Steer the daemon without leaving the browser.</p>
+              </div>
+              <button id="reconnect-stream" type="button" class="secondary">Reconnect stream</button>
+            </div>
+            <div class="system-controls-grid">
+              <label class="field">
+                <span>Copilot model</span>
+                <select id="model-select">
+                  <option value="">Loading models...</option>
+                </select>
+                <button id="apply-model" type="button">Apply model</button>
+              </label>
+              <div class="field">
+                <span>Auto-routing</span>
+                <div id="router-summary" class="list-item-meta">Loading router status...</div>
+                <div class="list-item-actions">
+                  <button id="toggle-router" type="button" class="secondary">Toggle auto-routing</button>
+                </div>
               </div>
             </div>
-            <div id="activity-feed" class="activity-feed">
-              <div class="empty">Loading activity...</div>
-            </div>
-          </section>
-
-          <section class="panel">
+          </div>
+          <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Scheduled workflows</h3>
-                <p>Enable, disable, and inspect recurring routines.</p>
-              </div>
-            </div>
-            <div id="workflows-list" class="list"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h3>Automation proposals</h3>
-                <p>Approve, reject, and monitor staged actions.</p>
-              </div>
-            </div>
-            <div id="proposals-list" class="list"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h3>Workers and runs</h3>
-                <p>See what the daemon is doing and what it just did.</p>
-              </div>
-            </div>
-            <div id="sessions-list" class="list"></div>
-            <div style="height: 12px"></div>
-            <div id="runs-list" class="list"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h3>Capabilities</h3>
+                <h2>Capabilities</h2>
                 <p>Loaded tools, MCP servers, and skills.</p>
               </div>
             </div>
             <div id="capabilities-list" class="list"></div>
-          </section>
-
-          <section class="panel detail-panel">
+          </div>
+          <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Selected detail</h3>
-                <p>Inspect a proposal or workflow run before deciding or debugging.</p>
+                <h3>Connection</h3>
               </div>
-              <button id="clear-detail" type="button" class="secondary">Clear</button>
             </div>
-            <div id="detail-panel" class="section-stack">
-              <div class="empty">Select a proposal or workflow run to inspect the full context.</div>
+            <div class="list-item-meta" style="margin-bottom:8px">
+              Stream: <span id="system-stream-status">unknown</span> &nbsp;|&nbsp; Last refresh: <span id="refresh-label">Never</span>
             </div>
-          </section>
+          </div>
         </div>
-      </main>
+      </section>
+
     </div>
 
     <script>
@@ -976,7 +1235,10 @@ export function renderDashboardPage(): string {
           modelOptions: [],
           lastSnapshot: null,
           selectedDetail: null,
-          timelineEvents: []
+          timelineEvents: [],
+          currentView: 'pulse',
+          selectedProposalId: null,
+          proposalFilter: 'all'
         };
 
         function $(id) {
@@ -1006,6 +1268,8 @@ export function renderDashboardPage(): string {
         function updateConnectionState(kind, label) {
           $('connection-dot').className = 'status-dot ' + kind;
           $('connection-label').textContent = label;
+          var ss = $('system-stream-status');
+          if (ss) ss.textContent = label;
         }
 
         function authHeaders() {
@@ -1037,6 +1301,31 @@ export function renderDashboardPage(): string {
           return response.json();
         }
 
+        /* ── View switching ── */
+        function switchView(viewName) {
+          if (viewName === state.currentView) return;
+          var views = document.querySelectorAll('.view');
+          for (var i = 0; i < views.length; i++) {
+            views[i].style.display = 'none';
+            views[i].style.animation = 'none';
+          }
+          var target = document.querySelector('.view[data-view="' + viewName + '"]');
+          if (target) {
+            target.style.display = '';
+            target.style.animation = 'viewEnter var(--duration-slow) var(--ease-out) both';
+          }
+          var tabs = document.querySelectorAll('.rail-tab');
+          for (var j = 0; j < tabs.length; j++) {
+            tabs[j].className = tabs[j].getAttribute('data-view') === viewName
+              ? 'rail-tab active'
+              : 'rail-tab';
+          }
+          var titles = { pulse: 'PULSE', decisions: 'DECISIONS', comms: 'COMMS', ops: 'OPS', system: 'SYSTEM' };
+          $('view-title').textContent = titles[viewName] || viewName.toUpperCase();
+          state.currentView = viewName;
+        }
+
+        /* ── Chat ── */
         function appendMessage(role, title, body, meta) {
           var item = document.createElement('div');
           item.className = 'message ' + role;
@@ -1074,6 +1363,7 @@ export function renderDashboardPage(): string {
           $('refresh-label').textContent = new Date().toLocaleTimeString();
         }
 
+        /* ── Snapshot & helpers ── */
         function createSnapshot(data) {
           var proposals = Array.isArray(data.proposals) ? data.proposals : [];
           var runs = Array.isArray(data.runs) ? data.runs : [];
@@ -1113,9 +1403,10 @@ export function renderDashboardPage(): string {
         function summarizeProposal(proposal) {
           var title = proposal.title || ('Proposal #' + proposal.id);
           var summary = proposal.summary || '';
-          return title + (summary ? ' — ' + summary : '');
+          return title + (summary ? ' \\u2014 ' + summary : '');
         }
 
+        /* ── Render: Pulse ── */
         function renderChiefOfStaffView(data) {
           var proposals = Array.isArray(data.proposals) ? data.proposals : [];
           var runs = Array.isArray(data.runs) ? data.runs : [];
@@ -1164,26 +1455,26 @@ export function renderDashboardPage(): string {
             {
               title: 'Decision queue',
               body: decisionQueue.length > 0
-                ? decisionQueue.map(function (proposal) { return '• ' + summarizeProposal(proposal); }).join('\\n')
+                ? decisionQueue.map(function (proposal) { return '\\u2022 ' + summarizeProposal(proposal); }).join('\\n')
                 : 'No pending decisions are waiting in the proposal queue.'
             },
             {
               title: 'Follow-through at risk',
               body: followThrough.length > 0
-                ? followThrough.map(function (proposal) { return '• ' + summarizeProposal(proposal); }).join('\\n')
+                ? followThrough.map(function (proposal) { return '\\u2022 ' + summarizeProposal(proposal); }).join('\\n')
                 : 'No task-shaped follow-through items are currently stacked up.'
             },
             {
               title: 'Communication pressure',
               body: communication.length > 0
-                ? communication.map(function (proposal) { return '• ' + summarizeProposal(proposal); }).join('\\n')
+                ? communication.map(function (proposal) { return '\\u2022 ' + summarizeProposal(proposal); }).join('\\n')
                 : 'No explicit communication proposals are waiting right now.'
             },
             {
               title: 'Operating rhythm',
               body: enabledWorkflows.length > 0
                 ? enabledWorkflows.slice(0, 4).map(function (workflow) {
-                    return '• ' + workflow.slug + (workflow.nextRunAt ? ' → ' + formatDate(workflow.nextRunAt) : '');
+                    return '\\u2022 ' + workflow.slug + (workflow.nextRunAt ? ' \\u2192 ' + formatDate(workflow.nextRunAt) : '');
                   }).join('\\n')
                 : 'No recurring workflows are enabled.'
             }
@@ -1216,6 +1507,7 @@ export function renderDashboardPage(): string {
           }).join('');
         }
 
+        /* ── Render: Ops ── */
         function renderWorkflows(workflows) {
           if (!Array.isArray(workflows) || workflows.length === 0) {
             $('workflows-list').innerHTML = '<div class="empty">No scheduled workflows found.</div>';
@@ -1246,13 +1538,29 @@ export function renderDashboardPage(): string {
           }).join('');
         }
 
+        /* ── Render: Decisions ── */
         function renderProposals(proposals) {
           if (!Array.isArray(proposals) || proposals.length === 0) {
             $('proposals-list').innerHTML = '<div class="empty">No recent automation proposals.</div>';
             return;
           }
 
-          $('proposals-list').innerHTML = proposals.map(function (proposal) {
+          var filtered = proposals;
+          if (state.proposalFilter !== 'all') {
+            filtered = proposals.filter(function (p) { return p.status === state.proposalFilter; });
+          }
+          filtered.sort(function (a, b) {
+            if (a.status === 'pending' && b.status !== 'pending') return -1;
+            if (a.status !== 'pending' && b.status === 'pending') return 1;
+            return 0;
+          });
+
+          if (filtered.length === 0) {
+            $('proposals-list').innerHTML = '<div class="empty">No proposals match this filter.</div>';
+            return;
+          }
+
+          $('proposals-list').innerHTML = filtered.map(function (proposal) {
             var canDecide = proposal.status === 'pending';
             var urgency = proposalUrgency(proposal);
             var urgencyBadge = urgency
@@ -1267,8 +1575,9 @@ export function renderDashboardPage(): string {
             } else if (proposal.status === 'failed' && proposal.resultNote) {
               outcomeLine = '<div class="outcome-line failure">' + escapeHtml(proposal.resultNote) + '</div>';
             }
+            var isSelected = state.selectedProposalId === String(proposal.id);
             return '' +
-              '<div class="list-item">' +
+              '<div class="list-item' + (isSelected ? ' selected' : '') + '" style="cursor:pointer" data-action="proposal-detail" data-id="' + escapeHtml(String(proposal.id)) + '">' +
                 '<div class="list-item-header">' +
                   '<div><div class="list-item-title">' + escapeHtml(proposal.title || ('Proposal #' + proposal.id)) + urgencyBadge + '</div>' +
                   '<div class="list-item-meta">' + escapeHtml((proposal.kind || 'unknown') + ' / ' + (proposal.action || 'action')) + '</div></div>' +
@@ -1279,7 +1588,6 @@ export function renderDashboardPage(): string {
                 '<div class="list-item-meta" style="margin-top: 8px">Created: ' + escapeHtml(formatDate(proposal.createdAt || proposal.created_at)) + '</div>' +
                 outcomeLine +
                 '<div class="list-item-actions">' +
-                  '<button type="button" class="ghost-button" data-action="proposal-detail" data-id="' + escapeHtml(String(proposal.id)) + '">View details</button>' +
                   (canDecide
                     ? '<button type="button" class="good" data-action="proposal-decision" data-id="' + escapeHtml(String(proposal.id)) + '" data-decision="approved">Approve</button>' +
                       '<button type="button" class="bad" data-action="proposal-decision" data-id="' + escapeHtml(String(proposal.id)) + '" data-decision="rejected">Reject</button>'
@@ -1363,7 +1671,7 @@ export function renderDashboardPage(): string {
             : 'Started: ' + formatDate(detail.data.startedAt || detail.data.createdAt);
           var entitiesBlock = detail.kind === 'proposal' && Array.isArray(detail.data.entities) && detail.data.entities.length > 0
             ? '<div class="detail-section"><h4>Linked entities</h4><pre class="detail-pre">' + escapeHtml(detail.data.entities.map(function (entity) {
-                return '• ' + (entity.entityType || 'entity') + ' / ' + (entity.sourceSystem || 'unknown') + ' / ' + (entity.canonicalId || entity.entityId || 'unknown');
+                return '\\u2022 ' + (entity.entityType || 'entity') + ' / ' + (entity.sourceSystem || 'unknown') + ' / ' + (entity.canonicalId || entity.entityId || 'unknown');
               }).join('\\n')) + '</pre></div>'
             : '';
           var payloadBlock = detail.kind === 'proposal' && detail.data.payload_json
@@ -1371,7 +1679,7 @@ export function renderDashboardPage(): string {
             : '';
           var traceList = Array.isArray(detail.data.traces) && detail.data.traces.length > 0
             ? detail.data.traces.map(function (trace) {
-                return '• [' + formatDate(trace.created_at || trace.createdAt) + '] ' + (trace.eventKind || 'event') + ' — ' + (trace.message || '');
+                return '\\u2022 [' + formatDate(trace.created_at || trace.createdAt) + '] ' + (trace.eventKind || 'event') + ' \\u2014 ' + (trace.message || '');
               }).join('\\n')
             : 'No execution traces recorded.';
           var actionButtons = detail.kind === 'proposal' && detail.data.status === 'pending'
@@ -1395,6 +1703,7 @@ export function renderDashboardPage(): string {
             '</div>';
         }
 
+        /* ── Timeline helpers ── */
         function relativeTime(value) {
           if (!value) return '';
           var date = new Date(value);
@@ -1452,7 +1761,7 @@ export function renderDashboardPage(): string {
             if (Array.isArray(ev.entities) && ev.entities.length > 0) {
               entityChips = '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">' +
                 ev.entities.map(function (ent) {
-                  return '<span style="font-size:10px;padding:1px 6px;border-radius:6px;background:rgba(96,165,250,0.1);border:1px solid rgba(96,165,250,0.18);color:var(--muted)">' +
+                  return '<span style="font-size:10px;padding:1px 6px;border-radius:4px;background:var(--accent-glow);border:1px solid var(--border);color:var(--text-secondary);font-family:var(--font-mono)">' +
                     escapeHtml((ent.entityType || '').toUpperCase()) + ' ' + escapeHtml(ent.title || ent.sourceSystem || '') +
                   '</span>';
                 }).join('') +
@@ -1496,8 +1805,10 @@ export function renderDashboardPage(): string {
           }).join('');
         }
 
+        /* ── API actions ── */
         async function loadProposalDetail(id) {
           try {
+            state.selectedProposalId = String(id);
             var data = await apiFetch('/proposals/' + encodeURIComponent(id));
             renderDetail({ kind: 'proposal', id: String(id), data: data });
           } catch (err) {
@@ -1558,9 +1869,9 @@ export function renderDashboardPage(): string {
           }).join('');
         }
 
+        /* ── Refresh ── */
         async function refreshDashboard() {
           if (!state.token) {
-            $('daemon-label').textContent = 'Token required';
             $('model-label').textContent = 'Token required';
             $('router-label').textContent = 'Token required';
             $('model-select').innerHTML = '<option value="">Token required</option>';
@@ -1583,9 +1894,13 @@ export function renderDashboardPage(): string {
             var data = results[0];
             var modelData = results[1];
             var timelineData = results[2];
-            $('daemon-label').textContent = data.status && data.status.status ? data.status.status : 'unknown';
             $('model-label').textContent = data.model && data.model.model ? data.model.model : 'unknown';
             $('router-label').textContent = data.auto ? (data.auto.enabled ? 'Auto-routing on' : 'Auto-routing off') : 'unknown';
+
+            /* Update decisions badge */
+            var pendingCount = (Array.isArray(data.proposals) ? data.proposals : []).filter(function (p) { return p.status === 'pending'; }).length;
+            $('decisions-badge').textContent = pendingCount > 0 ? String(pendingCount) : '';
+
             renderChiefOfStaffView(data);
             renderOverview(data);
             renderAutopilot(data.autopilot);
@@ -1613,6 +1928,7 @@ export function renderDashboardPage(): string {
           }
         }
 
+        /* ── Stream ── */
         function connectStream() {
           if (!state.token) {
             updateConnectionState('warn', 'Token required');
@@ -1671,6 +1987,7 @@ export function renderDashboardPage(): string {
           };
         }
 
+        /* ── User actions ── */
         async function sendPrompt() {
           var prompt = $('prompt-input').value.trim();
           if (!prompt) {
@@ -1801,16 +2118,28 @@ export function renderDashboardPage(): string {
           }
         }
 
+        /* ── Event binding ── */
         function bindEvents() {
+          /* Token drawer toggle */
+          $('token-toggle').addEventListener('click', function () {
+            var drawer = $('token-drawer');
+            if (drawer.style.display === 'none') {
+              drawer.style.display = '';
+              drawer.style.animation = 'drawerSlide var(--duration) var(--ease-out) both';
+            } else {
+              drawer.style.display = 'none';
+            }
+          });
+
           $('save-token').addEventListener('click', function () {
             state.token = $('token-input').value.trim();
             if (state.token) {
               localStorage.setItem(TOKEN_KEY, state.token);
-              $('save-token').textContent = 'Saved ✓';
-              setTimeout(function () { $('save-token').textContent = 'Save token'; }, 2000);
+              $('save-token').textContent = 'Saved \\u2713';
+              setTimeout(function () { $('save-token').textContent = 'Save'; }, 2000);
             } else {
               $('save-token').textContent = 'Empty!';
-              setTimeout(function () { $('save-token').textContent = 'Save token'; }, 2000);
+              setTimeout(function () { $('save-token').textContent = 'Save'; }, 2000);
               return;
             }
             connectStream();
@@ -1827,6 +2156,29 @@ export function renderDashboardPage(): string {
               state.eventSource = null;
             }
             updateConnectionState('warn', 'Token required');
+            refreshDashboard();
+          });
+
+          /* Rail navigation */
+          document.querySelector('.rail-center').addEventListener('click', function (e) {
+            var tab = e.target.closest ? e.target.closest('.rail-tab') : null;
+            if (!tab && e.target.classList && e.target.classList.contains('rail-tab')) tab = e.target;
+            if (tab) switchView(tab.getAttribute('data-view'));
+          });
+
+          document.querySelector('.rail-brand').addEventListener('click', function () {
+            switchView('pulse');
+          });
+
+          /* Proposal filter */
+          $('proposal-filter').addEventListener('click', function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLElement) || !target.dataset.filter) return;
+            state.proposalFilter = target.dataset.filter;
+            var btns = $('proposal-filter').querySelectorAll('button');
+            for (var i = 0; i < btns.length; i++) {
+              btns[i].className = btns[i].dataset.filter === state.proposalFilter ? 'secondary active' : 'secondary';
+            }
             refreshDashboard();
           });
 
@@ -1862,6 +2214,7 @@ export function renderDashboardPage(): string {
             button.addEventListener('click', function () {
               $('prompt-input').value = button.getAttribute('data-prompt') || '';
               $('prompt-input').focus();
+              switchView('comms');
             });
           });
 
@@ -1876,6 +2229,12 @@ export function renderDashboardPage(): string {
             }
             if (target.dataset.action === 'proposal-detail') {
               loadProposalDetail(target.dataset.id);
+              return;
+            }
+            /* Click on list-item to select */
+            var item = target.closest ? target.closest('.list-item') : null;
+            if (item && item.dataset.action === 'proposal-detail') {
+              loadProposalDetail(item.dataset.id);
             }
           });
 
@@ -1915,6 +2274,7 @@ export function renderDashboardPage(): string {
 
           $('clear-detail').addEventListener('click', function () {
             state.selectedDetail = null;
+            state.selectedProposalId = null;
             renderDetailPlaceholder('Select a proposal or workflow run to inspect the full context.');
           });
 
@@ -1943,6 +2303,7 @@ export function renderDashboardPage(): string {
           });
         }
 
+        /* ── Init ── */
         $('token-input').value = state.token;
         bindEvents();
         connectStream();

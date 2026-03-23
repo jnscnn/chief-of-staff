@@ -68,3 +68,45 @@ test("dashboard proposal cards include urgency badges and outcome indicators", (
   assert.match(page, /outcome-line/);
   assert.match(page, /sourceWorkflow/);
 });
+
+test("dashboard page renders the multi-view navigation rail", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /class="rail"/);
+  assert.match(page, /rail-brand/);
+  assert.match(page, /rail-view-title/);
+  assert.match(page, /id="view-title"/);
+  assert.match(page, /rail-tab.*data-view="pulse"/);
+  assert.match(page, /rail-tab.*data-view="decisions"/);
+  assert.match(page, /rail-tab.*data-view="comms"/);
+  assert.match(page, /rail-tab.*data-view="ops"/);
+  assert.match(page, /rail-tab.*data-view="system"/);
+  assert.match(page, /id="decisions-badge"/);
+});
+
+test("dashboard page contains five view sections", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /class="view" data-view="pulse"/);
+  assert.match(page, /class="view" data-view="decisions"/);
+  assert.match(page, /class="view" data-view="comms"/);
+  assert.match(page, /class="view" data-view="ops"/);
+  assert.match(page, /class="view" data-view="system"/);
+});
+
+test("dashboard page includes view switching and token drawer logic", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /function switchView/);
+  assert.match(page, /id="token-drawer"/);
+  assert.match(page, /id="token-toggle"/);
+  assert.match(page, /currentView/);
+  assert.match(page, /proposalFilter/);
+});
+
+test("dashboard page uses operations console typography", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /Syne/);
+  assert.match(page, /Outfit/);
+  assert.match(page, /Azeret Mono/);
+  assert.match(page, /--font-display/);
+  assert.match(page, /--font-body/);
+  assert.match(page, /--font-mono/);
+});
