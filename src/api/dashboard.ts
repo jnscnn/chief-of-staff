@@ -1364,7 +1364,7 @@ export function renderDashboardPage(): string {
           var entitiesBlock = detail.kind === 'proposal' && Array.isArray(detail.data.entities) && detail.data.entities.length > 0
             ? '<div class="detail-section"><h4>Linked entities</h4><pre class="detail-pre">' + escapeHtml(detail.data.entities.map(function (entity) {
                 return '• ' + (entity.entityType || 'entity') + ' / ' + (entity.sourceSystem || 'unknown') + ' / ' + (entity.canonicalId || entity.entityId || 'unknown');
-              }).join('\n')) + '</pre></div>'
+              }).join('\\n')) + '</pre></div>'
             : '';
           var payloadBlock = detail.kind === 'proposal' && detail.data.payload_json
             ? '<div class="detail-section"><h4>Payload</h4><pre class="detail-pre">' + escapeHtml(detail.data.payload_json) + '</pre></div>'
@@ -1372,7 +1372,7 @@ export function renderDashboardPage(): string {
           var traceList = Array.isArray(detail.data.traces) && detail.data.traces.length > 0
             ? detail.data.traces.map(function (trace) {
                 return '• [' + formatDate(trace.created_at || trace.createdAt) + '] ' + (trace.eventKind || 'event') + ' — ' + (trace.message || '');
-              }).join('\n')
+              }).join('\\n')
             : 'No execution traces recorded.';
           var actionButtons = detail.kind === 'proposal' && detail.data.status === 'pending'
             ? '<button type="button" class="good" data-action="detail-decision" data-id="' + escapeHtml(String(detail.data.id)) + '" data-decision="approved">Approve from detail</button>' +
@@ -1578,7 +1578,8 @@ export function renderDashboardPage(): string {
           }
 
           try {
-            var results = await Promise.all([apiFetch('/dashboard/bootstrap'), apiFetch('/models'), apiFetch('/dashboard/timeline')]);
+            var timelinePromise = apiFetch('/dashboard/timeline').catch(function () { return null; });
+            var results = await Promise.all([apiFetch('/dashboard/bootstrap'), apiFetch('/models'), timelinePromise]);
             var data = results[0];
             var modelData = results[1];
             var timelineData = results[2];
@@ -1805,6 +1806,12 @@ export function renderDashboardPage(): string {
             state.token = $('token-input').value.trim();
             if (state.token) {
               localStorage.setItem(TOKEN_KEY, state.token);
+              $('save-token').textContent = 'Saved ✓';
+              setTimeout(function () { $('save-token').textContent = 'Save token'; }, 2000);
+            } else {
+              $('save-token').textContent = 'Empty!';
+              setTimeout(function () { $('save-token').textContent = 'Save token'; }, 2000);
+              return;
             }
             connectStream();
             refreshDashboard();
