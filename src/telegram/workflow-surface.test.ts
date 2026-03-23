@@ -209,18 +209,195 @@ test("parseCommandCallbackData returns null for invalid data", () => {
   assert.equal(commandPalette.parseCommandCallbackData("cmd:a:b"), null);
 });
 
-// --- Status card ---
+// --- Batch 1: Workflow rerun callback parsing ---
+
+test("parseRunCallbackData parses rerun action", () => {
+  const result = workflowSurface.parseRunCallbackData("run:rerun:42:recent:0");
+  assert.deepEqual(result, {
+    kind: "run_rerun",
+    runId: 42,
+    navigation: { filter: "recent", page: 0 },
+  });
+});
+
+test("parseRunCallbackData parses rerun with non-zero page", () => {
+  const result = workflowSurface.parseRunCallbackData("run:rerun:7:failed:2");
+  assert.deepEqual(result, {
+    kind: "run_rerun",
+    runId: 7,
+    navigation: { filter: "failed", page: 2 },
+  });
+});
+
+test("parseRunCallbackData rejects rerun with invalid runId", () => {
+  assert.equal(workflowSurface.parseRunCallbackData("run:rerun:abc:recent:0"), null);
+  assert.equal(workflowSurface.parseRunCallbackData("run:rerun:0:recent:0"), null);
+  assert.equal(workflowSurface.parseRunCallbackData("run:rerun:-1:recent:0"), null);
+});
+
+test("parseRunCallbackData rejects rerun with missing parts", () => {
+  assert.equal(workflowSurface.parseRunCallbackData("run:rerun:42:recent"), null);
+  assert.equal(workflowSurface.parseRunCallbackData("run:rerun:42"), null);
+});
+
+test("run detail screen shows rerun button for completed runs", () => {
+  const runId = storeDb.createWorkflowRun({
+    workflowSlug: "morning-brief",
+    triggerKind: "scheduled",
+  });
+  storeDb.completeWorkflowRun(runId, { resultSummary: "Done" });
+  const run = storeDb.getWorkflowRun(runId);
+  assert.ok(run);
+
+  const screen = workflowSurface.buildRunDetailScreen(
+    run!,
+    { filter: "completed", page: 0 },
+  );
+  const buttons = screen.replyMarkup.inline_keyboard.flat();
+  const rerunButton = buttons.find(
+    (b: { text: string }) => b.text.includes("Rerun"),
+  );
+  assert.ok(rerunButton, "Completed run should have a Rerun button");
+  assert.match((rerunButton as { callback_data?: string }).callback_data!, /^run:rerun:/);
+});
+
+test("run detail screen shows rerun button for failed runs", () => {
+  const runId = storeDb.createWorkflowRun({
+    workflowSlug: "inbox-delta",
+    triggerKind: "scheduled",
+  });
+  storeDb.failWorkflowRun(runId, { errorMessage: "Timeout" });
+  const run = storeDb.getWorkflowRun(runId);
+  assert.ok(run);
+
+  const screen = workflowSurface.buildRunDetailScreen(
+    run!,
+    { filter: "failed", page: 0 },
+  );
+  const buttons = screen.replyMarkup.inline_keyboard.flat();
+  const rerunButton = buttons.find(
+    (b: { text: string }) => b.text.includes("Rerun"),
+  );
+  assert.ok(rerunButton, "Failed run should have a Rerun button");
+});
+
+test("run detail screen does NOT show rerun button for pending runs", () => {
+  const runId = storeDb.createWorkflowRun({
+    workflowSlug: "task-sync",
+    triggerKind: "manual",
+  });
+  const run = storeDb.getWorkflowRun(runId);
+  assert.ok(run);
+
+  const screen = workflowSurface.buildRunDetailScreen(
+    run!,
+    { filter: "recent", page: 0 },
+  );
+  const buttons = screen.replyMarkup.inline_keyboard.flat();
+  const rerunButton = buttons.find(
+    (b: { text: string }) => b.text.includes("Rerun"),
+  );
+  assert.equal(rerunButton, undefined, "Pending run should NOT have a Rerun button");
+});
+
+test("run detail screen does NOT show rerun button for running runs", () => {
+  const runId = storeDb.createWorkflowRun({
+    workflowSlug: "task-sync",
+    triggerKind: "manual",
+  });
+  storeDb.startWorkflowRun(runId);
+  const run = storeDb.getWorkflowRun(runId);
+  assert.ok(run);
+  assert.equal(run!.status, "running");
+
+  const screen = workflowSurface.buildRunDetailScreen(
+    run!,
+    { filter: "running", page: 0 },
+  );
+  const buttons = screen.replyMarkup.inline_keyboard.flat();
+  const rerunButton = buttons.find(
+    (b: { text: string }) => b.text.includes("Rerun"),
+  );
+  assert.equal(rerunButton, undefined, "Running run should NOT have a Rerun button");
+});
+
+// --- Batch 1: Trigger callback parsing ---
+
+test("parseCommandCallbackData parses trigger callback", () => {
+  const result = commandPalette.parseCommandCallbackData("trigger:morning-brief");
+  assert.deepEqual(result, { kind: "trigger", slug: "morning-brief" });
+});
+
+test("parseCommandCallbackData parses trigger with simple slug", () => {
+  const result = commandPalette.parseCommandCallbackData("trigger:briefing");
+  assert.deepEqual(result, { kind: "trigger", slug: "briefing" });
+});
+
+test("parseCommandCallbackData returns null for empty trigger slug", () => {
+  assert.equal(commandPalette.parseCommandCallbackData("trigger:"), null);
+});
+
+test("parseCommandCallbackData returns null for trigger with extra parts", () => {
+  assert.equal(commandPalette.parseCommandCallbackData("trigger:a:b"), null);
+});
+
+// --- Batch 2: Status card with action buttons ---
 
 test("buildStatusCard produces compact dashboard text", () => {
-  const text = commandPalette.buildStatusCard(
+  const card = commandPalette.buildStatusCard(
     { model: "gpt-4o" },
     { total: 3, running: 1 },
     { recent: 12, failed: 2 },
     { pending: 5 },
   );
-  assert.match(text, /Max Status/);
-  assert.match(text, /gpt-4o/);
-  assert.match(text, /1 active \/ 3 total/);
-  assert.match(text, /12 recent, 2 failed/);
-  assert.match(text, /5 pending/);
+  assert.match(card.text, /Max Status/);
+  assert.match(card.text, /gpt-4o/);
+  assert.match(card.text, /1 active \/ 3 total/);
+  assert.match(card.text, /12 recent, 2 failed/);
+  assert.match(card.text, /5 pending/);
+  assert.ok(card.keyboard, "should include keyboard");
+});
+
+test("buildStatusCard returns keyboard with pending proposals button", () => {
+  const result = commandPalette.buildStatusCard(
+    { model: "gpt-4o" },
+    { total: 2, running: 1 },
+    { recent: 5, failed: 0 },
+    { pending: 3 },
+  );
+  const buttons = result.keyboard.inline_keyboard.flat();
+  const proposalButton = buttons.find(
+    (b) => "callback_data" in b && b.callback_data === "proposal:list:pending:0",
+  );
+  assert.ok(proposalButton, "Should have a button linking to pending proposals");
+  assert.match((proposalButton as { text: string }).text, /3/);
+});
+
+test("buildStatusCard omits pending button when count is zero", () => {
+  const result = commandPalette.buildStatusCard(
+    {},
+    { total: 1, running: 0 },
+    { recent: 0, failed: 0 },
+    { pending: 0 },
+  );
+  const buttons = result.keyboard.inline_keyboard.flat();
+  const proposalButton = buttons.find(
+    (b) => "callback_data" in b && b.callback_data === "proposal:list:pending:0",
+  );
+  assert.equal(proposalButton, undefined, "No pending proposals = no button");
+});
+
+test("buildStatusCard includes failed runs button when failures exist", () => {
+  const result = commandPalette.buildStatusCard(
+    {},
+    { total: 2, running: 0 },
+    { recent: 10, failed: 4 },
+    { pending: 0 },
+  );
+  const buttons = result.keyboard.inline_keyboard.flat();
+  const failedButton = buttons.find(
+    (b: { text: string }) => b.text.includes("failed"),
+  );
+  assert.ok(failedButton, "Should have a button for failed runs");
+  assert.match(failedButton!.text, /4/);
 });

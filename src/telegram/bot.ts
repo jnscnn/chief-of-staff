@@ -2,13 +2,16 @@ import { Bot, type Context, type InlineKeyboard } from "grammy";
 import { config, persistModel } from "../config.js";
 import { sendToOrchestrator, cancelCurrentMessage, getWorkers, getLastRouteResult } from "../copilot/orchestrator.js";
 import {
+  createWorkflowRun,
   decideAutomationProposal,
   getAutomationProposal,
+  getWorkflowRun,
   listAutomationProposalEntities,
   listAutomationProposals,
   listExecutionTraces,
   listWorkflowRuns,
   searchMemories,
+  startWorkflowRun,
 } from "../store/db.js";
 import { listSkills } from "../copilot/skills.js";
 import {
@@ -37,6 +40,22 @@ import {
   parseRunCallbackData,
 } from "./workflow-surface.js";
 import {
+  buildTaskDetailScreen,
+  buildTaskListScreen,
+  parseTaskCallbackData,
+  type TaskListFilter,
+} from "./task-surface.js";
+import {
+  buildCommitmentListScreen,
+  buildDecisionDetailScreen,
+  buildDecisionListScreen,
+  parseDecisionCallbackData,
+  type CommitmentListFilter,
+  type DecisionListFilter,
+  type DecisionNavigation,
+} from "./decision-surface.js";
+import { buildNextScreen } from "./next-surface.js";
+import {
   buildCommandPalette,
   buildStatusCard,
   parseCommandCallbackData,
@@ -51,6 +70,8 @@ import { toTelegramHtml, toTelegramText } from "./formatter.js";
 let bot: Bot | undefined;
 const TELEGRAM_REPLY_STYLE_GUIDANCE =
   "Lead with the answer. Use short sections, short bullets, and blank lines so the reply is easy to scan on mobile. Keep metadata light.";
+const TELEGRAM_COMPACT_STYLE_HINT =
+  "Respond in Telegram card format: ## TL;DR (3 bullets max), then ## Details. Keep TL;DR under 500 chars.";
 
 async function replyWithFormattedMessage(
   ctx: Context,
@@ -101,6 +122,7 @@ async function replyWithFormattedMessage(
 
 function buildTelegramCommandPrompt(command: string, basePrompt: string, scope?: string): string {
   const lines = [
+    TELEGRAM_COMPACT_STYLE_HINT,
     basePrompt,
     `This request came from Telegram slash command /${command}. Keep the reply concise and mobile-friendly.`,
     TELEGRAM_REPLY_STYLE_GUIDANCE,
@@ -277,6 +299,90 @@ async function showRunDetail(
   await replyWithInlineScreen(ctx, screen, replyParams);
 }
 
+async function showTaskList(
+  ctx: Context,
+  filter: TaskListFilter,
+  page: number,
+  mode: "reply" | "edit" = "reply",
+): Promise<void> {
+  const screen = buildTaskListScreen(filter, page);
+  if (mode === "edit") {
+    await editOrReplyWithInlineScreen(ctx, screen);
+    return;
+  }
+  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+  await replyWithInlineScreen(ctx, screen, replyParams);
+}
+
+async function showTaskDetail(
+  ctx: Context,
+  taskId: string,
+  navigation: { filter: TaskListFilter; page: number },
+  mode: "reply" | "edit" = "reply",
+): Promise<void> {
+  const screen = buildTaskDetailScreen(taskId, navigation);
+  if (mode === "edit") {
+    await editOrReplyWithInlineScreen(ctx, screen);
+    return;
+  }
+  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+  await replyWithInlineScreen(ctx, screen, replyParams);
+}
+
+async function showDecisionList(
+  ctx: Context,
+  filter: DecisionListFilter,
+  page: number,
+  mode: "reply" | "edit" = "reply",
+): Promise<void> {
+  const screen = buildDecisionListScreen(filter, page);
+  if (mode === "edit") {
+    await editOrReplyWithInlineScreen(ctx, screen);
+    return;
+  }
+  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+  await replyWithInlineScreen(ctx, screen, replyParams);
+}
+
+async function showCommitmentList(
+  ctx: Context,
+  status: CommitmentListFilter,
+  page: number,
+  mode: "reply" | "edit" = "reply",
+): Promise<void> {
+  const screen = buildCommitmentListScreen(status, page);
+  if (mode === "edit") {
+    await editOrReplyWithInlineScreen(ctx, screen);
+    return;
+  }
+  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+  await replyWithInlineScreen(ctx, screen, replyParams);
+}
+
+async function showDecisionDetail(
+  ctx: Context,
+  id: number,
+  navigation: DecisionNavigation,
+  mode: "reply" | "edit" = "reply",
+): Promise<void> {
+  const screen = buildDecisionDetailScreen(id, navigation);
+  if (mode === "edit") {
+    await editOrReplyWithInlineScreen(ctx, screen);
+    return;
+  }
+  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+  await replyWithInlineScreen(ctx, screen, replyParams);
+}
+
+function getTomorrowDateString(): string {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const year = tomorrow.getFullYear();
+  const month = String(tomorrow.getMonth() + 1).padStart(2, "0");
+  const day = String(tomorrow.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function mergeQuickActionKeyboards(text: string): InlineKeyboard | undefined {
   const proposalKb = buildProposalQuickActionKeyboard(text);
   const runKb = buildRunQuickActionKeyboard(text);
@@ -346,6 +452,17 @@ const COMMAND_PROMPTS: Record<string, (scope?: string) => string> = {
   briefing: (scope) => buildTelegramCommandPrompt("briefing", buildMorningBriefPrompt({ userInitiated: true }), scope),
   prep: (scope) => buildTelegramCommandPrompt("prep", buildMeetingPrepScanPrompt({ userInitiated: true }), scope),
   ops: (scope) => buildTelegramCommandPrompt("ops", buildFollowThroughLoopPrompt({ userInitiated: true }), scope),
+};
+
+const TRIGGER_SLUG_TO_COMMAND: Record<string, string> = {
+  briefing: "briefing",
+  tasks: "tasks",
+  ops: "ops",
+  prep: "prep",
+  "morning-brief": "briefing",
+  "task-sync": "tasks",
+  "follow-through-loop": "ops",
+  "meeting-prep-scan": "prep",
 };
 
 async function handleCommandFromCallback(ctx: Context, command: string): Promise<void> {
@@ -429,6 +546,7 @@ export function createBot(): Bot {
       "• /ops — Follow-through loop",
       "",
       "**Control**",
+      "• /next — Top priorities with actions",
       "• /status — Quick dashboard",
       "• /proposals — Automation proposals",
       "• /runs — Workflow runs",
@@ -550,6 +668,9 @@ export function createBot(): Bot {
 
     await showProposalList(ctx, command.filter, 0);
   });
+  bot.command("decisions", async (ctx) => {
+    await showDecisionList(ctx, "active", 0);
+  });
   bot.command("runs", async (ctx) => {
     const command = parseWorkflowRunCommand(ctx.match, { defaultLimit: 6 });
     if (!command) {
@@ -565,30 +686,34 @@ export function createBot(): Bot {
     const filter = command.filters.status ?? "recent";
     await showRunList(ctx, filter as "recent" | "running" | "completed" | "failed" | "pending", 0);
   });
+  bot.command("next", async (ctx) => {
+    const screen = buildNextScreen();
+    const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+    await replyWithInlineScreen(ctx, screen, replyParams);
+  });
   bot.command("status", async (ctx) => {
     const workers = Array.from(getWorkers().values());
     const recentRuns = listWorkflowRuns({ limit: 20 });
     const failedRuns = listWorkflowRuns({ status: "failed", limit: 20 });
     const pendingProposals = listAutomationProposals("pending", 100);
 
-    const text = buildStatusCard(
+    const statusCard = buildStatusCard(
       { model: config.copilotModel },
       { total: workers.length, running: workers.filter((w) => w.status === "running").length },
       { recent: recentRuns.length, failed: failedRuns.length },
       { pending: pendingProposals.length },
     );
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
-    const palette = buildCommandPalette("status");
     try {
-      await ctx.reply(toTelegramHtml(text), {
+      await ctx.reply(toTelegramHtml(statusCard.text), {
         parse_mode: "HTML",
         ...(replyParams ? { reply_parameters: replyParams } : {}),
-        ...(palette ? { reply_markup: palette.keyboard } : {}),
+        reply_markup: statusCard.keyboard,
       });
     } catch {
-      await ctx.reply(toTelegramText(text), {
+      await ctx.reply(toTelegramText(statusCard.text), {
         ...(replyParams ? { reply_parameters: replyParams } : {}),
-        ...(palette ? { reply_markup: palette.keyboard } : {}),
+        reply_markup: statusCard.keyboard,
       });
     }
   });
@@ -659,6 +784,16 @@ export function createBot(): Bot {
     const cmdAction = parseCommandCallbackData(data);
     if (cmdAction) {
       try {
+        if (cmdAction.kind === "trigger") {
+          const triggerCommand = TRIGGER_SLUG_TO_COMMAND[cmdAction.slug];
+          if (!triggerCommand) {
+            await ctx.answerCallbackQuery({ text: `Unknown trigger: ${cmdAction.slug}` }).catch(() => {});
+            return;
+          }
+          await ctx.answerCallbackQuery({ text: `⏳ Triggering ${cmdAction.slug}…` }).catch(() => {});
+          await handleCommandFromCallback(ctx, triggerCommand);
+          return;
+        }
         switch (cmdAction.command) {
           case "inbox":
           case "tasks":
@@ -677,6 +812,12 @@ export function createBot(): Bot {
             await showRunList(ctx, "recent", 0);
             await ctx.answerCallbackQuery().catch(() => {});
             return;
+          case "next": {
+            const screen = buildNextScreen();
+            await editOrReplyWithInlineScreen(ctx, screen);
+            await ctx.answerCallbackQuery().catch(() => {});
+            return;
+          }
           case "workers": {
             const workers = Array.from(getWorkers().values());
             const statusIcon = (s: string) => s === "running" ? "🏃" : s === "error" ? "⚠️" : "💤";
@@ -730,9 +871,118 @@ export function createBot(): Bot {
           await ctx.answerCallbackQuery().catch(() => {});
           return;
         }
+        if (runAction.kind === "run_rerun") {
+          const originalRun = getWorkflowRun(runAction.runId);
+          if (!originalRun) {
+            await ctx.answerCallbackQuery({ text: `Run #${runAction.runId} not found.` }).catch(() => {});
+            return;
+          }
+          const slug = originalRun.workflowSlug;
+          const triggerCommand = TRIGGER_SLUG_TO_COMMAND[slug];
+          if (!triggerCommand) {
+            await ctx.answerCallbackQuery({ text: `No trigger mapping for ${slug}.` }).catch(() => {});
+            return;
+          }
+          const newRunId = createWorkflowRun({ workflowSlug: slug, triggerKind: "manual" });
+          startWorkflowRun(newRunId);
+          await ctx.answerCallbackQuery({ text: `⏳ Rerunning ${slug}…` }).catch(() => {});
+          await handleCommandFromCallback(ctx, triggerCommand);
+          return;
+        }
       } catch (error) {
         console.error("[max] Telegram run interaction failed:", error);
         await ctx.answerCallbackQuery({ text: "Something went wrong. Try /runs again.", show_alert: true }).catch(() => {});
+        return;
+      }
+    }
+
+    // Route task callbacks
+    const taskAction = parseTaskCallbackData(data);
+    if (taskAction) {
+      try {
+        if (taskAction.kind === "task_list") {
+          await showTaskList(ctx, taskAction.navigation.filter, taskAction.navigation.page, "edit");
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+        if (taskAction.kind === "task_detail") {
+          await showTaskDetail(ctx, taskAction.taskId, taskAction.navigation, "edit");
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+        if (taskAction.kind === "task_done") {
+          await ctx.answerCallbackQuery({ text: "⏳ Completing task…" }).catch(() => {});
+          void sendToOrchestrator(
+            `Complete (close) Todoist task with ID "${taskAction.taskId}" using the Todoist MCP tools. Just close it, no other changes. Confirm with a one-line reply.`,
+            { type: "background" },
+            (text: string, done: boolean) => {
+              if (done) {
+                void ctx.reply(toTelegramHtml(text), { parse_mode: "HTML" }).catch(() =>
+                  ctx.reply(toTelegramText(text)).catch(() => {}),
+                );
+              }
+            },
+          ).catch((error) => {
+            console.error("[max] Task done dispatch failed:", error);
+          });
+          // Show refreshed detail screen
+          await showTaskDetail(ctx, taskAction.taskId, taskAction.navigation, "edit");
+          return;
+        }
+        if (taskAction.kind === "task_snooze") {
+          const tomorrow = getTomorrowDateString();
+          await ctx.answerCallbackQuery({ text: `⏳ Rescheduling to ${tomorrow}…` }).catch(() => {});
+          void sendToOrchestrator(
+            `Reschedule Todoist task with ID "${taskAction.taskId}" to tomorrow (${tomorrow}) using the Todoist MCP tools. Just change the due date, no other changes. Confirm with a one-line reply.`,
+            { type: "background" },
+            (text: string, done: boolean) => {
+              if (done) {
+                void ctx.reply(toTelegramHtml(text), { parse_mode: "HTML" }).catch(() =>
+                  ctx.reply(toTelegramText(text)).catch(() => {}),
+                );
+              }
+            },
+          ).catch((error) => {
+            console.error("[max] Task snooze dispatch failed:", error);
+          });
+          // Show refreshed detail screen
+          await showTaskDetail(ctx, taskAction.taskId, taskAction.navigation, "edit");
+          return;
+        }
+      } catch (error) {
+        console.error("[max] Telegram task interaction failed:", error);
+        await ctx.answerCallbackQuery({ text: "Something went wrong. Try again.", show_alert: true }).catch(() => {});
+        return;
+      }
+    }
+
+    // Route decision callbacks
+    const decAction = parseDecisionCallbackData(data);
+    if (decAction) {
+      try {
+        if (decAction.kind === "decision_list") {
+          await showDecisionList(ctx, decAction.filter, decAction.page, "edit");
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+        if (decAction.kind === "commitment_list") {
+          await showCommitmentList(ctx, decAction.status, decAction.page, "edit");
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+        if (decAction.kind === "decision_detail") {
+          await showDecisionDetail(
+            ctx,
+            decAction.id,
+            { filter: decAction.filter, page: decAction.page },
+            "edit",
+          );
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+      } catch (error) {
+        console.error("[max] Telegram decision interaction failed:", error);
+        await ctx.answerCallbackQuery({ text: "Something went wrong. Try /decisions again.", show_alert: true }).catch(() => {});
         return;
       }
     }

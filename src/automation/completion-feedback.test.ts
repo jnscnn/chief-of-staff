@@ -187,7 +187,7 @@ test("stageCompletionFeedbackProposals creates follow-up proposals from feedback
   assert.ok(stagedCount >= 1, `expected at least 1 staged proposal, got ${stagedCount}`);
 
   // Verify the staged proposals exist
-  const allProposals = storeDb.listAutomationProposals("pending", 50);
+  const allProposals = storeDb.listAutomationProposals(undefined, 50);
   const feedbackProposals = allProposals.filter(p =>
     p.sourceWorkflow === "follow-through-loop" && p.dedupKey?.startsWith("completion-feedback:"),
   );

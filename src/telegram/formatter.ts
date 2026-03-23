@@ -496,6 +496,25 @@ function chunkByRenderedLength(
   return chunks;
 }
 
+const COMPACT_CARD_SOFT_CAP = 1200;
+
+export function formatCompactCard(title: string, bullets: string[], footer?: string): string {
+  const lines: string[] = [`**${title}**`];
+  let length = lines[0].length;
+  for (const bullet of bullets) {
+    const line = `• ${bullet}`;
+    if (length + line.length + 1 > COMPACT_CARD_SOFT_CAP) {
+      break;
+    }
+    lines.push(line);
+    length += line.length + 1;
+  }
+  if (footer) {
+    lines.push("", footer);
+  }
+  return lines.join("\n");
+}
+
 export function formatTelegramMessage(text: string, footer?: string): TelegramFormattedChunk[] {
   const rawChunks = chunkByRenderedLength(text, toTelegramHtml, TELEGRAM_MAX_LENGTH);
   const chunks = rawChunks.map((rawChunk) => ({

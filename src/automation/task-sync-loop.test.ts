@@ -202,8 +202,8 @@ test("full loop: scanner identifies create-note task, execution closes the loop 
   const stagedCount = completionFeedback.stageCompletionFeedbackProposals(feedback, "follow-through-loop");
   assert.ok(stagedCount >= 1, "should stage at least 1 follow-up proposal");
 
-  const pendingProposals = storeDb.listAutomationProposals("pending", 50);
-  const feedbackProposals = pendingProposals.filter(p =>
+  const stagedProposals = storeDb.listAutomationProposals(undefined, 50);
+  const feedbackProposals = stagedProposals.filter(p =>
     p.sourceWorkflow === "follow-through-loop" && p.dedupKey?.startsWith("completion-feedback:"),
   );
   assert.ok(feedbackProposals.length >= 1, "should have staged feedback proposals in the queue");

@@ -204,14 +204,16 @@ That is where most of the remaining effort belongs.
 
 ## Current live state
 
-At the moment of the latest overnight verification:
+At the moment of the latest restart and verification:
 
 - Max daemon health: `ok`
 - API status: `http://127.0.0.1:7777/status`
 - Active workers: `0`
+- Max daemon was just restarted successfully with the full session change set in place
 - Supported daemon restart path verified successfully
 - User-initiated `/inbox` rerun completed through the live TUI path without manual rescue prompts
 - Latest manual inbox review came back calm rather than brittle: a few new emails, no clearly actionable inbox item surfaced, and Max stayed responsive afterward
+- All roadmap items from the prior "Suggested next push" list are now complete
 
 Todo state in the session tracker:
 
@@ -221,20 +223,28 @@ Todo state in the session tracker:
 - `build-structured-todoist-executor` is now done
 - `add-note-document-tools` is now done
 - `add-entity-linking-and-autolink` is now done
+- `evolve-task-sync-closed-loop` is now done
+- `expand-telegram-operator-loop` is now done
+- `explicit-decision-tracking` is now done
+- `stakeholder-memory-and-briefing-packets` is now done
 
 Just completed:
 
-- `add-entity-linking-and-autolink` — entity catalog, proposal linkage, relationship recording, and autolink event traces are now wired through the workflow/store layer
+- Task-sync closed loop (Phases 1-4) — enrichment state tracking, entity relationships on execution, auto-approve completion feedback for managed tasks, and batch pickup staging are now complete
+- Tools overflow hotfix — MCP server sets are now split cleanly between orchestrator and worker processes
+- Telegram operator expansion (Batches 1-5) — workflow rerun/trigger buttons, compact summary cards with style hints, task surface with done/snooze, `/next` with aggregated priorities, and richer proposal entity context are now live
+- Decision tracking (Batches 1-4) — post-meeting decision/commitment extraction, decision recording on proposal approval, meeting packet generation with stakeholder briefings, Telegram `/decisions`, commitment lifecycle hardening with proactive overdue marking, and decisions in the morning brief are now wired through
 
 Now in progress:
 
-- `evolve-task-sync-closed-loop` — finish the last-mile task-sync loop so structured Todoist execution, linking, and note context turn into a tighter autonomous follow-through cycle
+- `evolve-task-sync-closed-loop` — DONE
+- `expand-telegram-operator-loop` — DONE
+- `explicit-decision-tracking` — DONE
+- `stakeholder-memory-and-briefing-packets` — DONE
 
 Pending backlog:
 
-- `expand-telegram-operator-loop`
-- `explicit-decision-tracking`
-- `stakeholder-memory-and-briefing-packets`
+- none from the previous roadmap batch; next work is future push territory
 
 ## What still needs to happen to match your vision
 
@@ -282,11 +292,9 @@ That is the right roadmap from here.
 
 ## Suggested next push
 
-If we keep going from here, the most valuable order is:
+The previous six-item push is now complete. From here, the most valuable next order is:
 
-1. evolve task-sync into a closed loop
-2. expand the Telegram operator loop
-3. add explicit decision tracking
-4. add stakeholder memory and briefing packets
-5. deepen specialist orchestration with ACP explicitly in mind
-6. keep tightening end-to-end reliability checks on live daemon workflows
+1. deepen specialist orchestration with ACP explicitly in mind
+2. tighten end-to-end reliability hardening across live daemon workflows
+3. add Phase 5 email send detection once Graph delta sync is ready
+4. keep improving operator observability, traces, and recovery paths as real usage expands

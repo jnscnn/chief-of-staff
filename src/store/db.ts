@@ -1814,7 +1814,14 @@ export function listAutomationProposalEntities(proposalId: number): AutomationPr
     JOIN entity_catalog ec
       ON ec.canonical_id = ape.canonical_entity_id
     WHERE ape.proposal_id = ?
-    ORDER BY ape.created_at ASC, ec.created_at ASC
+    ORDER BY
+      CASE ape.entity_role
+        WHEN 'source' THEN 0
+        WHEN 'target' THEN 1
+        ELSE 2
+      END ASC,
+      ape.created_at ASC,
+      ec.created_at ASC
   `).all(proposalId) as Array<{
     proposal_id: number;
     entity_role: string;

@@ -242,6 +242,24 @@ export function cancelCommitment(id: number, reason?: string): boolean {
   return result.changes > 0;
 }
 
+// ─── Proactive Overdue Marking ────────────────────────────────────────────────
+
+/**
+ * Mark all open commitments whose deadline has passed as overdue.
+ * Returns the count of newly overdue commitments.
+ */
+export function markOverdueCommitments(): number {
+  const db = getDb();
+  const result = db.prepare(`
+    UPDATE commitments
+    SET status = 'overdue', updated_at = CURRENT_TIMESTAMP
+    WHERE status = 'open'
+      AND deadline IS NOT NULL
+      AND deadline < datetime('now')
+  `).run();
+  return result.changes;
+}
+
 // ─── Commitment ↔ Proposal Integration ───────────────────────────────────────
 
 /**

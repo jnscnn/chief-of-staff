@@ -1,5 +1,6 @@
 import { getDb } from "../store/db.js";
 import type { CalendarEvent } from "../graph/calendar.js";
+import { buildMeetingPacket, type MeetingPacket } from "./meeting-packet.js";
 
 export function ensureMeetingNudgeTable(): void {
   const db = getDb();
@@ -28,6 +29,7 @@ export interface MeetingPrepNudge {
   event: CalendarEvent;
   nudgeType: "24h" | "1h";
   message: string;
+  packet?: MeetingPacket;
 }
 
 export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNudge[] {
@@ -62,6 +64,7 @@ export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNu
         event: e,
         nudgeType: "1h",
         message: formatNudgeMessage(e, "1h", attendeeNames, hoursUntil),
+        packet: buildMeetingPacket(e),
       });
     }
   }

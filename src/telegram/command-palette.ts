@@ -12,9 +12,13 @@ export interface CommandPalette {
 const PALETTE_DEFS: Record<string, CommandAction[][]> = {
   briefing: [
     [
+      { label: "⚡ Next", callbackData: "cmd:next" },
       { label: "📬 Inbox", callbackData: "cmd:inbox" },
       { label: "📋 Tasks", callbackData: "cmd:tasks" },
       { label: "📝 Proposals", callbackData: "cmd:proposals" },
+    ],
+    [
+      { label: "📋 Decisions", callbackData: "dec:list:active:0" },
     ],
   ],
   inbox: [
@@ -26,9 +30,10 @@ const PALETTE_DEFS: Record<string, CommandAction[][]> = {
   ],
   tasks: [
     [
-      { label: "⏳ Pending", callbackData: "proposal:list:pending:0" },
-      { label: "📊 Runs", callbackData: "cmd:runs" },
-      { label: "📬 Inbox", callbackData: "cmd:inbox" },
+      { label: "⚡ Next", callbackData: "cmd:next" },
+      { label: "📋 Today", callbackData: "task:list:today:0" },
+      { label: "⏰ Overdue", callbackData: "task:list:overdue:0" },
+      { label: "📝 Proposals", callbackData: "proposal:list:pending:0" },
     ],
   ],
   prep: [
@@ -46,15 +51,39 @@ const PALETTE_DEFS: Record<string, CommandAction[][]> = {
   ],
   status: [
     [
+      { label: "⚡ Next", callbackData: "cmd:next" },
       { label: "📊 Runs", callbackData: "cmd:runs" },
       { label: "📝 Proposals", callbackData: "cmd:proposals" },
       { label: "👷 Workers", callbackData: "cmd:workers" },
+    ],
+    [
+      { label: "▶️ Briefing", callbackData: "trigger:briefing" },
+      { label: "▶️ Tasks", callbackData: "trigger:tasks" },
+      { label: "▶️ Ops", callbackData: "trigger:ops" },
+    ],
+  ],
+  decisions: [
+    [
+      { label: "🟢 Active", callbackData: "dec:list:active:0" },
+      { label: "📋 All", callbackData: "dec:list:all:0" },
+    ],
+    [
+      { label: "⏰ Overdue", callbackData: "dec:commit:overdue:0" },
+      { label: "📌 Open", callbackData: "dec:commit:open:0" },
+    ],
+  ],
+  next: [
+    [
+      { label: "📋 Decisions", callbackData: "dec:list:active:0" },
+      { label: "📝 Proposals", callbackData: "proposal:list:pending:0" },
+      { label: "📋 Tasks", callbackData: "task:list:today:0" },
     ],
   ],
 };
 
 export type CommandCallbackAction =
-  | { kind: "cmd"; command: string };
+  | { kind: "cmd"; command: string }
+  | { kind: "trigger"; slug: string };
 
 export function buildCommandPalette(command: string): CommandPalette | undefined {
   const rows = PALETTE_DEFS[command];
@@ -75,14 +104,21 @@ export function buildCommandPalette(command: string): CommandPalette | undefined
 
 export function parseCommandCallbackData(data: string): CommandCallbackAction | null {
   const parts = data.split(":");
-  if (parts[0] !== "cmd" || parts.length !== 2) {
-    return null;
+  if (parts[0] === "cmd" && parts.length === 2) {
+    const command = parts[1];
+    if (!command || command.length === 0) {
+      return null;
+    }
+    return { kind: "cmd", command };
   }
-  const command = parts[1];
-  if (!command || command.length === 0) {
-    return null;
+  if (parts[0] === "trigger" && parts.length === 2) {
+    const slug = parts[1];
+    if (!slug || slug.length === 0) {
+      return null;
+    }
+    return { kind: "trigger", slug };
   }
-  return { kind: "cmd", command };
+  return null;
 }
 
 export function buildStatusCard(
@@ -90,7 +126,7 @@ export function buildStatusCard(
   workers: { total: number; running: number },
   runs: { recent: number; failed: number },
   proposals: { pending: number },
-): string {
+): { text: string; keyboard: InlineKeyboard } {
   const lines = [
     "# Max Status",
     "",
@@ -108,5 +144,18 @@ export function buildStatusCard(
   lines.push(`📊 **Runs:** ${runs.recent} recent, ${runs.failed} failed`);
   lines.push(`📝 **Proposals:** ${proposals.pending} pending`);
 
-  return lines.join("\n");
+  const keyboard = new InlineKeyboard();
+
+  if (proposals.pending > 0) {
+    keyboard.text(`📝 ${proposals.pending} pending`, "proposal:list:pending:0");
+  }
+  if (runs.failed > 0) {
+    keyboard.text(`⚠️ ${runs.failed} failed`, "cmd:runs");
+  }
+  keyboard.row();
+  keyboard.text("▶️ Briefing", "trigger:briefing");
+  keyboard.text("▶️ Tasks", "trigger:tasks");
+  keyboard.text("▶️ Ops", "trigger:ops");
+
+  return { text: lines.join("\n"), keyboard };
 }

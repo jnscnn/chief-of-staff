@@ -259,7 +259,8 @@ function formatProposalEntityBlock(entities: readonly AutomationProposalEntityRe
       const label = readDisplayString(entity.title)
         ?? readDisplayString(entity.summary)
         ?? entity.canonicalId;
-      return `• ${entity.entityRole}: ${entity.entityType} — ${label}`;
+      const preview = truncateText(label, 60).replace(/\n/g, " ");
+      return `• ${entity.entityRole}: ${entity.entityType} — ${preview}`;
     })
     .join("\n");
 }
@@ -309,6 +310,9 @@ function buildProposalDetailKeyboard(
     keyboard.text("⏳ Pending", buildListCallbackData("pending", 0));
   } else {
     keyboard.text("📦 Applied", buildListCallbackData("applied", 0));
+  }
+  if (proposal.sourceWorkflow) {
+    keyboard.text("📊 Runs", "run:list:recent:0");
   }
 
   return keyboard;

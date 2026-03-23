@@ -97,6 +97,7 @@ import {
   generateStakeholderBriefing,
   formatStakeholderBriefing,
 } from "../store/stakeholder-memory.js";
+import { buildMeetingPacket, formatMeetingPacket } from "../proactive/meeting-packet.js";
 import {
   prepareTodoistCreateExecution,
   prepareTodoistEnrichmentExecution,
@@ -106,6 +107,8 @@ import {
 import {
   scanForPickupCandidates,
   formatPickupScanSummary,
+  batchStagePickupProposals,
+  formatBatchStageResult,
 } from "../todoist/pickup-scanner.js";
 import { triggerCompletionFeedback } from "../automation/execution.js";
 import {
@@ -2782,7 +2785,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         "Scan managed Todoist tasks for work Max can autonomously pick up: " +
         "drafting emails, creating notes, or enriching task descriptions. " +
         "Returns classified candidates with execution hints. " +
-        "Use during task-sync and follow-through to find concrete work to do.",
+        "Use as a dry-run preview only — to actually stage proposals, use batch_stage_pickup_proposals.",
       parameters: z.object({
         limit: z.number().optional().describe("Max candidates to return (default 20)"),
         min_confidence: z.enum(["high", "medium", "low"]).optional().describe("Minimum confidence for inclusion (default medium)"),
@@ -2796,6 +2799,49 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           actions: args.actions,
         });
         return formatPickupScanSummary(result);
+      },
+    }),
+
+    defineTool("batch_stage_pickup_proposals", {
+      description:
+        "Scan managed Todoist tasks and batch-stage automation proposals for all " +
+        "high/medium-confidence pickup candidates in one operation. " +
+        "Skips tasks that already have active or pending proposals. " +
+        "Use during task-sync to deterministically create proposals instead of manually iterating candidates.",
+      parameters: z.object({
+        limit: z.number().optional().describe("Max candidates to scan (default 20)"),
+        min_confidence: z.enum(["high", "medium"]).optional().describe("Minimum confidence (default medium)"),
+        actions: z.array(z.enum(["draft-email", "create-note", "enrich-context"])).optional()
+          .describe("Filter to specific action types"),
+        source_workflow: z.string().optional().describe("Workflow slug that triggered this batch (default pickup-batch)"),
+      }),
+      handler: async (args) => {
+        const scanResult = scanForPickupCandidates({
+          limit: args.limit,
+          minConfidence: args.min_confidence,
+          actions: args.actions,
+        });
+
+        if (scanResult.candidates.length === 0) {
+          return formatPickupScanSummary(scanResult);
+        }
+
+        const workflowRunId = deps.getCurrentMessageContext?.()?.workflowRunId;
+        const batchResult = batchStagePickupProposals(
+          scanResult.candidates,
+          args.source_workflow,
+          workflowRunId,
+        );
+
+        // Record staged proposal IDs for proposal approval tracking
+        const messageCtx = deps.getCurrentMessageContext?.();
+        if (messageCtx) {
+          for (const proposalId of batchResult.proposalIds) {
+            recordStagedAutomationProposalId(messageCtx, proposalId);
+          }
+        }
+
+        return formatBatchStageResult(batchResult, scanResult.candidates);
       },
     }),
 
@@ -2871,6 +2917,31 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         });
         if (!briefing) return "Stakeholder not found.";
         return formatStakeholderBriefing(briefing);
+      },
+    }),
+
+    defineTool("get_meeting_packet", {
+      description:
+        "Generate a pre-meeting briefing packet for a specific calendar event. " +
+        "Resolves attendees to known contacts and assembles per-attendee stakeholder briefings, " +
+        "open/overdue commitments, recent decisions (30 days), workstream health, and risk flags. " +
+        "Use ~1h before meetings or when preparing for important conversations.",
+      parameters: z.object({
+        meeting_subject: z.string().optional().describe("Meeting subject to search for (partial match)"),
+        event_id: z.string().optional().describe("Exact calendar event ID"),
+      }),
+      handler: async (args) => {
+        if (!args.meeting_subject && !args.event_id) {
+          return "Provide either meeting_subject or event_id.";
+        }
+        const events = getCachedCalendarEvents();
+        if (!events) return "Calendar cache is empty. Run get_calendar_events to refresh.";
+        let event = args.event_id
+          ? events.find((e) => e.id === args.event_id)
+          : events.find((e) => e.subject.toLowerCase().includes(args.meeting_subject!.toLowerCase()));
+        if (!event) return "Meeting not found in calendar cache. Try refreshing with get_calendar_events.";
+        const packet = buildMeetingPacket(event);
+        return formatMeetingPacket(packet);
       },
     }),
 

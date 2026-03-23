@@ -8,7 +8,7 @@ import {
   type AutomationProposalEntityRecord,
   type EntityCatalogRecord,
 } from "../store/db.js";
-import { checkAndFulfillCommitments } from "../store/stakeholder-memory.js";
+import { checkAndFulfillCommitments, recordDecision } from "../store/stakeholder-memory.js";
 
 export interface CompletionFeedbackResult {
   proposalId: number;
@@ -110,6 +110,30 @@ export function analyzeCompletionFeedback(
       proposalId,
       eventKind: "commitment_fulfilled",
       message: `Proposal #${proposalId} auto-fulfilled ${fulfilledIds.length} commitment(s): [${fulfilledIds.join(", ")}]`,
+    });
+  }
+
+  // Record substantive approved proposals as decisions
+  if (
+    proposal.status === "applied"
+    && (proposal.kind === "email" || proposal.kind === "todoist")
+  ) {
+    let contactId: number | null = null;
+    const proposalEntities = listAutomationProposalEntities(proposalId);
+    const contactEntity = proposalEntities.find(
+      (e) => e.entityRole === "target" && e.sourceSystem === "contacts",
+    );
+    if (contactEntity) {
+      const parsed = parseInt(contactEntity.canonicalId, 10);
+      if (!Number.isNaN(parsed)) contactId = parsed;
+    }
+
+    recordDecision({
+      contact_id: contactId,
+      decision: `Approved: ${proposal.summary}`,
+      context: proposal.sourceWorkflow ? `Workflow: ${proposal.sourceWorkflow}` : "Proposal approval",
+      rationale: proposal.decisionNote ?? undefined,
+      proposal_id: proposalId,
     });
   }
 

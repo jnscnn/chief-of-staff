@@ -29,7 +29,8 @@ export interface RunNavigation {
 
 export type RunCallbackAction =
   | { kind: "run_list"; navigation: RunNavigation }
-  | { kind: "run_detail"; runId: number; navigation: RunNavigation };
+  | { kind: "run_detail"; runId: number; navigation: RunNavigation }
+  | { kind: "run_rerun"; runId: number; navigation: RunNavigation };
 
 const STATUS_ICONS: Record<WorkflowRunStatus | "recent", string> = {
   pending: "⏳",
@@ -175,9 +176,16 @@ export function buildRunListScreen(
   return buildScreen(text, buildRunListKeyboard(page));
 }
 
+function buildRunRerunCallbackData(runId: number, navigation: RunNavigation): string {
+  return `run:rerun:${runId}:${navigation.filter}:${navigation.page}`;
+}
+
 function buildRunDetailKeyboard(run: WorkflowRunRecord, navigation: RunNavigation): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   keyboard.text("🔙 Back", buildRunListCallbackData(navigation.filter, navigation.page));
+  if (run.status === "completed" || run.status === "failed") {
+    keyboard.text("🔄 Rerun", buildRunRerunCallbackData(run.id, navigation));
+  }
   if (navigation.filter !== "recent") {
     keyboard.text("🕐 Recent", buildRunListCallbackData("recent", 0));
   }
@@ -302,6 +310,16 @@ export function parseRunCallbackData(data: string): RunCallbackAction | null {
       return null;
     }
     return { kind: "run_detail", runId, navigation: { filter, page } };
+  }
+
+  if (parts[1] === "rerun" && parts.length === 5) {
+    const runId = parseRunId(parts[2]);
+    const filter = parseRunListFilter(parts[3]);
+    const page = parsePageNumber(parts[4]);
+    if (runId === null || !filter || page === null) {
+      return null;
+    }
+    return { kind: "run_rerun", runId, navigation: { filter, page } };
   }
 
   return null;

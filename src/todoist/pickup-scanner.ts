@@ -1,8 +1,15 @@
 import {
+  createAutomationProposal,
+  findOpenAutomationProposalByDedupKey,
   listEntityCatalogRecords,
   listAutomationProposals,
+  type AutomationProposalKind,
   type EntityCatalogRecord,
 } from "../store/db.js";
+import {
+  linkAutomationProposalEntities,
+  type CanonicalEntityDescriptor,
+} from "../store/entities.js";
 import {
   classifyTaskAction,
   filterActionableTasks,
@@ -178,4 +185,141 @@ function describeAction(classification: TaskActionClassification): string {
     default:
       return "Review and take appropriate action.";
   }
+}
+
+// ── Batch Pickup Staging ────────────────────────────────────────────────────
+
+export interface BatchStageResult {
+  staged: number;
+  skipped: number;
+  proposalIds: number[];
+}
+
+function mapActionToProposalKind(action: TaskActionKind): AutomationProposalKind {
+  switch (action) {
+    case "draft-email": return "email";
+    case "create-note": return "notes";
+    case "enrich-context": return "todoist";
+    default: return "custom";
+  }
+}
+
+function buildDedupKey(candidate: PickupCandidate, sourceWorkflow?: string): string {
+  const prefix = sourceWorkflow ?? "pickup-batch";
+  return `${prefix}:${candidate.action}:${candidate.taskId}`;
+}
+
+/**
+ * Deterministically stage automation proposals from scanner output.
+ * Creates proposals for high/medium-confidence candidates, links source task
+ * entities, and skips tasks that already have active/pending proposals.
+ */
+export function batchStagePickupProposals(
+  candidates: PickupCandidate[],
+  sourceWorkflow?: string,
+  workflowRunId?: number,
+): BatchStageResult {
+  const result: BatchStageResult = { staged: 0, skipped: 0, proposalIds: [] };
+
+  // Build in-flight set from pending + approved proposals
+  const activeProposals = listAutomationProposals("pending", 200);
+  const approvedProposals = listAutomationProposals("approved", 200);
+  const inFlightTaskIds = new Set<string>();
+  for (const proposal of [...activeProposals, ...approvedProposals]) {
+    const taskId = extractProposalTaskId(proposal);
+    if (taskId) inFlightTaskIds.add(taskId);
+  }
+
+  for (const candidate of candidates) {
+    if (candidate.confidence !== "high" && candidate.confidence !== "medium") {
+      result.skipped++;
+      continue;
+    }
+
+    if (inFlightTaskIds.has(candidate.taskId)) {
+      result.skipped++;
+      continue;
+    }
+
+    const dedupKey = buildDedupKey(candidate, sourceWorkflow);
+    const existingProposal = findOpenAutomationProposalByDedupKey(dedupKey);
+    if (existingProposal) {
+      result.skipped++;
+      continue;
+    }
+
+    const kind = mapActionToProposalKind(candidate.action);
+    const proposalId = createAutomationProposal({
+      kind,
+      action: candidate.action,
+      title: candidate.title,
+      summary: candidate.executionHint,
+      payloadJson: JSON.stringify({
+        taskId: candidate.taskId,
+        action: candidate.action,
+        confidence: candidate.confidence,
+        reasons: candidate.reasons,
+      }),
+      sourceWorkflow: sourceWorkflow ?? "pickup-batch",
+      workflowRunId: workflowRunId ?? undefined,
+      dedupKey,
+    });
+
+    // Link the source task entity to the proposal
+    const sourceEntity: CanonicalEntityDescriptor = {
+      type: "task",
+      canonicalId: candidate.entityRecord.canonicalId,
+      provider: "todoist",
+      sourceId: candidate.taskId,
+      title: candidate.title,
+      role: "source",
+    };
+    try {
+      linkAutomationProposalEntities(proposalId, [sourceEntity], {
+        workflowRunId,
+        workflowEntityEventKind: "proposal_staged",
+        workflowEntityEventPayload: {
+          proposalKind: kind,
+          proposalAction: candidate.action,
+          sourceWorkflow: sourceWorkflow ?? "pickup-batch",
+        },
+      });
+    } catch {
+      // Entity linking is best-effort; proposal is already staged
+    }
+
+    inFlightTaskIds.add(candidate.taskId);
+    result.staged++;
+    result.proposalIds.push(proposalId);
+  }
+
+  return result;
+}
+
+/**
+ * Format batch staging results into a human-readable summary.
+ */
+export function formatBatchStageResult(
+  result: BatchStageResult,
+  candidates: PickupCandidate[],
+): string {
+  if (result.staged === 0) {
+    return `No proposals staged (${result.skipped} candidate${result.skipped === 1 ? "" : "s"} skipped — already in flight or low confidence).`;
+  }
+
+  const lines: string[] = [
+    `Staged ${result.staged} proposal${result.staged === 1 ? "" : "s"} (${result.skipped} skipped):`,
+  ];
+
+  const stagedCandidates = candidates.filter(c =>
+    result.proposalIds.some((_, i) => candidates.indexOf(c) >= 0) &&
+    (c.confidence === "high" || c.confidence === "medium"),
+  );
+
+  for (let i = 0; i < result.proposalIds.length && i < stagedCandidates.length; i++) {
+    const c = stagedCandidates[i];
+    lines.push(`  #${result.proposalIds[i]} [${c.action}] ${c.title} (${c.confidence})`);
+  }
+
+  return lines.join("\n");
 }

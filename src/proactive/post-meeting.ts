@@ -58,6 +58,9 @@ export function buildPostMeetingPrompt(meeting: EndedMeeting): string {
     "1. Create an Obsidian meeting note using `create_meeting_note` with attendee and context details.",
     "2. Draft follow-up email if external attendees were present — stage as an email proposal (kind='email').",
     "3. Create Todoist tasks for any obvious follow-up actions — stage as todoist proposals.",
+    "4. Extract decisions and commitments from the meeting:",
+    "   - For each substantive decision made, call `record_decision` with the decision text, context (meeting subject), rationale if known, and contact_id (look up attendees via `get_contacts`). Skip vague or trivial items.",
+    "   - For each clear commitment (promises, deadlines, action items with owners), call `record_commitment` with the commitment text, deadline as ISO date if stated, and contact_id of the person who owns it.",
     "All side effects must go through the proposal queue. Do not send emails directly.",
     "Keep the output brief — this is a background automation, not a user-facing report.",
   ].filter(Boolean).join(" ");

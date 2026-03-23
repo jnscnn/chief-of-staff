@@ -12,6 +12,7 @@ import {
   type ScheduledWorkflowSeed,
 } from "../store/db.js";
 import { chiefOfStaffProfile } from "../config.js";
+import { markOverdueCommitments } from "../store/stakeholder-memory.js";
 
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt"> & { runId?: number }) => void | Promise<void>;
 const TELEGRAM_SUMMARY_STYLE_GUIDANCE =
@@ -97,6 +98,7 @@ function formatWorkflowSlugList(workflowSlugs: string[]): string {
 }
 
 export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): string {
+  markOverdueCommitments();
   const lines = [
     "Run the morning briefing using the `briefings` skill.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
@@ -149,6 +151,11 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     " If there are overdue commitments, include a '🔴 Overdue commitments' section listing each with its deadline and stakeholder." +
     " If there are commitments due today, include them in the urgent items section." +
     " If neither, skip the section.",
+  );
+  lines.push(
+    "Call `get_decisions` with limit=5 to load recent decisions." +
+    " If there are active decisions, include a '📋 Recent decisions' section listing each decision and its stakeholder." +
+    " Limit to the 5 most recent. If none, skip the section.",
   );
   lines.push("Keep any side effects behind the current permission policy.");
   return lines.join(" ");
@@ -226,7 +233,7 @@ export function buildTaskSyncPrompt(opts?: { userInitiated?: boolean }): string 
     "Apply Microsoft task autonomy by scope class: only `managed` tasks may receive autonomous hygiene. `dedup-only` tasks should still block duplicate creation, but any edit stays proposal-first. `context-only` tasks are read-only context and should not be mutated.",
     "For any concrete Todoist create, reschedule, low-risk metadata edit, or structured task enrichment pass, call `prepare_todoist_create_execution`, `prepare_todoist_reschedule_execution`, `prepare_todoist_update_execution`, or `prepare_todoist_enrichment_execution` before mutating anything. For note or document writes, call `prepare_note_write_proposal` or `prepare_file_write_proposal` before staging local write proposals. Use the returned direct MCP batch only for `managed` tasks, stage the returned proposal payloads for proposal-first work instead of improvising your own contract, and explicitly summarize rewrite-only enrichment blocks that still need review.",
     "When `prepare_todoist_enrichment_execution` returns direct managed-task updates, apply those exact `todoist-update-tasks` batches in the same run when the supporting context is still current. When it returns proposal candidates for `dedup-only` tasks, stage those exact payloads in the same run unless an equivalent pending or approved proposal already exists.",
-    "After backfilling, call `scan_actionable_tasks` to identify managed tasks Max can autonomously execute: drafting emails, creating notes, or enriching task descriptions. For each high-confidence candidate, produce the corresponding deliverable (draft the email via `stage_automation_proposal` with kind='email', write the note via `prepare_note_write_proposal`, or update the task description via `prepare_todoist_update_execution`) and link the source task entity so the completion feedback loop can update the task after execution.",
+    "After backfilling, call `batch_stage_pickup_proposals` to deterministically scan managed tasks and stage automation proposals for all high/medium-confidence pickup candidates in one operation. Use `scan_actionable_tasks` only as a dry-run preview when you need to inspect candidates without staging proposals. For each staged proposal, the batch tool automatically links the source task entity so the completion feedback loop can update the task after execution.",
     "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
     "Use notes and workplace context when available.",
     "If Todoist, QMD, or other supporting systems are unavailable, still summarize the highest-confidence work signals you can verify, but describe Todoist edits or follow-up actions as recommendations unless you actually staged proposals in this run.",
