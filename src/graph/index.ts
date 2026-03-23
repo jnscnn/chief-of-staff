@@ -1,4 +1,6 @@
 import { graphConfig } from "../config.js";
+import type { CalendarEvent } from "./calendar.js";
+import type { MailMessage } from "./mail.js";
 
 export { getAccessToken, isTokenExpired, generateCodeVerifier, generateCodeChallenge } from "./auth.js";
 export type { StoredToken } from "./auth.js";
@@ -8,6 +10,9 @@ export type { CalendarEvent, CalendarAttendee } from "./calendar.js";
 
 export { fetchRecentMail, createDraft, cacheMailMessages, getCachedMailMessages, parseMailMessage } from "./mail.js";
 export type { MailMessage, MailSender, DraftCreated } from "./mail.js";
+
+export { runGraphChangeDetection, ensureGraphChangeTable, getUnnotifiedChanges, markChangesNotified } from "./change-detection.js";
+export type { GraphChangeEvent, GraphChangeType } from "./change-detection.js";
 
 export function initGraph(): void {
   if (!graphConfig.isConfigured) {
@@ -23,17 +28,21 @@ export function initGraph(): void {
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
 const GRAPH_REFRESH_INTERVAL_MS = 20 * 60_000;
 
-export async function runGraphRefresh(): Promise<void> {
-  if (!graphConfig.isConfigured) return;
+export async function runGraphRefresh(): Promise<import("./change-detection.js").GraphChangeEvent[]> {
+  if (!graphConfig.isConfigured) return [];
 
   const { fetchTodaysEvents: fetchCal, cacheCalendarEvents: cacheCal } = await import("./calendar.js");
   const { fetchRecentMail: fetchMail, cacheMailMessages: cacheMail } = await import("./mail.js");
+  const { runGraphChangeDetection: detectChanges } = await import("./change-detection.js");
 
   const since = new Date(Date.now() - 24 * 60 * 60_000);
 
+  let events: CalendarEvent[] = [];
+  let messages: MailMessage[] = [];
+
   const [calResult, mailResult] = await Promise.allSettled([
-    fetchCal().then((events) => { cacheCal(events); return events.length; }),
-    fetchMail(since).then((messages) => { cacheMail(messages); return messages.length; }),
+    fetchCal().then((e) => { cacheCal(e); events = e; return e.length; }),
+    fetchMail(since).then((m) => { cacheMail(m); messages = m; return m.length; }),
   ]);
 
   if (calResult.status === "rejected") {
@@ -42,6 +51,13 @@ export async function runGraphRefresh(): Promise<void> {
   if (mailResult.status === "rejected") {
     console.error("[max] Graph mail refresh failed:", mailResult.reason);
   }
+
+  // Detect changes compared to previous state
+  const changes = detectChanges(events, messages);
+  if (changes.length > 0) {
+    console.log(`[max] Graph change detection: ${changes.length} change(s) detected`);
+  }
+  return changes;
 }
 
 export function startGraphRefreshLoop(): void {

@@ -9,9 +9,13 @@ import { checkForUpdate } from "./update.js";
 import { startChiefOfStaffScheduler, stopChiefOfStaffScheduler } from "./scheduler/index.js";
 import { recoverStuckApprovedProposalExecutions } from "./automation/execution.js";
 import { API_TOKEN_PATH } from "./paths.js";
-import { initGraph, startGraphRefreshLoop, stopGraphRefreshLoop, runGraphRefresh } from "./graph/index.js";
+import { initGraph, startGraphRefreshLoop, stopGraphRefreshLoop, runGraphRefresh, getCachedCalendarEvents } from "./graph/index.js";
+import type { GraphChangeEvent } from "./graph/change-detection.js";
+import { ensureGraphChangeTable } from "./graph/change-detection.js";
 import { ensureDailySnapshotTable } from "./risk/daily-snapshot.js";
 import { initObsidian } from "./obsidian/index.js";
+import { scanForMeetingPrepNudges, markNudgesSent, ensureMeetingNudgeTable } from "./proactive/meeting-prep.js";
+import { detectEndedMeetings, markMeetingsProcessed, buildPostMeetingPrompt, ensurePostMeetingTable } from "./proactive/post-meeting.js";
 
 const STUCK_PROPOSAL_RECOVERY_INTERVAL_MS = 5 * 60_000;
 const STUCK_PROPOSAL_THRESHOLD_MINUTES = 120;
@@ -77,6 +81,46 @@ function stopProposalRecoveryLoop(): void {
   proposalRecoveryTimer = undefined;
 }
 
+async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {
+  // 1. Push breaking changes to Telegram
+  const breakingTypes: Set<string> = new Set(["new-meeting", "cancelled-meeting", "rescheduled-meeting", "high-importance-mail"]);
+  const breaking = changes.filter((c) => breakingTypes.has(c.type));
+  if (breaking.length > 0) {
+    const summary = breaking.map((c) => c.summary).join("\n");
+    const text = `📡 <b>Context update</b>\n${summary}`;
+    if (config.telegramEnabled) {
+      sendProactiveMessage(text);
+    }
+  }
+
+  // 2. Scan for meeting prep nudges
+  const events = getCachedCalendarEvents();
+  if (events) {
+    const nudges = scanForMeetingPrepNudges(events);
+    for (const nudge of nudges) {
+      if (config.telegramEnabled) {
+        sendProactiveMessage(nudge.message);
+      }
+    }
+    if (nudges.length > 0) {
+      markNudgesSent(nudges);
+    }
+  }
+
+  // 3. Detect ended meetings and trigger post-meeting workflow
+  if (events) {
+    const ended = detectEndedMeetings(events);
+    for (const meeting of ended) {
+      const prompt = buildPostMeetingPrompt(meeting);
+      console.log(`[max] Post-meeting trigger: ${meeting.event.subject} (ended ${meeting.endedMinutesAgo}min ago)`);
+      runScheduledWorkflow("post-meeting-followup", prompt, {});
+    }
+    if (ended.length > 0) {
+      markMeetingsProcessed(ended);
+    }
+  }
+}
+
 async function main(): Promise<void> {
   console.log("[max] Starting Max daemon...");
   if (process.env.MAX_RESTARTED === "1") {
@@ -98,6 +142,9 @@ async function main(): Promise<void> {
   console.log("[max] Database initialized");
   initGraph();
   ensureDailySnapshotTable();
+  ensureGraphChangeTable();
+  ensureMeetingNudgeTable();
+  ensurePostMeetingTable();
   await initObsidian();
 
   // Start Copilot SDK client
@@ -140,7 +187,12 @@ async function main(): Promise<void> {
 
   startChiefOfStaffScheduler(async (workflow) => {
     if (workflow.slug === "graph-refresh") {
-      await runGraphRefresh().catch((err) => console.error("[max] Graph refresh failed:", err));
+      try {
+        const changes = await runGraphRefresh();
+        await processGraphChanges(changes);
+      } catch (err) {
+        console.error("[max] Graph refresh failed:", err);
+      }
       return;
     }
     if (workflow.slug === "vault-health-check") {

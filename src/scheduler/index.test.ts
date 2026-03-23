@@ -190,10 +190,11 @@ test("default workflow seeds match the core cadence plus optional follow-through
       intervalMinutes: 240,
       activeStartHour: 8,
       activeEndHour: 18,
-      enabled: false,
+      enabled: true,
     },
   );
-  assert.equal(meetingPrep?.enabled, false);
+  assert.equal(meetingPrep?.enabled, true);
+  assert.equal(meetingPrep?.intervalMinutes, 120);
 });
 
 test("interval workflows honor active-hour windows", () => {

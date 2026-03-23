@@ -180,6 +180,11 @@ export async function autoExecuteApprovedProposal(
     return;
   }
 
+  if (proposal.kind === "email") {
+    await executeEmailDraftProposal(proposal);
+    return;
+  }
+
   if (proposal.kind === "todoist") {
     if (!dispatch) {
       recordProposalExecutionTrace(proposal.id, "dispatcher_missing", "Automatic Todoist execution is unavailable because no dispatcher is configured.");
@@ -301,6 +306,37 @@ function executeLocalFilesProposal(proposal: AutomationProposalRecord): void {
     outcome.ok ? "applied" : "failed",
     outcome.ok ? appendCatalogWarning(outcome.value, catalogWarning) : outcome.note,
   );
+}
+
+async function executeEmailDraftProposal(proposal: AutomationProposalRecord): Promise<void> {
+  let payload: { to: string; subject: string; body: string; threadId?: string };
+  try {
+    payload = JSON.parse(proposal.payloadJson ?? "{}");
+    if (!payload.to || !payload.subject || !payload.body) {
+      throw new Error("Missing required fields: to, subject, body");
+    }
+  } catch (err) {
+    recordProposalExecutionTrace(proposal.id, "validation_failed", `Invalid email draft payload: ${err instanceof Error ? err.message : String(err)}`);
+    completeIfStillApproved(
+      proposal.id,
+      `Email draft failed: invalid payload — ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return;
+  }
+
+  if (!claimAutomationProposalExecution(proposal.id)) return;
+
+  recordProposalExecutionTrace(proposal.id, "email_draft_started", `Creating Outlook draft: to=${payload.to}, subject="${payload.subject}"`);
+
+  try {
+    const { createDraft } = await import("../graph/mail.js");
+    const result = await createDraft(payload.to, payload.subject, payload.body, payload.threadId);
+    recordProposalExecutionTrace(proposal.id, "email_draft_created", `Draft created in Outlook: id=${result.id}`);
+    completeAutomationProposal(proposal.id, "applied", `Email draft created in Outlook Drafts (id: ${result.id}). Review and send from Outlook.`);
+  } catch (err) {
+    recordProposalExecutionTrace(proposal.id, "email_draft_failed", `Draft creation failed: ${err instanceof Error ? err.message : String(err)}`);
+    completeAutomationProposal(proposal.id, "failed", `Email draft failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 async function dispatchTodoistProposal(

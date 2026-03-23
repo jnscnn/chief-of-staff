@@ -279,7 +279,7 @@ export function buildFollowThroughLoopPrompt(opts?: { userInitiated?: boolean })
     "Run the follow-through loop using the `chief-of-staff`, `followup-ops`, and `asset-generation` skills.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, vault conventions, and drafting language.",
     "Start from first principles: a chief of staff should not drop commitments, should preserve context in notes, should keep the task system honest, and should turn raw work into operator-ready outputs.",
-    "Review recent WorkIQ / M365 signals, Todoist task state, and relevant QMD / Obsidian notes before deciding what to surface.",
+    "Call `get_calendar_events` and `get_recent_mail` for today's context, then review Todoist task state and relevant QMD / Obsidian notes before deciding what to surface.",
     "Prioritize four output lanes in this order: `Email drafts`, `Task updates`, `Notes to write`, and `Assets to generate`.",
     "Use `Email drafts` for replies, nudges, follow-up asks, and stakeholder updates that Jonas is likely to send soon. Draft the email inline first, and keep any remote email mutation proposal-first.",
     "Use `Task updates` for concrete follow-up capture, reschedules, or low-risk hygiene that prevents work from being dropped. Call `prepare_todoist_create_execution`, `prepare_todoist_reschedule_execution`, `prepare_todoist_update_execution`, or `prepare_todoist_enrichment_execution` before mutating or staging Todoist work, reuse exact returned payloads, and avoid duplicates when a matching task already exists.",
@@ -317,6 +317,17 @@ export function buildContextRefreshPrompt(): string {
     "Do not surface anything to the user. If there are no contacts or workstreams to update, return a single brief internal status line only.",
   ];
   return lines.join(" ");
+}
+
+export function buildMeetingNoteSyncPrompt(): string {
+  return [
+    "Run the meeting note sync using the `chief-of-staff` skill.",
+    "Call `get_calendar_events` with days_ahead=1 to find today's meetings.",
+    "For each meeting that has ended, check if a meeting note already exists using `find_person_note` and `resolve_project_folder`.",
+    "For meetings without notes, create one using `create_meeting_note` with attendee details, project context, and any available action items.",
+    "Update `update_person_last_contact` for key external attendees.",
+    "Keep all writes idempotent. Do not overwrite user-edited notes.",
+  ].join(" ");
 }
 
 export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
@@ -366,15 +377,15 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       intervalMinutes: 240,
       activeStartHour: chiefOfStaffProfile.schedule.activeHoursStartHour,
       activeEndHour: chiefOfStaffProfile.schedule.activeHoursEndHour,
-      enabled: false,
+      enabled: true,
     },
     {
       slug: "meeting-prep-scan",
       description: "Optional/manual meeting prep scan; no longer part of the recurring background cadence.",
       prompt: buildMeetingPrepScanPrompt(),
       scheduleKind: "interval",
-      intervalMinutes: 240,
-      enabled: false,
+      intervalMinutes: 120,
+      enabled: true,
     },
     {
       slug: "graph-refresh",
@@ -387,12 +398,12 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
     {
       slug: "meeting-note-sync",
       description: "Create Obsidian meeting notes for meetings that ended in the last 2 hours, and update person last-contact fields.",
-      prompt: "",
+      prompt: buildMeetingNoteSyncPrompt(),
       scheduleKind: "interval",
       intervalMinutes: 30,
       activeStartHour: chiefOfStaffProfile.schedule.activeHoursStartHour,
       activeEndHour: chiefOfStaffProfile.schedule.activeHoursEndHour,
-      enabled: false, // activated when M3 calendar signal is live
+      enabled: true,
     },
     {
       slug: "weekly-review-draft",
@@ -447,7 +458,6 @@ function migrateWorkflowCadence(): void {
   setScheduledWorkflowEnabled("daily-briefing", false);
   setScheduledWorkflowEnabled("inbox-triage", false);
   setScheduledWorkflowEnabled("task-hygiene", false);
-  setScheduledWorkflowEnabled("meeting-prep-scan", false);
 }
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
