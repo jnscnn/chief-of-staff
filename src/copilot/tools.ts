@@ -91,6 +91,16 @@ import {
   prepareTodoistRescheduleExecution,
   prepareTodoistUpdateExecution,
 } from "../todoist/executor.js";
+import {
+  toolCreateMeetingNote,
+  toolUpdatePersonLastContact,
+  toolCreateWeeklyReviewDraft,
+  toolRunVaultHealthCheck,
+  toolResolveProjectFolder,
+  toolFindPersonNote,
+  toolSyncMeetingNotes,
+  isObsidianEnabled,
+} from "../obsidian/index.js";
 
 function isTimeoutError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -2506,6 +2516,134 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           metadata_json: args.metadata_json ?? null,
         });
         return `Workstream saved: ${args.name}`;
+      },
+    }),
+
+    // ── Obsidian auto-upkeep tools (M4: Shared Brain) ──────────────────────
+
+    defineTool("create_meeting_note", {
+      description:
+        "Create or update an Obsidian meeting note for a completed calendar event. " +
+        "Routes to the correct project or area folder based on the project ID or area name. " +
+        "Falls back to 00 Inbox if no match. Idempotent — updates in place if already written by Max. " +
+        "Skips if the user has edited the note since Max last wrote it.",
+      parameters: z.object({
+        event_id: z.string().describe("Graph calendar event ID"),
+        title: z.string().describe("Meeting title"),
+        start_at: z.string().describe("ISO datetime of meeting start"),
+        end_at: z.string().describe("ISO datetime of meeting end"),
+        attendees: z.array(z.object({
+          display_name: z.string(),
+          email: z.string(),
+        })).describe("Meeting attendees"),
+        organizer_name: z.string().describe("Organizer display name"),
+        organizer_email: z.string().describe("Organizer email"),
+        project_id: z.string().nullable().optional().describe("Resolved P-number e.g. 'P003', or null"),
+        area_name: z.string().nullable().optional().describe("Area name e.g. 'Commerzbank', or null"),
+        body_preview: z.string().optional().describe("Short body preview from the calendar event"),
+        action_items: z.array(z.string()).optional().describe("Action items extracted from the meeting"),
+        dry_run: z.boolean().optional().describe("If true, return the diff without writing"),
+      }),
+      handler: async (args) => {
+        const result = await toolCreateMeetingNote({
+          event: {
+            id: args.event_id,
+            title: args.title,
+            startAt: new Date(args.start_at),
+            endAt: new Date(args.end_at),
+            attendees: args.attendees.map((a) => ({ displayName: a.display_name, email: a.email })),
+            organizer: { displayName: args.organizer_name, email: args.organizer_email },
+            bodyPreview: args.body_preview,
+          },
+          projectId: args.project_id ?? null,
+          areaName: args.area_name ?? null,
+          actionItems: args.action_items,
+        }, { dryRun: args.dry_run });
+        return JSON.stringify(result);
+      },
+    }),
+
+    defineTool("update_person_last_contact", {
+      description:
+        "Update the last-contact date in an Obsidian person note. " +
+        "Only updates if the new date is more recent than the current value. " +
+        "Uses the vault person index to resolve the note path. " +
+        "Skips if the user has edited the note since Max last wrote it.",
+      parameters: z.object({
+        vault_path: z.string().describe("Absolute vault path to the person note"),
+        new_date: z.string().describe("ISO date string of the most recent interaction"),
+      }),
+      handler: async (args) => {
+        const result = await toolUpdatePersonLastContact(args.vault_path, new Date(args.new_date));
+        return JSON.stringify(result);
+      },
+    }),
+
+    defineTool("create_weekly_review_draft", {
+      description:
+        "Create a weekly review draft note in 40 Resources/ following the vault template. " +
+        "Pre-fills task control, project scan, and people scan sections from provided data. " +
+        "Idempotent — overwrites only if Max wrote the current version. " +
+        "Run every Friday afternoon.",
+      parameters: z.object({
+        week_label: z.string().describe("ISO week label e.g. '2026-W13'"),
+        completed_tasks: z.array(z.string()).describe("Tasks completed this week from Todoist"),
+        project_health_summary: z.array(z.string()).describe("One-line health signal per active project"),
+        inbox_task_summary: z.array(z.string()).describe("Open inbox tasks to review"),
+        meeting_notes_summary: z.array(z.string()).optional().describe("Meeting notes written by Max this week"),
+      }),
+      handler: async (args) => {
+        const now = new Date();
+        const result = await toolCreateWeeklyReviewDraft({
+          weekLabel: args.week_label,
+          weekStartDate: now,
+          weekEndDate: now,
+          completedTasks: args.completed_tasks,
+          projectHealthSummary: args.project_health_summary,
+          inboxTaskSummary: args.inbox_task_summary,
+          meetingNotesSummary: args.meeting_notes_summary ?? [],
+        });
+        return JSON.stringify(result);
+      },
+    }),
+
+    defineTool("run_vault_health_check", {
+      description:
+        "Scan the Obsidian vault for stale notes (not updated in 30+ days), orphaned open tasks in old meeting notes, and inbox file backlog. " +
+        "Read-only — no writes. Returns a health report for use in the morning briefing or weekly review.",
+      parameters: z.object({}),
+      handler: async () => {
+        const result = await toolRunVaultHealthCheck();
+        return JSON.stringify(result);
+      },
+    }),
+
+    defineTool("find_person_note", {
+      description:
+        "Find an Obsidian person note by display name and optionally email. " +
+        "Returns the vault path, relationship type, and role if found. " +
+        "Does not create new notes.",
+      parameters: z.object({
+        display_name: z.string().describe("Person display name to look up"),
+        email: z.string().optional().describe("Optional email for tiebreaking"),
+      }),
+      handler: async (args) => {
+        const result = await toolFindPersonNote(args.display_name, args.email);
+        return result ? JSON.stringify(result) : "No person note found";
+      },
+    }),
+
+    defineTool("resolve_project_folder", {
+      description:
+        "Look up active Obsidian project folders from the vault's Project Registry. " +
+        "Returns the display name, folder path, and status for one or all projects. " +
+        "Use to resolve the correct folder before writing a meeting note or asset.",
+      parameters: z.object({
+        project_id: z.string().optional().describe("Optional P-number to filter e.g. 'P003'. Omit to return all active projects."),
+      }),
+      handler: async (args) => {
+        const result = await toolResolveProjectFolder(args.project_id);
+        return JSON.stringify(result);
       },
     }),
   ];

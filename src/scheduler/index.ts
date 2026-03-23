@@ -370,6 +370,34 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       intervalMinutes: 20,
       enabled: true,
     },
+    {
+      slug: "meeting-note-sync",
+      description: "Create Obsidian meeting notes for meetings that ended in the last 2 hours, and update person last-contact fields.",
+      prompt: "",
+      scheduleKind: "interval",
+      intervalMinutes: 30,
+      activeStartHour: chiefOfStaffProfile.schedule.activeHoursStartHour,
+      activeEndHour: chiefOfStaffProfile.schedule.activeHoursEndHour,
+      enabled: false, // activated when M3 calendar signal is live
+    },
+    {
+      slug: "weekly-review-draft",
+      description: "Create the weekly review draft note in Obsidian every Friday afternoon.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 16,
+      minute: 30,
+      enabled: false, // activated when M4 ships
+    },
+    {
+      slug: "vault-health-check",
+      description: "Scan the Obsidian vault for stale notes, orphaned tasks, and inbox backlog.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 6,
+      minute: 45,
+      enabled: false,
+    },
   ];
 }
 

@@ -10,6 +10,7 @@ import { startChiefOfStaffScheduler, stopChiefOfStaffScheduler } from "./schedul
 import { recoverStuckApprovedProposalExecutions } from "./automation/execution.js";
 import { API_TOKEN_PATH } from "./paths.js";
 import { initGraph, startGraphRefreshLoop, stopGraphRefreshLoop, runGraphRefresh } from "./graph/index.js";
+import { initObsidian } from "./obsidian/index.js";
 
 const STUCK_PROPOSAL_RECOVERY_INTERVAL_MS = 5 * 60_000;
 const STUCK_PROPOSAL_THRESHOLD_MINUTES = 120;
@@ -95,6 +96,7 @@ async function main(): Promise<void> {
   getDb();
   console.log("[max] Database initialized");
   initGraph();
+  await initObsidian();
 
   // Start Copilot SDK client
   console.log("[max] Starting Copilot SDK client...");
@@ -137,6 +139,11 @@ async function main(): Promise<void> {
   startChiefOfStaffScheduler(async (workflow) => {
     if (workflow.slug === "graph-refresh") {
       await runGraphRefresh().catch((err) => console.error("[max] Graph refresh failed:", err));
+      return;
+    }
+    if (workflow.slug === "vault-health-check") {
+      const { toolRunVaultHealthCheck } = await import("./obsidian/index.js");
+      await toolRunVaultHealthCheck().catch((err) => console.error("[max] Vault health check failed:", err));
       return;
     }
     runScheduledWorkflow(workflow.slug, workflow.prompt, { runId: workflow.runId });
