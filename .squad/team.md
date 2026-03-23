@@ -19,6 +19,7 @@
 | Switch | QA Analyst | `.squad/agents/switch/charter.md` | ✅ Active |
 | Scribe | Session Logger | `.squad/agents/scribe/charter.md` | 📋 Silent |
 | Ralph | Work Monitor | `.squad/agents/ralph/charter.md` | 🔄 Monitor |
+| Niobe | Frontend Dev | `.squad/agents/niobe/charter.md` | ✅ Active |
 
 ## Project Context
 

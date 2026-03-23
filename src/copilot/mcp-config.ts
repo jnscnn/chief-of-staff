@@ -31,11 +31,32 @@ export interface MaxSessionMcpSelectionOptions {
   excludeServerNames?: readonly string[];
 }
 
+export const MAX_COPILOT_SESSION_TOOLS = 125;
+
 const HEADLESS_BROWSER_SERVER_HINTS = [/playwright/iu, /puppeteer/iu, /headless/iu];
 const DEVICE_CONTROL_SERVER_HINTS = [/^windows-mcp$/iu, /windows[-_]?mcp/iu, /uiautomation/iu, /device[-_ ]control/iu];
 const EXCEL_WORKER_SERVER_HINTS = [/\bexcel\b/iu, /\bxlsx\b/iu, /\bspreadsheet\b/iu, /\bworkbook\b/iu, /\bpivot\b/iu, /\bformula\b/iu];
 const POWERPOINT_WORKER_SERVER_HINTS = [/\bpowerpoint\b/iu, /\bpptx?\b/iu, /\bslides?\b/iu, /\bdeck\b/iu, /\bpresentation\b/iu];
 const FABRIC_WORKER_SERVER_HINTS = [/\bfabric\b/iu, /\bpower\s*bi\b/iu, /\bdax\b/iu, /\bsemantic model\b/iu, /\bdataset\b/iu, /\bmeasure\b/iu];
+/**
+ * Conservative per-server tool budgets used to reserve space for MCP-expanded
+ * tools before native tools are sent to the Copilot API. Slight overestimates
+ * are intentional so future MCP/plugin growth does not push sessions back over
+ * the hard 128-tool API limit.
+ */
+const MCP_SERVER_TOOL_BUDGETS: Record<string, number> = {
+  qmd: 24,
+  todoist: 20,
+  workiq: 22,
+  context7: 12,
+  "microsoft-learn": 12,
+  playwright: 18,
+  "excel-mcp": 12,
+  powerpoint: 12,
+  "ppt-mcp": 12,
+  fabric: 12,
+};
+const DEFAULT_MCP_SERVER_TOOL_BUDGET = 16;
 /**
  * Orchestrator only needs workflow-essential servers; reference/browser servers
  * are delegated to workers. Keeps the orchestrator tool count under the API
@@ -81,6 +102,15 @@ export function createMcpRuntimeSnapshot(
     count: snapshots.length,
     servers: snapshots,
   };
+}
+
+export function estimateMaxSessionMcpToolBudget(
+  servers: Record<string, MCPServerConfig>,
+): number {
+  return Object.keys(servers).reduce(
+    (total, serverName) => total + (MCP_SERVER_TOOL_BUDGETS[serverName] ?? DEFAULT_MCP_SERVER_TOOL_BUDGET),
+    0,
+  );
 }
 
 export function applyMaxSessionMcpPolicy(

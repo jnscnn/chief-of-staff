@@ -40,7 +40,11 @@ import { homedir } from "os";
 import { listSkills, createSkill, removeSkill } from "./skills.js";
 import { chiefOfStaffProfile, config, persistModel } from "../config.js";
 import { SESSIONS_DIR } from "../paths.js";
-import { selectMaxSessionMcpServers } from "./mcp-config.js";
+import {
+  MAX_COPILOT_SESSION_TOOLS,
+  estimateMaxSessionMcpToolBudget,
+  selectMaxSessionMcpServers,
+} from "./mcp-config.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
@@ -604,6 +608,111 @@ function buildMcpServerKey(servers: Record<string, MCPServerConfig>): string {
   return Object.keys(servers).sort().join("|");
 }
 
+/**
+ * Workflow-critical tools that should survive budget pressure.
+ * Any new tool not added here is treated as lower-priority and will be trimmed
+ * before these core tools if the Copilot API tool budget is exceeded.
+ */
+const CORE_ORCHESTRATOR_TOOL_NAMES = new Set([
+  "create_worker_session",
+  "delegate_followup_email_review",
+  "send_to_worker",
+  "list_sessions",
+  "check_session_status",
+  "kill_session",
+  "grant_temporary_write_access",
+  "set_permission_rule",
+  "prepare_note_write_proposal",
+  "prepare_meeting_note_write_proposal",
+  "prepare_file_write_proposal",
+  "list_scheduled_workflows",
+  "backfill_todoist_tasks_workgraph",
+  "prepare_todoist_create_execution",
+  "prepare_todoist_reschedule_execution",
+  "prepare_todoist_update_execution",
+  "prepare_todoist_enrichment_execution",
+  "set_scheduled_workflow_state",
+  "get_shown_items",
+  "mark_items_shown",
+  "stage_automation_proposal",
+  "list_automation_proposals",
+  "get_automation_proposal",
+  "claim_automation_proposal_execution",
+  "approve_automation_proposal",
+  "reject_automation_proposal",
+  "complete_automation_proposal",
+  "complete_todoist_automation_proposal",
+  "remember",
+  "record_inbox_triage_feedback",
+  "list_inbox_triage_feedback",
+  "recall",
+  "forget",
+  "get_accounts",
+  "get_contacts",
+  "get_workstreams",
+  "get_workflow_health_scorecard",
+  "get_daily_summary_snapshot",
+  "upsert_account",
+  "upsert_contact",
+  "upsert_workstream",
+  "create_meeting_note",
+  "update_person_last_contact",
+  "create_weekly_review_draft",
+  "run_vault_health_check",
+  "find_person_note",
+  "resolve_project_folder",
+  "get_calendar_events",
+  "get_recent_mail",
+  "get_risk_flags",
+  "get_overnight_delta",
+  "scan_actionable_tasks",
+  "batch_stage_pickup_proposals",
+  "record_decision",
+  "record_commitment",
+  "get_stakeholder_briefing",
+  "get_meeting_packet",
+  "get_commitments",
+  "fulfill_commitment",
+]);
+
+function enforceNativeToolBudget(
+  tools: Tool<any>[],
+  mcpServers: Record<string, MCPServerConfig>,
+): Tool<any>[] {
+  const reservedMcpToolBudget = estimateMaxSessionMcpToolBudget(mcpServers);
+  const nativeToolBudget = Math.max(0, MAX_COPILOT_SESSION_TOOLS - reservedMcpToolBudget);
+  const estimatedTotal = tools.length + reservedMcpToolBudget;
+
+  if (estimatedTotal <= MAX_COPILOT_SESSION_TOOLS) {
+    return tools;
+  }
+
+  const prioritized = tools.map((tool, index) => ({
+    tool,
+    index,
+    priority: CORE_ORCHESTRATOR_TOOL_NAMES.has(tool.name) ? 0 : 1,
+  }));
+  const keptIndexes = new Set(
+    [...prioritized]
+      .sort((left, right) => left.priority - right.priority || left.index - right.index)
+      .slice(0, nativeToolBudget)
+      .map(({ index }) => index),
+  );
+  const keptTools = prioritized
+    .filter(({ index }) => keptIndexes.has(index))
+    .sort((left, right) => left.index - right.index)
+    .map(({ tool }) => tool);
+  const trimmedToolNames = prioritized
+    .filter(({ index }) => !keptIndexes.has(index))
+    .map(({ tool }) => tool.name);
+
+  console.warn(
+    `[max] Tool budget warning: estimated ${estimatedTotal} total tools (${tools.length} native + ${reservedMcpToolBudget} MCP reserve). ` +
+      `Capping native tools to ${nativeToolBudget}/${MAX_COPILOT_SESSION_TOOLS}. Trimmed ${trimmedToolNames.length} tool(s): ${trimmedToolNames.join(", ")}`,
+  );
+  return keptTools;
+}
+
 function getWorkerSystemMessage(specialist?: SpecialistDefinition): string {
   const specialistBlock = specialist
     ? [
@@ -880,7 +989,7 @@ function queueApprovedProposalExecution(proposalId: number): void {
 }
 
 export function createTools(deps: ToolDeps): Tool<any>[] {
-  return [
+  const tools: Tool<any>[] = [
     defineTool("create_worker_session", {
       description:
         "Create a new Copilot CLI worker session in a specific directory. " +
@@ -3132,6 +3241,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       },
     }),
   ];
+  return enforceNativeToolBudget(tools, deps.mcpServers);
 }
 
 function formatAge(date: Date): string {

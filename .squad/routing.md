@@ -11,6 +11,7 @@ How to decide who handles what.
 | Code review and risk analysis | Morpheus | Review PRs, check quality, surface meaningful risks |
 | Tooling, CI, and developer workflow | Tank | Build tooling, automation plumbing, CI fixes, workflow maintenance |
 | Testing and release readiness | Switch | Write tests, find edge cases, verify fixes |
+| Dashboard UI and frontend design | Niobe | Dashboard redesign, HTML/CSS, visual hierarchy, interaction patterns |
 | Work monitoring and backlog hygiene | Ralph | Check the board, spot stalled work, keep the queue moving |
 | Async issue work (bugs, tests, small features) | @copilot 🤖 | Well-defined tasks matching capability profile |
 | Session logging | Scribe | Automatic — never needs routing |
