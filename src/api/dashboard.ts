@@ -802,6 +802,143 @@ export function renderDashboardPage(): string {
         gap: 14px;
       }
 
+      /* ── Stakeholders view ── */
+      .stakeholders-layout {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+      }
+      @media (max-width: 1100px) {
+        .stakeholders-layout { grid-template-columns: 1fr; }
+      }
+      .stakeholders-full-width {
+        grid-column: 1 / -1;
+      }
+      .sh-decision-item {
+        padding: 12px 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-subtle);
+        cursor: default;
+      }
+      .sh-decision-item + .sh-decision-item { margin-top: 8px; }
+      .sh-decision-status {
+        display: inline-block;
+        font-size: 10px;
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-weight: 600;
+      }
+      .sh-decision-status.active { background: var(--good-muted); color: var(--good); }
+      .sh-decision-status.superseded { background: var(--warn-muted); color: var(--warn); }
+      .sh-decision-status.reversed { background: var(--bad-muted); color: var(--bad); }
+      .sh-commitment-item {
+        padding: 12px 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-subtle);
+      }
+      .sh-commitment-item + .sh-commitment-item { margin-top: 8px; }
+      .sh-commitment-item.overdue {
+        border-color: var(--bad);
+        background: var(--bad-muted);
+      }
+      .sh-commitment-item.at-risk {
+        border-color: var(--warn);
+        background: var(--warn-muted);
+      }
+      .sh-commitment-status {
+        display: inline-block;
+        font-size: 10px;
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-weight: 600;
+      }
+      .sh-commitment-status.open { background: var(--info-muted); color: var(--info); }
+      .sh-commitment-status.overdue { background: var(--bad-muted); color: var(--bad); }
+      .sh-commitment-status.fulfilled { background: var(--good-muted); color: var(--good); }
+      .sh-commitment-status.cancelled { background: var(--border); color: var(--text-tertiary); }
+      .sh-contact-card {
+        padding: 14px;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg-subtle);
+      }
+      .sh-contact-card + .sh-contact-card { margin-top: 10px; }
+      .sh-contact-card h4 {
+        margin: 0 0 6px 0;
+        font-family: var(--font-display);
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .sh-contact-card .sh-card-meta {
+        color: var(--text-secondary);
+        font-size: 12px;
+        margin-bottom: 8px;
+      }
+      .sh-contact-card .sh-card-chips {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .sh-chip {
+        font-size: 10px;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-family: var(--font-mono);
+        background: var(--accent-glow);
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+      }
+      .sh-chip.risk {
+        background: var(--bad-muted);
+        border-color: var(--bad);
+        color: var(--bad);
+      }
+      .sh-deadline {
+        font-size: 11px;
+        color: var(--text-tertiary);
+        font-family: var(--font-mono);
+      }
+      .sh-deadline.overdue { color: var(--bad); font-weight: 600; }
+      .sh-deadline.soon { color: var(--warn); font-weight: 500; }
+      .sh-filter-bar {
+        display: flex;
+        gap: 4px;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+      }
+      .sh-filter-bar button {
+        font-size: 11px;
+        padding: 4px 10px;
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .sh-filter-bar button.active {
+        background: var(--accent-muted);
+        color: var(--accent);
+      }
+      .sh-stakeholder-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--bad);
+        color: white;
+        font-size: 10px;
+        font-weight: 700;
+      }
+
       /* ── Shared list/detail styles ── */
       .list { display: grid; gap: 10px; }
       .list-item {
@@ -980,6 +1117,7 @@ export function renderDashboardPage(): string {
         <button class="rail-tab" data-view="decisions">Decisions <span class="rail-badge" id="decisions-badge"></span></button>
         <button class="rail-tab" data-view="comms">Comms</button>
         <button class="rail-tab" data-view="ops">Ops</button>
+        <button class="rail-tab" data-view="stakeholders">Stakeholders <span class="rail-badge sh-stakeholder-badge" id="stakeholders-badge"></span></button>
         <button class="rail-tab" data-view="system">System</button>
       </div>
       <div class="rail-right">
@@ -1171,6 +1309,61 @@ export function renderDashboardPage(): string {
         </div>
       </section>
 
+      <!-- ═══ STAKEHOLDERS ═══ -->
+      <section class="view" data-view="stakeholders" style="display:none">
+        <div class="stakeholders-layout">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Open commitments</h2>
+                <p>Active commitments sorted by deadline. Overdue items highlighted.</p>
+              </div>
+            </div>
+            <div class="sh-filter-bar" id="sh-commitment-filter">
+              <button class="secondary active" data-filter="active">Open &amp; Overdue</button>
+              <button class="secondary" data-filter="overdue">Overdue only</button>
+              <button class="secondary" data-filter="all">All</button>
+            </div>
+            <div id="sh-commitments-list">
+              <div class="empty">Loading commitments...</div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>At-risk commitments</h2>
+                <p>Past deadline or due within 48 hours.</p>
+              </div>
+            </div>
+            <div id="sh-atrisk-list">
+              <div class="empty">Loading at-risk items...</div>
+            </div>
+          </div>
+          <div class="panel stakeholders-full-width">
+            <div class="panel-header">
+              <div>
+                <h2>Decisions timeline</h2>
+                <p>Recent stakeholder decisions with linked contacts and accounts.</p>
+              </div>
+            </div>
+            <div id="sh-decisions-list">
+              <div class="empty">Loading decisions...</div>
+            </div>
+          </div>
+          <div class="panel stakeholders-full-width">
+            <div class="panel-header">
+              <div>
+                <h2>Contact health</h2>
+                <p>Contacts with recent decisions or open commitments.</p>
+              </div>
+            </div>
+            <div id="sh-contacts-list">
+              <div class="empty">Loading contacts...</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ═══ SYSTEM ═══ -->
       <section class="view" data-view="system" style="display:none">
         <div class="system-layout">
@@ -1320,7 +1513,7 @@ export function renderDashboardPage(): string {
               ? 'rail-tab active'
               : 'rail-tab';
           }
-          var titles = { pulse: 'PULSE', decisions: 'DECISIONS', comms: 'COMMS', ops: 'OPS', system: 'SYSTEM' };
+          var titles = { pulse: 'PULSE', decisions: 'DECISIONS', comms: 'COMMS', ops: 'OPS', stakeholders: 'STAKEHOLDERS', system: 'SYSTEM' };
           $('view-title').textContent = titles[viewName] || viewName.toUpperCase();
           state.currentView = viewName;
         }
@@ -1869,6 +2062,196 @@ export function renderDashboardPage(): string {
           }).join('');
         }
 
+        /* ── Stakeholder rendering ── */
+        var shCommitmentFilter = 'active';
+
+        function shDeadlineClass(deadline, status) {
+          if (!deadline) return '';
+          if (status === 'overdue') return 'overdue';
+          var ms = new Date(deadline).getTime();
+          var now = Date.now();
+          var in48h = now + 48 * 60 * 60 * 1000;
+          if (ms < now) return 'overdue';
+          if (ms <= in48h) return 'soon';
+          return '';
+        }
+
+        function renderShDecisions(decisions) {
+          var el = $('sh-decisions-list');
+          if (!el) return;
+          if (!Array.isArray(decisions) || decisions.length === 0) {
+            el.innerHTML = '<div class="empty">No stakeholder decisions recorded yet.</div>';
+            return;
+          }
+          el.innerHTML = decisions.map(function (d) {
+            var stakeholder = '';
+            if (d.contact_name) stakeholder += escapeHtml(d.contact_name);
+            if (d.account_name) stakeholder += (stakeholder ? ' · ' : '') + escapeHtml(d.account_name);
+            return '' +
+              '<div class="sh-decision-item">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
+                  '<span class="sh-decision-status ' + escapeHtml(d.status) + '">' + escapeHtml(d.status) + '</span>' +
+                  '<span class="sh-deadline">' + escapeHtml(formatDate(d.created_at)) + '</span>' +
+                '</div>' +
+                '<div style="font-weight:500;margin-bottom:4px">' + escapeHtml(d.decision) + '</div>' +
+                (stakeholder ? '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:4px">👤 ' + stakeholder + '</div>' : '') +
+                (d.rationale ? '<div style="font-size:12px;color:var(--text-tertiary);margin-bottom:2px">Rationale: ' + escapeHtml(d.rationale) + '</div>' : '') +
+                (d.outcome ? '<div style="font-size:12px;color:var(--good)">Outcome: ' + escapeHtml(d.outcome) + '</div>' : '') +
+                (d.proposal_id ? '<div style="font-size:11px;color:var(--text-tertiary);margin-top:4px;font-family:var(--font-mono)">proposal #' + d.proposal_id + '</div>' : '') +
+              '</div>';
+          }).join('');
+        }
+
+        function renderShCommitments(commitments) {
+          var el = $('sh-commitments-list');
+          if (!el) return;
+
+          var filtered = commitments;
+          if (shCommitmentFilter === 'active') {
+            filtered = commitments.filter(function (c) { return c.status === 'open' || c.status === 'overdue'; });
+          } else if (shCommitmentFilter === 'overdue') {
+            filtered = commitments.filter(function (c) { return c.status === 'overdue'; });
+          }
+
+          if (filtered.length === 0) {
+            el.innerHTML = '<div class="empty">No commitments match this filter.</div>';
+            return;
+          }
+
+          el.innerHTML = filtered.map(function (c) {
+            var itemClass = 'sh-commitment-item';
+            if (c.status === 'overdue') itemClass += ' overdue';
+            var stakeholder = '';
+            if (c.contact_name) stakeholder += escapeHtml(c.contact_name);
+            if (c.account_name) stakeholder += (stakeholder ? ' · ' : '') + escapeHtml(c.account_name);
+            var dlClass = shDeadlineClass(c.deadline, c.status);
+            return '' +
+              '<div class="' + itemClass + '">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
+                  '<span class="sh-commitment-status ' + escapeHtml(c.status) + '">' + escapeHtml(c.status) + '</span>' +
+                  (c.deadline ? '<span class="sh-deadline ' + dlClass + '">' + (c.status === 'overdue' ? '🔴 ' : '') + escapeHtml(formatDate(c.deadline)) + '</span>' : '') +
+                '</div>' +
+                '<div style="font-weight:500;margin-bottom:4px">' + escapeHtml(c.commitment) + '</div>' +
+                (stakeholder ? '<div style="font-size:12px;color:var(--text-secondary)">👤 ' + stakeholder + '</div>' : '') +
+                (c.evidence ? '<div style="font-size:12px;color:var(--text-tertiary);margin-top:4px">Evidence: ' + escapeHtml(c.evidence) + '</div>' : '') +
+              '</div>';
+          }).join('');
+        }
+
+        function renderShAtRisk(commitments) {
+          var el = $('sh-atrisk-list');
+          if (!el) return;
+          var now = Date.now();
+          var in48h = now + 48 * 60 * 60 * 1000;
+          var atRisk = (commitments || []).filter(function (c) {
+            if (c.status === 'overdue') return true;
+            if (c.status !== 'open' || !c.deadline) return false;
+            var ms = new Date(c.deadline).getTime();
+            return ms <= in48h;
+          });
+
+          if (atRisk.length === 0) {
+            el.innerHTML = '<div class="empty">No at-risk commitments. All clear.</div>';
+            return;
+          }
+
+          el.innerHTML = atRisk.map(function (c) {
+            var isOverdue = c.status === 'overdue' || (c.deadline && new Date(c.deadline).getTime() < now);
+            var itemClass = 'sh-commitment-item' + (isOverdue ? ' overdue' : ' at-risk');
+            var stakeholder = '';
+            if (c.contact_name) stakeholder += escapeHtml(c.contact_name);
+            if (c.account_name) stakeholder += (stakeholder ? ' · ' : '') + escapeHtml(c.account_name);
+            return '' +
+              '<div class="' + itemClass + '">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
+                  '<span class="sh-commitment-status ' + escapeHtml(c.status) + '">' + (isOverdue ? '🔴 OVERDUE' : '⏰ DUE SOON') + '</span>' +
+                  (c.deadline ? '<span class="sh-deadline ' + (isOverdue ? 'overdue' : 'soon') + '">' + escapeHtml(formatDate(c.deadline)) + '</span>' : '') +
+                '</div>' +
+                '<div style="font-weight:500;margin-bottom:4px">' + escapeHtml(c.commitment) + '</div>' +
+                (stakeholder ? '<div style="font-size:12px;color:var(--text-secondary)">👤 ' + stakeholder + '</div>' : '') +
+              '</div>';
+          }).join('');
+
+          return atRisk.length;
+        }
+
+        function renderShContacts(decisions, commitments) {
+          var el = $('sh-contacts-list');
+          if (!el) return;
+
+          // Build contact map from decisions + commitments
+          var contactMap = {};
+          (decisions || []).forEach(function (d) {
+            if (!d.contact_id || !d.contact_name) return;
+            if (!contactMap[d.contact_id]) {
+              contactMap[d.contact_id] = { id: d.contact_id, name: d.contact_name, account: d.account_name, decisions: [], commitments: [] };
+            }
+            contactMap[d.contact_id].decisions.push(d);
+          });
+          (commitments || []).forEach(function (c) {
+            if (!c.contact_id || !c.contact_name) return;
+            if (!contactMap[c.contact_id]) {
+              contactMap[c.contact_id] = { id: c.contact_id, name: c.contact_name, account: c.account_name, decisions: [], commitments: [] };
+            }
+            contactMap[c.contact_id].commitments.push(c);
+          });
+
+          var contacts = Object.keys(contactMap).map(function (id) { return contactMap[id]; });
+
+          // Sort: contacts with overdue commitments first, then by total activity
+          contacts.sort(function (a, b) {
+            var aOverdue = a.commitments.filter(function (c) { return c.status === 'overdue'; }).length;
+            var bOverdue = b.commitments.filter(function (c) { return c.status === 'overdue'; }).length;
+            if (aOverdue !== bOverdue) return bOverdue - aOverdue;
+            return (b.decisions.length + b.commitments.length) - (a.decisions.length + a.commitments.length);
+          });
+
+          if (contacts.length === 0) {
+            el.innerHTML = '<div class="empty">No contacts with stakeholder activity yet.</div>';
+            return;
+          }
+
+          el.innerHTML = contacts.slice(0, 20).map(function (contact) {
+            var overdueCount = contact.commitments.filter(function (c) { return c.status === 'overdue'; }).length;
+            var openCount = contact.commitments.filter(function (c) { return c.status === 'open'; }).length;
+            var chips = [];
+            chips.push('<span class="sh-chip">' + contact.decisions.length + ' decision' + (contact.decisions.length !== 1 ? 's' : '') + '</span>');
+            if (openCount > 0) chips.push('<span class="sh-chip">' + openCount + ' open</span>');
+            if (overdueCount > 0) chips.push('<span class="sh-chip risk">' + overdueCount + ' overdue</span>');
+            return '' +
+              '<div class="sh-contact-card">' +
+                '<h4>👤 ' + escapeHtml(contact.name) + '</h4>' +
+                (contact.account ? '<div class="sh-card-meta">' + escapeHtml(contact.account) + '</div>' : '') +
+                '<div class="sh-card-chips">' + chips.join('') + '</div>' +
+              '</div>';
+          }).join('');
+        }
+
+        var _shDecisionsCache = [];
+        var _shCommitmentsCache = [];
+
+        async function loadStakeholderData() {
+          try {
+            var results = await Promise.all([
+              apiFetch('/api/stakeholders/decisions?limit=30').catch(function () { return { decisions: [] }; }),
+              apiFetch('/api/stakeholders/commitments?limit=50').catch(function () { return { commitments: [] }; })
+            ]);
+            _shDecisionsCache = results[0].decisions || [];
+            _shCommitmentsCache = results[1].commitments || [];
+            renderShDecisions(_shDecisionsCache);
+            renderShCommitments(_shCommitmentsCache);
+            var atRiskCount = renderShAtRisk(_shCommitmentsCache);
+            renderShContacts(_shDecisionsCache, _shCommitmentsCache);
+
+            // Update badge
+            var badgeEl = $('stakeholders-badge');
+            var overdueTotal = _shCommitmentsCache.filter(function (c) { return c.status === 'overdue'; }).length;
+            if (badgeEl) badgeEl.textContent = overdueTotal > 0 ? String(overdueTotal) : '';
+          } catch (err) {
+            // Silently fail; the empty states will remain
+          }
+        }
+
         /* ── Refresh ── */
         async function refreshDashboard() {
           if (!state.token) {
@@ -1885,6 +2268,10 @@ export function renderDashboardPage(): string {
             $('sessions-list').innerHTML = '<div class="empty">Paste the API token to inspect workers.</div>';
             $('runs-list').innerHTML = '<div class="empty">Paste the API token to inspect recent runs.</div>';
             $('capabilities-list').innerHTML = '<div class="empty">Paste the API token to inspect capabilities.</div>';
+            $('sh-decisions-list').innerHTML = '<div class="empty">Paste the API token to load stakeholder data.</div>';
+            $('sh-commitments-list').innerHTML = '<div class="empty">Paste the API token to load stakeholder data.</div>';
+            $('sh-atrisk-list').innerHTML = '<div class="empty">Paste the API token to load stakeholder data.</div>';
+            $('sh-contacts-list').innerHTML = '<div class="empty">Paste the API token to load stakeholder data.</div>';
             return;
           }
 
@@ -1910,6 +2297,7 @@ export function renderDashboardPage(): string {
             renderSessions(data.sessions || []);
             renderRuns(data.runs || []);
             renderCapabilities(data);
+            loadStakeholderData();
             if (timelineData && Array.isArray(timelineData.events)) {
               state.timelineEvents = timelineData.events;
               renderTimeline(timelineData.events);
@@ -2180,6 +2568,18 @@ export function renderDashboardPage(): string {
               btns[i].className = btns[i].dataset.filter === state.proposalFilter ? 'secondary active' : 'secondary';
             }
             refreshDashboard();
+          });
+
+          /* Stakeholder commitment filter */
+          $('sh-commitment-filter').addEventListener('click', function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLElement) || !target.dataset.filter) return;
+            shCommitmentFilter = target.dataset.filter;
+            var btns = $('sh-commitment-filter').querySelectorAll('button');
+            for (var i = 0; i < btns.length; i++) {
+              btns[i].className = btns[i].dataset.filter === shCommitmentFilter ? 'secondary active' : 'secondary';
+            }
+            renderShCommitments(_shCommitmentsCache);
           });
 
           $('send-prompt').addEventListener('click', sendPrompt);

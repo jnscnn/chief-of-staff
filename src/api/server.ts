@@ -43,6 +43,14 @@ import {
   type AutopilotModeSlug,
 } from "../scheduler/index.js";
 import { createWorkflowRun, startWorkflowRun } from "../store/db.js";
+import {
+  getDecisions,
+  getCommitments,
+  generateStakeholderBriefing,
+  type DecisionStatus,
+  type CommitmentStatus,
+} from "../store/stakeholder-memory.js";
+import { getContacts, getAccounts } from "../store/work-context.js";
 
 // Ensure token file exists (generate on first run)
 let apiToken: string | null = null;
@@ -766,6 +774,69 @@ app.post("/send-photo", async (req: Request, res: Response) => {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ error: msg });
   }
+});
+
+// ─── Stakeholder Memory API ──────────────────────────────────────────────────
+
+app.get("/api/stakeholders/decisions", (req: Request, res: Response) => {
+  const contactId = req.query.contact_id ? Number(req.query.contact_id) : undefined;
+  const accountId = req.query.account_id ? Number(req.query.account_id) : undefined;
+  const status = req.query.status as DecisionStatus | undefined;
+  const limit = req.query.limit ? Number(req.query.limit) : 30;
+
+  const decisions = getDecisions({ contact_id: contactId, account_id: accountId, status, limit });
+
+  // Enrich with contact/account names
+  const contacts = getContacts({ limit: 500 });
+  const accounts = getAccounts({ limit: 500 });
+  const contactMap = new Map(contacts.map((c) => [c.id, c]));
+  const accountMap = new Map(accounts.map((a) => [a.id, a]));
+
+  const enriched = decisions.map((d) => ({
+    ...d,
+    contact_name: d.contact_id ? contactMap.get(d.contact_id)?.name ?? null : null,
+    account_name: d.account_id ? accountMap.get(d.account_id)?.name ?? null : null,
+  }));
+
+  res.json({ decisions: enriched });
+});
+
+app.get("/api/stakeholders/commitments", (req: Request, res: Response) => {
+  const contactId = req.query.contact_id ? Number(req.query.contact_id) : undefined;
+  const accountId = req.query.account_id ? Number(req.query.account_id) : undefined;
+  const status = req.query.status as CommitmentStatus | undefined;
+  const limit = req.query.limit ? Number(req.query.limit) : 50;
+
+  const commitments = getCommitments({ contact_id: contactId, account_id: accountId, status, limit });
+
+  const contacts = getContacts({ limit: 500 });
+  const accounts = getAccounts({ limit: 500 });
+  const contactMap = new Map(contacts.map((c) => [c.id, c]));
+  const accountMap = new Map(accounts.map((a) => [a.id, a]));
+
+  const enriched = commitments.map((c) => ({
+    ...c,
+    contact_name: c.contact_id ? contactMap.get(c.contact_id)?.name ?? null : null,
+    account_name: c.account_id ? accountMap.get(c.account_id)?.name ?? null : null,
+  }));
+
+  res.json({ commitments: enriched });
+});
+
+app.get("/api/stakeholders/briefing/:contactId", (req: Request, res: Response) => {
+  const contactId = Number(req.params.contactId);
+  if (Number.isNaN(contactId)) {
+    res.status(400).json({ error: "Invalid contact ID" });
+    return;
+  }
+
+  const briefing = generateStakeholderBriefing({ contact_id: contactId });
+  if (!briefing) {
+    res.status(404).json({ error: "Contact not found" });
+    return;
+  }
+
+  res.json(briefing);
 });
 
 export function startApiServer(): Promise<void> {
