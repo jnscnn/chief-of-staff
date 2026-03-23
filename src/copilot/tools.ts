@@ -89,6 +89,15 @@ import {
   upsertWorkstream,
 } from "../store/work-context.js";
 import {
+  recordDecision,
+  getDecisions,
+  recordCommitment,
+  getCommitments,
+  fulfillCommitment,
+  generateStakeholderBriefing,
+  formatStakeholderBriefing,
+} from "../store/stakeholder-memory.js";
+import {
   prepareTodoistCreateExecution,
   prepareTodoistEnrichmentExecution,
   prepareTodoistRescheduleExecution,
@@ -2787,6 +2796,128 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           actions: args.actions,
         });
         return formatPickupScanSummary(result);
+      },
+    }),
+
+    // ── Stakeholder Memory Tools ──────────────────────────────────────────────
+
+    defineTool("record_decision", {
+      description:
+        "Record a decision related to a stakeholder (contact or account). " +
+        "Use when a decision is made during a meeting, email exchange, or proposal review. " +
+        "Links to proposal_id when the decision arose from an automation proposal.",
+      parameters: z.object({
+        contact_id: z.number().int().optional().describe("Contact this decision relates to"),
+        account_id: z.number().int().optional().describe("Account this decision relates to"),
+        decision: z.string().describe("What was decided"),
+        context: z.string().optional().describe("Situation or meeting where the decision was made"),
+        rationale: z.string().optional().describe("Why this was decided"),
+        proposal_id: z.number().int().optional().describe("Linked automation proposal ID"),
+      }),
+      handler: async (args) => {
+        const id = recordDecision({
+          contact_id: args.contact_id ?? null,
+          account_id: args.account_id ?? null,
+          decision: args.decision,
+          context: args.context ?? null,
+          rationale: args.rationale ?? null,
+          proposal_id: args.proposal_id ?? null,
+        });
+        return `Decision #${id} recorded: ${args.decision}`;
+      },
+    }),
+
+    defineTool("record_commitment", {
+      description:
+        "Record a commitment (promise) made to or about a stakeholder. " +
+        "Use when you or the user promises something to a contact or account — " +
+        "'I'll send the proposal by Friday', 'We'll review the architecture next week'. " +
+        "Commitments are tracked for follow-through and surfaced in briefings when overdue.",
+      parameters: z.object({
+        contact_id: z.number().int().optional().describe("Contact this commitment is to/about"),
+        account_id: z.number().int().optional().describe("Account this commitment is to/about"),
+        commitment: z.string().describe("What was promised"),
+        deadline: z.string().optional().describe("ISO date string for when this is due"),
+        proposal_id: z.number().int().optional().describe("Proposal that created this commitment"),
+      }),
+      handler: async (args) => {
+        const id = recordCommitment({
+          contact_id: args.contact_id ?? null,
+          account_id: args.account_id ?? null,
+          commitment: args.commitment,
+          deadline: args.deadline ?? null,
+          created_from_proposal_id: args.proposal_id ?? null,
+        });
+        return `Commitment #${id} recorded: ${args.commitment}${args.deadline ? ` (due: ${args.deadline})` : ""}`;
+      },
+    }),
+
+    defineTool("get_stakeholder_briefing", {
+      description:
+        "Get a comprehensive briefing packet for a specific stakeholder (contact or account). " +
+        "Assembles recent decisions, open/overdue commitments, recent emails and meetings, " +
+        "workstream health, and risk flags. Use before meetings or when preparing account reviews.",
+      parameters: z.object({
+        contact_id: z.number().int().optional().describe("Contact ID to brief on"),
+        account_id: z.number().int().optional().describe("Account ID to brief on"),
+      }),
+      handler: async (args) => {
+        if (!args.contact_id && !args.account_id) {
+          return "Provide either contact_id or account_id.";
+        }
+        const briefing = generateStakeholderBriefing({
+          contact_id: args.contact_id,
+          account_id: args.account_id,
+        });
+        if (!briefing) return "Stakeholder not found.";
+        return formatStakeholderBriefing(briefing);
+      },
+    }),
+
+    defineTool("get_commitments", {
+      description:
+        "List tracked commitments. Filter by status (open/fulfilled/overdue/cancelled) " +
+        "and/or by stakeholder. Use in morning briefings to surface overdue items, " +
+        "or before meetings to check what's been promised.",
+      parameters: z.object({
+        status: z.enum(["open", "fulfilled", "overdue", "cancelled"]).optional().describe("Filter by commitment status"),
+        contact_id: z.number().int().optional().describe("Filter to a specific contact"),
+        account_id: z.number().int().optional().describe("Filter to a specific account"),
+        limit: z.number().int().optional().default(20).describe("Max results (default: 20)"),
+      }),
+      handler: async (args) => {
+        const rows = getCommitments({
+          status: args.status,
+          contact_id: args.contact_id,
+          account_id: args.account_id,
+          limit: args.limit,
+        });
+        if (rows.length === 0) return "No commitments found.";
+        const lines = rows.map((c) => {
+          let line = `• [${c.id}] ${c.commitment} | status: ${c.status}`;
+          if (c.deadline) line += ` | due: ${c.deadline}`;
+          if (c.evidence) line += ` | evidence: ${c.evidence}`;
+          return line;
+        });
+        return `${rows.length} commitment(s):\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("fulfill_commitment", {
+      description:
+        "Mark a commitment as fulfilled with optional evidence. " +
+        "Use when a promised deliverable has been completed — e.g. an email was sent, " +
+        "a document was delivered, or a meeting was held as promised.",
+      parameters: z.object({
+        commitment_id: z.number().int().describe("ID of the commitment to fulfill"),
+        evidence: z.string().optional().describe("Proof or description of how this was fulfilled"),
+      }),
+      handler: async (args) => {
+        const ok = fulfillCommitment(args.commitment_id, {
+          evidence: args.evidence,
+        });
+        if (!ok) return `Commitment #${args.commitment_id} could not be fulfilled (not found or already resolved).`;
+        return `✅ Commitment #${args.commitment_id} marked fulfilled.`;
       },
     }),
   ];

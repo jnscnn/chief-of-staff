@@ -719,6 +719,60 @@ export function getDb(): Database.Database {
         fetched_at INTEGER NOT NULL
       )
     `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS stakeholder_decisions (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        contact_id  INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+        account_id  INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+        decision    TEXT NOT NULL,
+        context     TEXT,
+        rationale   TEXT,
+        outcome     TEXT,
+        status      TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded','reversed')),
+        proposal_id INTEGER,
+        created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS commitments (
+        id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+        contact_id                INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+        account_id                INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+        commitment                TEXT NOT NULL,
+        deadline                  DATETIME,
+        status                    TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','fulfilled','overdue','cancelled')),
+        evidence                  TEXT,
+        created_from_proposal_id  INTEGER,
+        fulfilled_by_proposal_id  INTEGER,
+        created_at                DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at                DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_stakeholder_decisions_contact
+      ON stakeholder_decisions (contact_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_stakeholder_decisions_account
+      ON stakeholder_decisions (account_id, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_commitments_contact
+      ON commitments (contact_id, status, deadline)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_commitments_account
+      ON commitments (account_id, status, deadline)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_commitments_status
+      ON commitments (status, deadline)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_commitments_proposal
+      ON commitments (created_from_proposal_id)
+    `);
   }
   return db;
 }

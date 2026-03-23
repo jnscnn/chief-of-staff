@@ -7,6 +7,7 @@ import {
   type AutomationProposalEntityRecord,
   type EntityCatalogRecord,
 } from "../store/db.js";
+import { checkAndFulfillCommitments } from "../store/stakeholder-memory.js";
 
 export interface CompletionFeedbackResult {
   proposalId: number;
@@ -92,6 +93,16 @@ export function analyzeCompletionFeedback(
         artifactSummary: `All deliverables completed via proposal #${proposalId}.`,
       });
     }
+  }
+
+  // Check if this proposal fulfills any tracked commitments
+  const fulfilledIds = checkAndFulfillCommitments(proposalId);
+  if (fulfilledIds.length > 0) {
+    appendExecutionTrace({
+      proposalId,
+      eventKind: "commitment_fulfilled",
+      message: `Proposal #${proposalId} auto-fulfilled ${fulfilledIds.length} commitment(s): [${fulfilledIds.join(", ")}]`,
+    });
   }
 
   return { proposalId, feedbackActions };

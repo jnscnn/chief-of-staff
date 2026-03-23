@@ -144,6 +144,12 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     " Show new/removed meetings and new mail." +
     " If it's the first snapshot (no previous day), skip the section.",
   );
+  lines.push(
+    "Call `get_commitments` with status=open to load open commitments, then call `get_commitments` with status=overdue to load overdue ones." +
+    " If there are overdue commitments, include a '🔴 Overdue commitments' section listing each with its deadline and stakeholder." +
+    " If there are commitments due today, include them in the urgent items section." +
+    " If neither, skip the section.",
+  );
   lines.push("Keep any side effects behind the current permission policy.");
   return lines.join(" ");
 }
