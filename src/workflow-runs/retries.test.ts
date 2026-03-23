@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  SCHEDULED_WORKFLOW_RETRY_MAX_MS,
   formatWorkflowRetryLine,
+  getScheduledWorkflowRetryDelayMs,
   getWorkflowRetryDecision,
   isWorkflowRetryableError,
   summarizeWorkflowRetryLines,
@@ -55,4 +57,11 @@ test("workflow retry lines stay readable for retries, failures, and recovery", (
       "Attempt 2/3 recovered. The workflow completed after a retry.",
     ].join("\n"),
   );
+});
+
+test("scheduled workflow backoff uses exponential growth with bounded jitter", () => {
+  assert.equal(getScheduledWorkflowRetryDelayMs(1, () => 0.5), 30_000);
+  assert.equal(getScheduledWorkflowRetryDelayMs(2, () => 0.5), 60_000);
+  assert.equal(getScheduledWorkflowRetryDelayMs(3, () => 0.5), 120_000);
+  assert.equal(getScheduledWorkflowRetryDelayMs(8, () => 1), SCHEDULED_WORKFLOW_RETRY_MAX_MS);
 });

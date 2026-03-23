@@ -12,6 +12,7 @@ import {
   type ScheduledWorkflowSeed,
 } from "../store/db.js";
 import { chiefOfStaffProfile } from "../config.js";
+import { isWorkIqHealthy } from "../copilot/workiq.js";
 import { markOverdueCommitments } from "../store/stakeholder-memory.js";
 
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt"> & { runId?: number }) => void | Promise<void>;
@@ -82,14 +83,14 @@ function appendSharedWorkflowDedupLines(lines: string[], options: SharedWorkflow
       ? `workflow_slug \`${options.workflowSlug}\`, workflow_slugs ${formatWorkflowSlugList(options.workflowSlugs)},`
       : `workflow_slug \`${options.workflowSlug}\`,`;
     lines.push(
-      `This is a repeating background workflow. Before finalizing the report, call \`get_shown_items\` with ${workflowScope} item_type \`${options.itemType}\`, and a recent lookback window (use ${options.lookbackHours} hours unless the request implies otherwise).`,
+      `This is a repeating background workflow. Before finalizing the report, call \`get_shown_items\` with ${workflowScope} item_type \`${options.itemType}\`, and a recent lookback window (use ${options.lookbackHours} hours unless the request implies otherwise). Treat it as a shared global dedup memory across recurring workflows: unchanged items should stay suppressed even if another workflow surfaced them first.`,
     );
     lines.push(options.repeatedChangeGuidance);
     lines.push(options.noChangeLine);
   }
 
   lines.push(
-    `After you finalize the visible report, call \`mark_items_shown\` for each ${options.itemLabel} you actually surfaced to Jonas. ${options.entityGuidance}`,
+    `After you finalize the visible report, call \`mark_items_shown\` for each ${options.itemLabel} you actually surfaced to Jonas. Include \`state_hash\` when you can express the current status, owner, deadline, urgency, or recommendation as a stable fingerprint; otherwise the dedup engine will fall back to title + summary. ${options.entityGuidance}`,
   );
 }
 
@@ -102,9 +103,10 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   const lines = [
     "Run the morning briefing using the `briefings` skill.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
-    "Call `get_calendar_events` to load today's meetings. Call `get_recent_mail` to load unread/flagged email. If Graph cache is empty, fall back to WorkIQ / M365 context if available.",
-    "Use Todoist for task hygiene, QMD for notes, and OneDrive / SharePoint context when available.",
-    "Summarize urgent items, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
+    "Start with Graph cache for speed: call `get_calendar_events` with days_ahead=1 to load today's meetings, attendees, and Teams links, then call `get_recent_mail` to load cached overnight mail and threads needing response. Only if Graph cache is empty should you fall back to WorkIQ / M365 context if available.",
+    "Use Todoist for task hygiene, QMD for prep notes, and OneDrive / SharePoint context when available. Prefer cached and local reads so the briefing finishes within 60 seconds.",
+    "Summarize what moved overnight, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
+    "Structure the final briefing with exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Risk flags`, and `Health`. Do not add other top-level headings.",
     TELEGRAM_SUMMARY_STYLE_GUIDANCE,
   ];
   appendSharedWorkflowDedupLines(lines, {
@@ -123,9 +125,9 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   });
   lines.push(
     "Call `get_workstreams` with status=active to load all active workstreams." +
-    " If it returns one or more rows, include an 'Active workstreams' section in the briefing listing each workstream by name with its current health_score." +
+    " If it returns one or more rows, summarize the active workstreams in the `Health` section, listing each workstream by name with its current health_score." +
     " Flag any workstream whose health_score is ≤ 3 with ⚠️ at-risk." +
-    " If the table is empty (zero rows returned), skip the section entirely — do not say 'no workstreams found'.",
+    " If the table is empty (zero rows returned), skip that detail entirely — do not say 'no workstreams found'.",
   );
   lines.push(
     "Call `get_accounts` with status=active to load active accounts." +
@@ -134,28 +136,41 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   );
   lines.push(
     "Call `get_calendar_events` with days_ahead=1 first, then structure the briefing around today's timeline." +
-    " For each meeting, note prep status, attendee context (cross-reference with `get_accounts` and `get_contacts`), and Teams link.",
+    " In the `Timeline` section, list each named meeting with attendee names, attendee context (cross-reference with `get_accounts` and `get_contacts`), prep status, and Teams link." +
+    " If you cannot find clear prep context from QMD, Todoist, or meeting notes, mark the meeting as needing prep." +
+    " Use the same section to describe calendar movement from overnight deltas when relevant.",
   );
   lines.push(
-    "Call `get_risk_flags` to detect schedule and communication risks." +
-    " Include any high/medium risk flags in a '⚠️ Risk flags' section." +
-    " If no flags, skip the section.",
+    "Call `get_risk_flags` to detect schedule and communication risks, then explicitly check for three risk conditions in the cached Graph data and local prep context: meetings with no prep, back-to-back meetings with no buffer, and unanswered email from key contacts older than 24 hours." +
+    " Include any high/medium risk flags in the `Risk flags` section." +
+    " If no flags are present, say the day is low-risk instead of inventing issues.",
   );
   lines.push(
-    "Call `get_overnight_delta` for the 'What moved overnight' section." +
-    " Show new/removed meetings and new mail." +
-    " If it's the first snapshot (no previous day), skip the section.",
+    "Call `get_overnight_delta` for the overnight comparison, then combine it with `get_recent_mail` so `Timeline` and `Email highlights` show actual calendar and mail deltas, not generic summaries." +
+    " In `Email highlights`, name new mail from key contacts, identify threads that still need response, and note why each item matters." +
+    " If it's the first snapshot (no previous day), rely on `get_recent_mail` and today's calendar cache without fabricating change deltas.",
   );
   lines.push(
     "Call `get_commitments` with status=open to load open commitments, then call `get_commitments` with status=overdue to load overdue ones." +
-    " If there are overdue commitments, include a '🔴 Overdue commitments' section listing each with its deadline and stakeholder." +
-    " If there are commitments due today, include them in the urgent items section." +
-    " If neither, skip the section.",
+    " If there are overdue commitments, include them in `Open items` with each deadline and stakeholder." +
+    " If there are commitments due today, include them in `Open items`." +
+    " If neither, skip that detail.",
   );
   lines.push(
     "Call `get_decisions` with limit=5 to load recent decisions." +
-    " If there are active decisions, include a '📋 Recent decisions' section listing each decision and its stakeholder." +
-    " Limit to the 5 most recent. If none, skip the section.",
+    " If there are active decisions that change today's execution, include them in `Open items` with the stakeholder context." +
+    " Limit to the 5 most recent. If none, skip that detail.",
+  );
+  lines.push(
+    "Call `get_workflow_health_scorecard` to inspect workflow reliability over the last 24 hours." +
+    " Use the resulting scorecard to anchor the `Health` section." +
+    " If any workflow is degraded or failing, mention it briefly there and call out the most affected workflow in `Open items`." +
+    " If all workflows are healthy or there is no recent health data, say so briefly in `Health`.",
+  );
+  lines.push(
+    "Call `list_automation_proposals` with status=`pending` and surface any proposal older than 48 hours in `Open items`." +
+    " For each stale proposal, include its title, age, and whether it should be approved, rejected, or refreshed." +
+    " If there are no stale pending proposals, skip that detail.",
   );
   lines.push("Keep any side effects behind the current permission policy.");
   return lines.join(" ");
@@ -168,12 +183,20 @@ export function buildDailyBriefingPrompt(opts?: { userInitiated?: boolean }): st
 export function buildInboxDeltaPrompt(opts?: {
   userInitiated?: boolean;
   forceReviewOnly?: boolean;
+  graphFallback?: boolean;
 }): string {
   const lines = [
     "Run inbox triage using the `inbox-triage` skill.",
     "Use the chief-of-staff profile defaults for task routing and vault context.",
     "Consult stored inbox triage preferences and feedback before scoring. Use `list_inbox_triage_feedback` first, and fall back to `recall` when needed.",
-    "Start with WorkIQ-backed semantic triage. If WorkIQ is unavailable, low-confidence, or you need folder-complete Outlook coverage, use `delegate_followup_email_review` instead of guessing from partial inbox context.",
+    opts?.graphFallback
+      ? "WorkIQ is unavailable this run. Use `get_recent_mail` to fetch cached Graph API inbox data, then apply the inbox-triage rubric to classify and score each message. Do not attempt WorkIQ tools or `delegate_followup_email_review`."
+      : "Start with WorkIQ-backed semantic triage. If WorkIQ is unavailable, low-confidence, or you need folder-complete Outlook coverage, use `delegate_followup_email_review` instead of guessing from partial inbox context.",
+    ...(opts?.graphFallback
+      ? [
+        "Note: Graph mail cache provides sender, subject, body preview, importance, and read status. Apply the same conservative scoring rubric. If the cache is empty or stale, report that inbox review is temporarily unavailable rather than producing speculative results.",
+      ]
+      : []),
     "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
     "Anything addressed directly to Jonas with a concrete next step should rank above otherwise similar CC or FYI mail.",
     "Separate true inbox urgency from work that should be captured as a Todoist follow-up and from CC-only watchlist items.",
@@ -207,12 +230,12 @@ export function buildInboxDeltaPrompt(opts?: {
   if (opts?.userInitiated) {
     lines.push("This is a user-initiated review, not a background delta ping. Do not suppress items solely because they were shown in an earlier background report.");
   } else {
-    lines.push("This is a repeating background workflow. Before finalizing the report, call `get_shown_items` with workflow_slug `inbox-delta`, workflow_slugs [`inbox-triage`], item_type `email`, and a recent lookback window (use 24 hours unless the request implies otherwise).");
+    lines.push("This is a repeating background workflow. Before finalizing the report, call `get_shown_items` with workflow_slug `inbox-delta`, workflow_slugs [`inbox-triage`], item_type `email`, and a recent lookback window (use 24 hours unless the request implies otherwise). Treat it as a shared global dedup memory across recurring workflows: unchanged emails should stay suppressed even if another workflow surfaced them first.");
     lines.push("Suppress previously shown items unless there is materially new urgency, a newly explicit owner or deadline, or the item now belongs in a different bucket than before.");
     lines.push("If the run produces no genuinely new items after dedup, return one short line saying there is no new inbox delta instead of repeating the old queue.");
   }
 
-  lines.push("After you finalize the visible report, call `mark_items_shown` for each email item you actually surfaced to Jonas. When possible include the email as an `entity` descriptor so Max stores a canonical email ID; otherwise use a stable raw item key such as an Outlook item ID or deeplink identifier, and only fall back to sender + subject + received timestamp when no better identifier exists.");
+  lines.push("After you finalize the visible report, call `mark_items_shown` for each email item you actually surfaced to Jonas. Include `state_hash` when you can express the current urgency, owner, deadline, or bucket as a stable fingerprint; otherwise the dedup engine will fall back to title + summary. When possible include the email as an `entity` descriptor so Max stores a canonical email ID; otherwise use a stable raw item key such as an Outlook item ID or deeplink identifier, and only fall back to sender + subject + received timestamp when no better identifier exists.");
   lines.push("Do not apply Outlook flags directly from this background run. Return proposal-ready candidate/action plans for any email mutation instead.");
   lines.push("Do not mutate remote systems unless the permission policy allows it.");
   return lines.join(" ");
@@ -608,7 +631,10 @@ function scheduleWorkflow(workflow: ScheduledWorkflowRecord): void {
 
     runningWorkflows.add(workflow.slug);
     try {
-      await Promise.resolve().then(() => trigger({ slug: workflow.slug, prompt: workflow.prompt, runId }));
+      const prompt = workflow.slug === "inbox-delta"
+        ? buildInboxDeltaPrompt({ graphFallback: !isWorkIqHealthy() })
+        : workflow.prompt;
+      await Promise.resolve().then(() => trigger({ slug: workflow.slug, prompt, runId }));
     } catch (err) {
       if (runId) {
         try {

@@ -5,6 +5,7 @@ import {
   createWorkflowRun,
   decideAutomationProposal,
   getAutomationProposal,
+  getWorkflowHealthScorecard,
   getWorkflowRun,
   listAutomationProposalEntities,
   listAutomationProposals,
@@ -696,12 +697,14 @@ export function createBot(): Bot {
     const recentRuns = listWorkflowRuns({ limit: 20 });
     const failedRuns = listWorkflowRuns({ status: "failed", limit: 20 });
     const pendingProposals = listAutomationProposals("pending", 100);
+    const workflowHealth = getWorkflowHealthScorecard();
 
     const statusCard = buildStatusCard(
       { model: config.copilotModel },
       { total: workers.length, running: workers.filter((w) => w.status === "running").length },
       { recent: recentRuns.length, failed: failedRuns.length },
       { pending: pendingProposals.length },
+      workflowHealth,
     );
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
     try {

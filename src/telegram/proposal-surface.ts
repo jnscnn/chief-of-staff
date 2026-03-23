@@ -7,6 +7,7 @@ import {
   type AutomationProposalStatus,
   type ExecutionTraceRecord,
 } from "../store/db.js";
+import { getEntityTimeline, type EntityTimelineEntry } from "../store/entities.js";
 import { humanizeProposalBody, humanizeProposalTitle } from "../humanize.js";
 import { toTelegramHtml, toTelegramText } from "./formatter.js";
 
@@ -18,7 +19,8 @@ const MAX_LIST_SUMMARY_LENGTH = 140;
 const MIN_SECTION_SPACE = 140;
 const FILTER_ROWS: ProposalListFilter[][] = [
   ["pending", "approved", "applied"],
-  ["failed", "rejected", "all"],
+  ["failed", "expired", "rejected"],
+  ["all"],
 ];
 
 const FILTER_LABELS: Record<ProposalListFilter, string> = {
@@ -27,6 +29,7 @@ const FILTER_LABELS: Record<ProposalListFilter, string> = {
   rejected: "Rejected",
   applied: "Applied",
   failed: "Failed",
+  expired: "Expired",
   all: "All",
 };
 
@@ -36,6 +39,16 @@ const STATUS_ICONS: Record<AutomationProposalStatus, string> = {
   rejected: "🚫",
   applied: "📦",
   failed: "⚠️",
+  expired: "⌛",
+};
+
+const ENTITY_TYPE_ICONS: Record<EntityTimelineEntry["entityType"], string> = {
+  email: "📧",
+  task: "✅",
+  meeting: "📅",
+  note: "📝",
+  document: "📄",
+  proposal: "🧠",
 };
 
 export type ProposalListFilter = AutomationProposalStatus | "all";
@@ -265,6 +278,121 @@ function formatProposalEntityBlock(entities: readonly AutomationProposalEntityRe
     .join("\n");
 }
 
+function getEntityTypePriority(entityType: AutomationProposalEntityRecord["entityType"]): number {
+  switch (entityType) {
+    case "task":
+      return 0;
+    case "email":
+      return 1;
+    case "meeting":
+      return 2;
+    case "note":
+      return 3;
+    case "document":
+      return 4;
+  }
+}
+
+function getProvenanceRolePriority(entityRole: string): number {
+  switch (entityRole) {
+    case "source":
+      return 0;
+    case "related":
+      return 1;
+    case "target":
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+function selectProvenanceAnchor(
+  entities: readonly AutomationProposalEntityRecord[],
+): AutomationProposalEntityRecord | undefined {
+  const candidates = entities.filter((entity) => entity.entityRole !== "target");
+  const pool = candidates.length > 0 ? candidates : entities;
+  return [...pool].sort((left, right) => {
+    const roleDelta = getProvenanceRolePriority(left.entityRole) - getProvenanceRolePriority(right.entityRole);
+    if (roleDelta !== 0) {
+      return roleDelta;
+    }
+    return getEntityTypePriority(left.entityType) - getEntityTypePriority(right.entityType);
+  })[0];
+}
+
+function getProvenanceRelationshipPriority(relationship: string): number {
+  switch (relationship) {
+    case "originates-from":
+      return 0;
+    case "supported-by":
+      return 1;
+    case "created-from-proposal":
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+function selectUpstreamTimelineEntry(
+  entries: readonly EntityTimelineEntry[],
+): EntityTimelineEntry | undefined {
+  const candidates = entries.filter((entry) => (
+    entry.entityType !== "proposal"
+    && entry.relationship !== "linked-proposal"
+    && entry.relationship !== "originated"
+    && entry.relationship !== "supports"
+    && entry.relationship !== "duplicates"
+    && entry.relationship !== "duplicated-by"
+    && entry.relationship !== "supersedes"
+    && entry.relationship !== "superseded-by"
+    && entry.relationship !== "spawned"
+  ));
+  return [...candidates].sort((left, right) => {
+    const relationshipDelta = getProvenanceRelationshipPriority(left.relationship)
+      - getProvenanceRelationshipPriority(right.relationship);
+    if (relationshipDelta !== 0) {
+      return relationshipDelta;
+    }
+    return left.timestamp.localeCompare(right.timestamp);
+  })[0];
+}
+
+function formatProvenanceEntity(entity: { entityType: EntityTimelineEntry["entityType"]; title: string }): string {
+  const icon = ENTITY_TYPE_ICONS[entity.entityType] ?? "📎";
+  return `${icon} ${truncateText(entity.title, 60).replace(/\n/g, " ")}`;
+}
+
+function describeProvenanceLink(relationship: string): string {
+  switch (relationship) {
+    case "originates-from":
+      return "originated from";
+    case "supported-by":
+      return "was supported by";
+    case "created-from-proposal":
+      return "was created from";
+    default:
+      return "was linked to";
+  }
+}
+
+function formatProvenanceBlock(entities: readonly AutomationProposalEntityRecord[]): string | undefined {
+  const anchor = selectProvenanceAnchor(entities);
+  if (!anchor) {
+    return undefined;
+  }
+
+  const anchorLabel = formatProvenanceEntity({
+    entityType: anchor.entityType,
+    title: readDisplayString(anchor.title) ?? readDisplayString(anchor.summary) ?? anchor.canonicalId,
+  });
+  const upstream = selectUpstreamTimelineEntry(getEntityTimeline(anchor.canonicalId));
+  if (!upstream) {
+    return `Created from ${anchorLabel}.`;
+  }
+
+  return `Created from ${anchorLabel} which ${describeProvenanceLink(upstream.relationship)} ${formatProvenanceEntity(upstream)}.`;
+}
+
 function appendSection(
   blocks: string[],
   title: string,
@@ -368,6 +496,8 @@ export function buildProposalDetailScreen(
     ? "Failed"
     : proposal.status === "applied"
       ? "Applied"
+      : proposal.status === "expired"
+        ? "Expired"
       : "Completed";
   const headerLines = [
     `# Proposal #${proposal.id}`,
@@ -406,13 +536,14 @@ export function buildProposalDetailScreen(
     remaining: MAX_SCREEN_TEXT_LENGTH - blocks.join("\n\n").length,
   };
 
-  const resultFirst = proposal.status === "applied" || proposal.status === "failed";
+  const resultFirst = proposal.status === "applied" || proposal.status === "failed" || proposal.status === "expired";
   if (resultFirst) {
     appendSection(blocks, "Result note", proposal.resultNote, budget, { preferredLength: 1000 });
   }
   appendSection(blocks, "Details", proposal.details, budget, { preferredLength: 1100 });
   appendSection(blocks, "Decision note", proposal.decisionNote, budget, { preferredLength: 500 });
   appendSection(blocks, "Execution trace", formatExecutionTraceBlock(traces), budget, { preferredLength: 900 });
+  appendSection(blocks, "Provenance", formatProvenanceBlock(entities), budget, { preferredLength: 280 });
   appendSection(blocks, "Linked entities", formatProposalEntityBlock(entities), budget, { preferredLength: 700 });
   appendSection(
     blocks,

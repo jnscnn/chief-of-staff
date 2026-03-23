@@ -1,6 +1,7 @@
-import { graphConfig } from "../config.js";
+import { config, graphConfig } from "../config.js";
 import type { CalendarEvent } from "./calendar.js";
 import type { MailMessage } from "./mail.js";
+import { getAccessToken } from "./auth.js";
 
 export { getAccessToken, isTokenExpired, generateCodeVerifier, generateCodeChallenge } from "./auth.js";
 export type { StoredToken } from "./auth.js";
@@ -27,9 +28,31 @@ export function initGraph(): void {
 
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
 const GRAPH_REFRESH_INTERVAL_MS = 20 * 60_000;
+let graphAuthAlertSent = false;
+
+async function notifyGraphAuthFailure(err: unknown): Promise<void> {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error("[max] Graph auth refresh failed:", message);
+  if (graphAuthAlertSent || !config.telegramEnabled) {
+    return;
+  }
+  graphAuthAlertSent = true;
+  const { sendProactiveMessage } = await import("../telegram/bot.js");
+  await sendProactiveMessage(
+    `⚠️ Graph auth needs attention\nSilent refresh failed, so Graph workflows are paused until credentials recover.\n${message}`,
+  ).catch(() => {});
+}
 
 export async function runGraphRefresh(): Promise<import("./change-detection.js").GraphChangeEvent[]> {
   if (!graphConfig.isConfigured) return [];
+
+  try {
+    await getAccessToken({ interactive: false });
+    graphAuthAlertSent = false;
+  } catch (err) {
+    await notifyGraphAuthFailure(err);
+    return [];
+  }
 
   const { fetchTodaysEvents: fetchCal, cacheCalendarEvents: cacheCal } = await import("./calendar.js");
   const { fetchRecentMail: fetchMail, cacheMailMessages: cacheMail } = await import("./mail.js");

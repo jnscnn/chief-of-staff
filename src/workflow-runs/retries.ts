@@ -1,5 +1,9 @@
 export const WORKFLOW_RETRY_DELAYS_MS = [5_000, 15_000] as const;
 export const WORKFLOW_MAX_ATTEMPTS = WORKFLOW_RETRY_DELAYS_MS.length + 1;
+export const SCHEDULED_WORKFLOW_RETRY_BASE_MS = 30_000;
+export const SCHEDULED_WORKFLOW_RETRY_MAX_MS = 15 * 60_000;
+export const SCHEDULED_WORKFLOW_DEGRADED_FAILURE_THRESHOLD = 3;
+export const SCHEDULED_WORKFLOW_FAILURE_WINDOW_MS = 2 * 60 * 60_000;
 
 export interface WorkflowRetryDecision {
   retry: boolean;
@@ -44,4 +48,19 @@ export function summarizeWorkflowRetryLines(lines: readonly string[]): string | 
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   return normalized.length > 0 ? normalized.join("\n") : undefined;
+}
+
+export function getScheduledWorkflowRetryDelayMs(
+  failureCount: number,
+  random: () => number = Math.random,
+): number {
+  const normalizedFailureCount = Math.max(1, Math.floor(failureCount));
+  const exponent = normalizedFailureCount - 1;
+  const baseDelay = Math.min(
+    SCHEDULED_WORKFLOW_RETRY_MAX_MS,
+    SCHEDULED_WORKFLOW_RETRY_BASE_MS * (2 ** exponent),
+  );
+  const jitterRatio = (random() * 0.4) - 0.2;
+  const jitteredDelay = Math.round(baseDelay * (1 + jitterRatio));
+  return Math.max(SCHEDULED_WORKFLOW_RETRY_BASE_MS, Math.min(SCHEDULED_WORKFLOW_RETRY_MAX_MS, jitteredDelay));
 }

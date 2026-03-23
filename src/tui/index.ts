@@ -790,6 +790,8 @@ function formatProposalStatus(status: AutomationProposalRecord["status"]): strin
       return C.cyan("[applied]");
     case "failed":
       return C.red("[failed]");
+    case "expired":
+      return C.dim("[expired]");
   }
 }
 
@@ -1130,6 +1132,8 @@ function cmdProposals(arg: string): void {
         ? "Failed at"
         : data.status === "applied"
           ? "Applied at"
+          : data.status === "expired"
+            ? "Expired at"
           : "Completed at";
 
       console.log();

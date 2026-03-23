@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { DB_PATH, ensureMaxHome } from "../paths.js";
 
@@ -19,7 +20,7 @@ export const WORKFLOW_SCHEDULE_KINDS = ["daily", "interval"] as const;
 export const WORKFLOW_RUN_TRIGGER_KINDS = ["scheduled", "manual"] as const;
 export const WORKFLOW_RUN_STATUSES = ["pending", "running", "completed", "failed"] as const;
 export const AUTOMATION_PROPOSAL_KINDS = ["todoist", "email", "files", "notes", "custom"] as const;
-export const AUTOMATION_PROPOSAL_STATUSES = ["pending", "approved", "rejected", "applied", "failed"] as const;
+export const AUTOMATION_PROPOSAL_STATUSES = ["pending", "approved", "rejected", "applied", "failed", "expired"] as const;
 export const ENTITY_CATALOG_TYPES = ["email", "task", "meeting", "note", "document"] as const;
 export const ENTITY_RELATIONSHIP_TYPES = ["originates-from", "supports", "created-from-proposal", "duplicates", "supersedes"] as const;
 export const ENTITY_RELATIONSHIP_CREATED_BY = ["workflow", "proposal", "mutation", "backfill", "manual"] as const;
@@ -107,6 +108,19 @@ export interface WorkflowRunRecord {
   updatedAt: string;
 }
 
+export type WorkflowHealthStatus = "healthy" | "degraded" | "failing";
+
+export interface WorkflowHealthScorecardEntry {
+  workflowSlug: string;
+  totalRuns: number;
+  successfulRuns: number;
+  failedRuns: number;
+  successRate: number;
+  status: WorkflowHealthStatus;
+  icon: "✅" | "⚠️" | "❌";
+  lastRunAt: string | null;
+}
+
 export interface AutomationProposalRecord {
   id: number;
   kind: AutomationProposalKind;
@@ -147,6 +161,7 @@ export interface ShownItemRecord {
   itemKey: string;
   title: string | null;
   summary: string | null;
+  stateHash: string | null;
   workflowRunId: number | null;
   firstShownAt: string;
   lastShownAt: string;
@@ -180,6 +195,13 @@ export interface WorkflowEntityEventRecord {
   payloadJson: string | null;
   createdAt: string;
 }
+
+const SHARED_SHOWN_ITEM_TYPES_BY_QUERY: Record<string, string[]> = {
+  "briefing-item": ["briefing-item", ...ENTITY_CATALOG_TYPES],
+  "follow-through-item": ["follow-through-item", ...ENTITY_CATALOG_TYPES],
+  "meeting-prep-item": ["meeting-prep-item", "meeting"],
+  "task-hygiene-item": ["task-hygiene-item", "task"],
+};
 
 export interface EntityRelationshipRecord {
   id: number;
@@ -319,7 +341,7 @@ export function getDb(): Database.Database {
         summary TEXT NOT NULL,
         details TEXT,
         payload_json TEXT,
-        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected', 'applied', 'failed')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected', 'applied', 'failed', 'expired')),
         source_workflow TEXT,
         workflow_run_id INTEGER,
         primary_entity_id TEXT,
@@ -422,6 +444,7 @@ export function getDb(): Database.Database {
         item_key TEXT NOT NULL,
         title TEXT,
         summary TEXT,
+        state_hash TEXT,
         workflow_run_id INTEGER,
         first_shown_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         last_shown_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -558,6 +581,11 @@ export function getDb(): Database.Database {
       // Column already exists on upgraded databases.
     }
     try {
+      db.exec(`ALTER TABLE shown_items ADD COLUMN state_hash TEXT`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
       db.exec(`ALTER TABLE scheduled_workflows ADD COLUMN active_start_hour INTEGER`);
     } catch {
       // Column already exists on upgraded databases.
@@ -571,6 +599,97 @@ export function getDb(): Database.Database {
       db.exec(`ALTER TABLE workflow_entity_events ADD COLUMN payload_json TEXT`);
     } catch {
       // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`SAVEPOINT automation_proposals_status_check`);
+      db.prepare(`
+        INSERT INTO automation_proposals (kind, action, title, summary, status)
+        VALUES ('custom', '__status_migration__', '__status_migration__', '__status_migration__', 'expired')
+      `).run();
+      db.exec(`ROLLBACK TO automation_proposals_status_check`);
+      db.exec(`RELEASE automation_proposals_status_check`);
+    } catch {
+      try {
+        db.exec(`ROLLBACK TO automation_proposals_status_check`);
+        db.exec(`RELEASE automation_proposals_status_check`);
+      } catch {
+        // Best-effort cleanup if the savepoint was never created.
+      }
+      db.exec(`ALTER TABLE automation_proposals RENAME TO automation_proposals_old`);
+      db.exec(`
+        CREATE TABLE automation_proposals (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          kind TEXT NOT NULL CHECK(kind IN ('todoist', 'email', 'files', 'notes', 'custom')),
+          action TEXT NOT NULL,
+          title TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          details TEXT,
+          payload_json TEXT,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected', 'applied', 'failed', 'expired')),
+          source_workflow TEXT,
+          workflow_run_id INTEGER,
+          primary_entity_id TEXT,
+          linked_entity_ids_json TEXT,
+          dedup_key TEXT,
+          decision_note TEXT,
+          result_note TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          decided_at DATETIME,
+          applied_at DATETIME,
+          completed_at DATETIME,
+          execution_started_at DATETIME
+        )
+      `);
+      db.exec(`
+        INSERT INTO automation_proposals (
+          id,
+          kind,
+          action,
+          title,
+          summary,
+          details,
+          payload_json,
+          status,
+          source_workflow,
+          workflow_run_id,
+          primary_entity_id,
+          linked_entity_ids_json,
+          dedup_key,
+          decision_note,
+          result_note,
+          created_at,
+          updated_at,
+          decided_at,
+          applied_at,
+          completed_at,
+          execution_started_at
+        )
+        SELECT
+          id,
+          kind,
+          action,
+          title,
+          summary,
+          details,
+          payload_json,
+          status,
+          source_workflow,
+          workflow_run_id,
+          primary_entity_id,
+          linked_entity_ids_json,
+          dedup_key,
+          decision_note,
+          result_note,
+          created_at,
+          updated_at,
+          decided_at,
+          applied_at,
+          completed_at,
+          execution_started_at
+        FROM automation_proposals_old
+      `);
+      db.exec(`DROP TABLE automation_proposals_old`);
     }
     try {
       db.prepare(`
@@ -616,6 +735,14 @@ export function getDb(): Database.Database {
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_shown_items_workflow_run_id
       ON shown_items (workflow_run_id, last_shown_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_shown_items_global_lookup
+      ON shown_items (item_type, item_key, last_shown_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_shown_items_state_lookup
+      ON shown_items (item_type, item_key, state_hash, last_shown_at DESC)
     `);
     db.prepare(`
       UPDATE automation_proposals
@@ -1116,6 +1243,14 @@ type WorkflowRunRow = {
   updated_at: string;
 };
 
+type WorkflowHealthScorecardRow = {
+  workflow_slug: string;
+  successful_runs: number;
+  failed_runs: number;
+  total_runs: number;
+  last_run_at: string | null;
+};
+
 type ExecutionTraceRow = {
   id: number;
   owner_kind: ExecutionTraceOwnerKind;
@@ -1162,6 +1297,19 @@ function mapWorkflowRunRecord(row: WorkflowRunRow): WorkflowRunRecord {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function classifyWorkflowHealth(successRate: number): {
+  status: WorkflowHealthStatus;
+  icon: WorkflowHealthScorecardEntry["icon"];
+} {
+  if (successRate > 0.8) {
+    return { status: "healthy", icon: "✅" };
+  }
+  if (successRate >= 0.5) {
+    return { status: "degraded", icon: "⚠️" };
+  }
+  return { status: "failing", icon: "❌" };
 }
 
 export function appendExecutionTrace(args: {
@@ -1472,6 +1620,38 @@ export function listWorkflowRuns(args?: {
   `).all(...params) as WorkflowRunRow[];
 
   return rows.map(mapWorkflowRunRecord);
+}
+
+export function getWorkflowHealthScorecard(): WorkflowHealthScorecardEntry[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT
+      workflow_slug,
+      SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS successful_runs,
+      SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_runs,
+      COUNT(*) AS total_runs,
+      MAX(COALESCE(completed_at, started_at, scheduled_for, created_at)) AS last_run_at
+    FROM workflow_runs
+    WHERE status IN ('completed', 'failed')
+      AND datetime(COALESCE(completed_at, started_at, scheduled_for, created_at)) >= datetime('now', '-24 hours')
+    GROUP BY workflow_slug
+    ORDER BY total_runs DESC, workflow_slug COLLATE NOCASE ASC
+  `).all() as WorkflowHealthScorecardRow[];
+
+  return rows.map((row) => {
+    const successRate = row.total_runs > 0 ? row.successful_runs / row.total_runs : 0;
+    const health = classifyWorkflowHealth(successRate);
+    return {
+      workflowSlug: row.workflow_slug,
+      totalRuns: row.total_runs,
+      successfulRuns: row.successful_runs,
+      failedRuns: row.failed_runs,
+      successRate,
+      status: health.status,
+      icon: health.icon,
+      lastRunAt: row.last_run_at,
+    };
+  });
 }
 
 export function createAutomationProposal(proposal: {
@@ -2183,30 +2363,32 @@ export function listShownItems(args: {
   sinceHours?: number;
   limit?: number;
   preferCanonical?: boolean;
+  stateHash?: string;
 }): ShownItemRecord[] {
   const sinceHours = Math.min(Math.max(args.sinceHours ?? 24, 1), 24 * 30);
   const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
-  const workflowSlugs = normalizeShownItemWorkflowScope(args.workflowSlug, args.workflowSlugs);
+  const itemTypes = resolveShownItemTypeAliases(args.itemType);
   if (args.preferCanonical === false) {
     return listLegacyShownItems({
-      workflowSlugs,
-      itemType: args.itemType,
+      itemTypes,
       sinceHours,
       limit,
+      stateHash: normalizeShownItemStateHash(args.stateHash),
     });
   }
 
   const canonical = listCanonicalShownItems({
-    workflowSlugs,
-    itemType: args.itemType,
+    queryItemType: args.itemType,
+    itemTypes,
     sinceHours,
     limit,
+    stateHash: normalizeShownItemStateHash(args.stateHash),
   });
   const legacy = listLegacyShownItems({
-    workflowSlugs,
-    itemType: args.itemType,
+    itemTypes,
     sinceHours,
     limit: Math.min(limit * 4, 500),
+    stateHash: normalizeShownItemStateHash(args.stateHash),
   });
 
   const merged = new Map<string, ShownItemRecord>();
@@ -2230,73 +2412,99 @@ export function listShownItems(args: {
 }
 
 function listLegacyShownItems(args: {
-  workflowSlugs: string[];
-  itemType: string;
+  itemTypes: string[];
   sinceHours: number;
   limit: number;
+  stateHash?: string;
 }): ShownItemRecord[] {
   const db = getDb();
-  const slugPlaceholders = args.workflowSlugs.map(() => "?").join(", ");
+  const typePlaceholders = args.itemTypes.map(() => "?").join(", ");
   const rows = db.prepare(`
     SELECT
+      id,
       workflow_slug,
       item_type,
       item_key,
       title,
       summary,
+      state_hash,
       workflow_run_id,
       first_shown_at,
       last_shown_at,
       show_count
     FROM shown_items
-    WHERE workflow_slug IN (${slugPlaceholders})
-      AND item_type = ?
+    WHERE item_type IN (${typePlaceholders})
       AND last_shown_at >= datetime('now', ?)
     ORDER BY last_shown_at DESC
+      , id DESC
     LIMIT ?
   `).all(
-    ...args.workflowSlugs,
-    args.itemType,
+    ...args.itemTypes,
     `-${args.sinceHours} hours`,
-    args.limit,
+    Math.min(Math.max(args.limit * 4, 50), 500),
   ) as Array<{
+    id: number;
     workflow_slug: string;
     item_type: string;
     item_key: string;
     title: string | null;
     summary: string | null;
+    state_hash: string | null;
     workflow_run_id: number | null;
     first_shown_at: string;
     last_shown_at: string;
     show_count: number;
   }>;
 
-  return rows.map((row) => ({
-    workflowSlug: row.workflow_slug,
-    itemType: row.item_type,
-    itemKey: row.item_key,
-    title: row.title,
-    summary: row.summary,
-    workflowRunId: row.workflow_run_id,
-    firstShownAt: row.first_shown_at,
-    lastShownAt: row.last_shown_at,
-    showCount: row.show_count,
-  }));
+  const merged = new Map<string, ShownItemRecord>();
+  for (const row of rows) {
+    const existing = merged.get(row.item_key);
+    if (!existing) {
+      merged.set(row.item_key, {
+        workflowSlug: row.workflow_slug,
+        itemType: row.item_type,
+        itemKey: row.item_key,
+        title: row.title,
+        summary: row.summary,
+        stateHash: row.state_hash,
+        workflowRunId: row.workflow_run_id,
+        firstShownAt: row.first_shown_at,
+        lastShownAt: row.last_shown_at,
+        showCount: row.show_count,
+      });
+      continue;
+    }
+
+    existing.firstShownAt = existing.firstShownAt.localeCompare(row.first_shown_at) <= 0
+      ? existing.firstShownAt
+      : row.first_shown_at;
+    existing.showCount += row.show_count;
+  }
+
+  return Array.from(merged.values())
+    .filter((item) => !args.stateHash || item.stateHash === args.stateHash)
+    .sort((left, right) => (
+      right.lastShownAt.localeCompare(left.lastShownAt)
+      || right.showCount - left.showCount
+      || left.itemKey.localeCompare(right.itemKey)
+    ))
+    .slice(0, args.limit);
 }
 
 function listCanonicalShownItems(args: {
-  workflowSlugs: string[];
-  itemType: string;
+  queryItemType: string;
+  itemTypes: string[];
   sinceHours: number;
   limit: number;
+  stateHash?: string;
 }): { items: ShownItemRecord[]; representedRawKeys: Set<string> } {
   const db = getDb();
-  const fetchLimit = Math.min(Math.max(args.limit * 4, 50), 500);
-  const slugPlaceholders = args.workflowSlugs.map(() => "?").join(", ");
+  const fetchLimit = Math.min(Math.max(args.limit * 6, 50), 500);
   const rows = db.prepare(`
     SELECT
       wee.id,
       wee.workflow_run_id,
+      wr.workflow_slug AS workflow_slug,
       wee.canonical_entity_id,
       wee.payload_json,
       wee.created_at,
@@ -2308,17 +2516,16 @@ function listCanonicalShownItems(args: {
     LEFT JOIN entity_catalog ec
       ON ec.canonical_id = wee.canonical_entity_id
     WHERE wee.event_kind = 'shown'
-      AND wr.workflow_slug IN (${slugPlaceholders})
       AND wee.created_at >= datetime('now', ?)
     ORDER BY wee.created_at DESC, wee.id DESC
     LIMIT ?
   `).all(
-    ...args.workflowSlugs,
     `-${args.sinceHours} hours`,
     fetchLimit,
   ) as Array<{
     id: number;
     workflow_run_id: number;
+    workflow_slug: string;
     canonical_entity_id: string;
     payload_json: string | null;
     created_at: string;
@@ -2333,8 +2540,7 @@ function listCanonicalShownItems(args: {
     if (
       !payload
       || !payload.workflowSlug
-      || !args.workflowSlugs.includes(payload.workflowSlug)
-      || payload.itemType !== args.itemType
+      || !matchesShownItemTypeQuery(args.itemTypes, args.queryItemType, row.canonical_entity_id, payload)
     ) {
       continue;
     }
@@ -2345,12 +2551,19 @@ function listCanonicalShownItems(args: {
 
     const existing = canonicalItems.get(row.canonical_entity_id);
     if (!existing) {
+      const resolvedItemType = resolveStoredShownItemType({
+        rawItemType: payload.itemType,
+        canonicalEntityId: row.canonical_entity_id,
+        fallbackItemType: args.queryItemType,
+        globalItemType: payload.globalItemType,
+      });
       canonicalItems.set(row.canonical_entity_id, {
-        workflowSlug: payload.workflowSlug,
-        itemType: args.itemType,
+        workflowSlug: row.workflow_slug ?? payload.workflowSlug,
+        itemType: resolvedItemType,
         itemKey: row.canonical_entity_id,
         title: payload.title ?? row.entity_title,
         summary: payload.summary ?? row.entity_summary,
+        stateHash: payload.stateHash ?? null,
         workflowRunId: row.workflow_run_id,
         firstShownAt: row.created_at,
         lastShownAt: row.created_at,
@@ -2367,10 +2580,14 @@ function listCanonicalShownItems(args: {
     if (!existing.summary && payload.summary) {
       existing.summary = payload.summary;
     }
+    if (!existing.stateHash && payload.stateHash) {
+      existing.stateHash = payload.stateHash;
+    }
   }
 
   return {
     items: Array.from(canonicalItems.values())
+      .filter((item) => !args.stateHash || item.stateHash === args.stateHash)
       .sort((left, right) => (
         right.lastShownAt.localeCompare(left.lastShownAt)
         || right.showCount - left.showCount
@@ -2381,26 +2598,86 @@ function listCanonicalShownItems(args: {
   };
 }
 
-function normalizeShownItemWorkflowScope(primaryWorkflowSlug: string, extraWorkflowSlugs?: string[]): string[] {
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-  for (const candidate of [primaryWorkflowSlug, ...(extraWorkflowSlugs ?? [])]) {
-    const value = candidate.trim();
-    if (value.length === 0 || seen.has(value)) {
-      continue;
-    }
-    seen.add(value);
-    normalized.push(value);
+function resolveShownItemTypeAliases(itemType: string): string[] {
+  const normalized = itemType.trim();
+  const aliases = SHARED_SHOWN_ITEM_TYPES_BY_QUERY[normalized];
+  return aliases ? [...aliases] : [normalized];
+}
+
+function normalizeShownItemStateHash(stateHash?: string): string | undefined {
+  const normalized = stateHash?.trim();
+  return normalized ? normalized : undefined;
+}
+
+function parseCanonicalEntityType(canonicalEntityId?: string): EntityCatalogType | undefined {
+  const prefix = canonicalEntityId?.split(":", 1)[0];
+  if (!prefix) {
+    return undefined;
   }
-  return normalized.length > 0 ? normalized : [primaryWorkflowSlug.trim()];
+  return ENTITY_CATALOG_TYPES.find((candidate) => candidate === prefix);
+}
+
+function resolveStoredShownItemType(args: {
+  rawItemType?: string;
+  canonicalEntityId?: string;
+  fallbackItemType: string;
+  globalItemType?: string;
+}): string {
+  return args.globalItemType
+    ?? parseCanonicalEntityType(args.canonicalEntityId)
+    ?? args.rawItemType
+    ?? args.fallbackItemType;
+}
+
+function matchesShownItemTypeQuery(
+  itemTypes: string[],
+  queryItemType: string,
+  canonicalEntityId: string,
+  payload: {
+    itemType?: string;
+    globalItemType?: string;
+  },
+): boolean {
+  const resolvedItemType = resolveStoredShownItemType({
+    rawItemType: payload.itemType,
+    canonicalEntityId,
+    fallbackItemType: queryItemType,
+    globalItemType: payload.globalItemType,
+  });
+  return itemTypes.includes(resolvedItemType) || itemTypes.includes(payload.itemType ?? "");
+}
+
+function computeShownItemStateHash(args: {
+  itemType: string;
+  itemKey: string;
+  title?: string;
+  summary?: string;
+  stateHash?: string;
+}): string | null {
+  const explicitStateHash = normalizeShownItemStateHash(args.stateHash);
+  if (explicitStateHash) {
+    return explicitStateHash;
+  }
+
+  const title = args.title?.trim() ?? "";
+  const summary = args.summary?.trim() ?? "";
+  if (title.length === 0 && summary.length === 0) {
+    return null;
+  }
+
+  return createHash("sha256")
+    .update(JSON.stringify([args.itemType, args.itemKey, title, summary]))
+    .digest("hex");
 }
 
 function parseShownEventPayload(payloadJson: string | null): {
   workflowSlug?: string;
   itemType?: string;
+  globalItemType?: string;
   itemKey?: string;
   title?: string;
   summary?: string;
+  stateHash?: string;
 } | undefined {
   if (!payloadJson) {
     return undefined;
@@ -2416,13 +2693,65 @@ function parseShownEventPayload(payloadJson: string | null): {
     return {
       workflowSlug: typeof payload.workflowSlug === "string" ? payload.workflowSlug : undefined,
       itemType: typeof payload.itemType === "string" ? payload.itemType : undefined,
+      globalItemType: typeof payload.globalItemType === "string" ? payload.globalItemType : undefined,
       itemKey: typeof payload.itemKey === "string" ? payload.itemKey : undefined,
       title: typeof payload.title === "string" ? payload.title : undefined,
       summary: typeof payload.summary === "string" ? payload.summary : undefined,
+      stateHash: typeof payload.stateHash === "string" ? payload.stateHash : undefined,
     };
   } catch {
     return undefined;
   }
+}
+
+export function wasItemSurfaced(args: {
+  itemKey: string;
+  itemType: string;
+  sinceHours?: number;
+  stateHash?: string;
+}): boolean {
+  const itemKey = args.itemKey.trim();
+  const itemType = args.itemType.trim();
+  if (itemKey.length === 0 || itemType.length === 0) {
+    return false;
+  }
+
+  const sinceHours = Math.min(Math.max(args.sinceHours ?? 24, 1), 24 * 30);
+  const itemTypes = resolveShownItemTypeAliases(itemType);
+  const normalizedStateHash = normalizeShownItemStateHash(args.stateHash);
+  const db = getDb();
+  const typePlaceholders = itemTypes.map(() => "?").join(", ");
+  const row = db.prepare(`
+    SELECT state_hash
+    FROM shown_items
+    WHERE item_key = ?
+      AND item_type IN (${typePlaceholders})
+      AND last_shown_at >= datetime('now', ?)
+    ORDER BY last_shown_at DESC
+      , id DESC
+    LIMIT 1
+  `).get(
+    itemKey,
+    ...itemTypes,
+    `-${sinceHours} hours`,
+  ) as { state_hash: string | null } | undefined;
+  if (!row) {
+    return false;
+  }
+  return normalizedStateHash ? row.state_hash === normalizedStateHash : true;
+}
+
+export function markItemSurfaced(args: {
+  workflowSlug: string;
+  itemType: string;
+  itemKey: string;
+  title?: string;
+  summary?: string;
+  workflowRunId?: number;
+  canonicalEntityId?: string;
+  stateHash?: string;
+}): boolean {
+  return markShownItems([args]) === 1;
 }
 
 export function markShownItems(items: Array<{
@@ -2433,25 +2762,42 @@ export function markShownItems(items: Array<{
   summary?: string;
   workflowRunId?: number;
   canonicalEntityId?: string;
+  stateHash?: string;
 }>): number {
   if (items.length === 0) return 0;
 
   const normalizedItems = items.flatMap((item) => {
     const workflowSlug = item.workflowSlug.trim();
-    const itemType = item.itemType.trim();
+    const rawItemType = item.itemType.trim();
     const itemKey = item.itemKey.trim();
-    if (workflowSlug.length === 0 || itemType.length === 0 || itemKey.length === 0) {
+    if (workflowSlug.length === 0 || rawItemType.length === 0 || itemKey.length === 0) {
       return [];
     }
 
-    return [{
-      workflowSlug,
+    const canonicalEntityId = item.canonicalEntityId?.trim() || undefined;
+    const itemType = resolveStoredShownItemType({
+      rawItemType,
+      canonicalEntityId,
+      fallbackItemType: rawItemType,
+    });
+    const stateHash = computeShownItemStateHash({
       itemType,
       itemKey,
       title: item.title,
       summary: item.summary,
+      stateHash: item.stateHash,
+    });
+
+    return [{
+      workflowSlug,
+      itemType,
+      rawItemType,
+      itemKey,
+      title: item.title,
+      summary: item.summary,
       workflowRunId: item.workflowRunId,
-      canonicalEntityId: item.canonicalEntityId?.trim() || undefined,
+      canonicalEntityId,
+      stateHash,
     }];
   });
   if (normalizedItems.length === 0) return 0;
@@ -2463,10 +2809,12 @@ export function markShownItems(items: Array<{
     eventKind: "shown",
     payload: {
       workflowSlug: item.workflowSlug,
-      itemType: item.itemType,
+      itemType: item.rawItemType,
+      globalItemType: item.itemType,
       itemKey: item.itemKey,
       title: item.title,
       summary: item.summary,
+      stateHash: item.stateHash,
     },
   })));
   const upsert = db.prepare(`
@@ -2476,11 +2824,13 @@ export function markShownItems(items: Array<{
       item_key,
       title,
       summary,
+      state_hash,
       workflow_run_id
-    ) VALUES (?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(workflow_slug, item_type, item_key) DO UPDATE SET
       title = CASE WHEN excluded.title IS NULL THEN title ELSE excluded.title END,
       summary = CASE WHEN excluded.summary IS NULL THEN summary ELSE excluded.summary END,
+      state_hash = CASE WHEN excluded.state_hash IS NULL THEN shown_items.state_hash ELSE excluded.state_hash END,
       workflow_run_id = CASE
         WHEN excluded.workflow_run_id IS NULL THEN shown_items.workflow_run_id
         ELSE excluded.workflow_run_id
@@ -2501,6 +2851,7 @@ export function markShownItems(items: Array<{
         item.itemKey,
         item.title ?? null,
         item.summary ?? null,
+        item.stateHash,
         item.workflowRunId ?? null,
       );
     }
@@ -2821,6 +3172,108 @@ export function completeAutomationProposal(
     return true;
   }
   return false;
+}
+
+export function expirePendingAutomationProposals(options: {
+  olderThanHours?: number;
+  limit?: number;
+} = {}): AutomationProposalRecord[] {
+  const olderThanHours = Number.isFinite(options.olderThanHours)
+    ? Math.max(1, Math.floor(options.olderThanHours ?? 0))
+    : 24 * 7;
+  const limit = Number.isFinite(options.limit)
+    ? Math.max(1, Math.floor(options.limit ?? 0))
+    : 100;
+  const db = getDb();
+  const cutoff = new Date(Date.now() - olderThanHours * 60 * 60_000).toISOString();
+  const rows = db.prepare(`
+    SELECT
+      id,
+      kind,
+      action,
+      title,
+      summary,
+      details,
+      payload_json,
+      status,
+      source_workflow,
+      workflow_run_id,
+      primary_entity_id,
+      linked_entity_ids_json,
+      dedup_key,
+      decision_note,
+      result_note,
+      created_at,
+      updated_at,
+      decided_at,
+      applied_at,
+      completed_at,
+      execution_started_at
+    FROM automation_proposals
+    WHERE status = 'pending'
+      AND datetime(created_at) <= datetime(?)
+    ORDER BY datetime(created_at) ASC, id ASC
+    LIMIT ?
+  `).all(cutoff, Math.min(limit, 500)) as Array<{
+    id: number;
+    kind: AutomationProposalKind;
+    action: string;
+    title: string;
+    summary: string;
+    details: string | null;
+    payload_json: string | null;
+    status: AutomationProposalStatus;
+    source_workflow: string | null;
+    workflow_run_id: number | null;
+    primary_entity_id: string | null;
+    linked_entity_ids_json: string | null;
+    dedup_key: string | null;
+    decision_note: string | null;
+    result_note: string | null;
+    created_at: string;
+    updated_at: string;
+    decided_at: string | null;
+    applied_at: string | null;
+    completed_at: string | null;
+    execution_started_at: string | null;
+  }>;
+
+  const expired: AutomationProposalRecord[] = [];
+  const updateStmt = db.prepare(`
+    UPDATE automation_proposals
+    SET
+      status = 'expired',
+      result_note = ?,
+      completed_at = CURRENT_TIMESTAMP,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status = 'pending'
+  `);
+
+  for (const row of rows) {
+    const note =
+      `Proposal expired after remaining pending since ${row.created_at}. ` +
+      "Review and restage it if the action is still needed.";
+    const result = updateStmt.run(note, row.id);
+    if (result.changes <= 0) {
+      continue;
+    }
+    appendExecutionTrace({
+      proposalId: row.id,
+      eventKind: "expired",
+      message: note,
+    });
+    expired.push(
+      mapAutomationProposalRecord({
+        ...row,
+        status: "expired",
+        result_note: note,
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }),
+    );
+  }
+
+  return expired;
 }
 
 export function closeDb(): void {

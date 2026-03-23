@@ -6,7 +6,7 @@ import {
   resolvePersonNotePath,
 } from "./paths.js";
 import { safeWriteNote, type WriteOptions, type WriteResult } from "./writer.js";
-import { updateLastContact } from "./people.js";
+import { enrichPersonNotes } from "./people.js";
 import { renderMeetingNote } from "./templates.js";
 
 export interface MeetingAttendee {
@@ -85,15 +85,16 @@ export async function createOrUpdateMeetingNote(
     entityId: input.event.id,
   });
 
-  // On successful write, update last-contact for all matched attendees
+  // On successful write, silently enrich existing People notes for matched attendees
   if (result.status === "written") {
-    for (const attendee of input.event.attendees) {
-      const match = await resolvePersonNotePath(attendee.displayName, attendee.email);
-      if (match?.exists) {
-        await updateLastContact(match.absolutePath, input.event.startAt).catch((err) =>
-          console.warn(`[obsidian] Failed to update last-contact for ${attendee.displayName}:`, err),
-        );
-      }
+    const enrichment = await enrichPersonNotes(input.event.attendees, {
+      eventId: input.event.id,
+      title: input.event.title,
+      occurredAt: input.event.startAt,
+      contextSnippet: input.event.bodyPreview ?? input.emailContextSnippets?.[0] ?? "",
+    });
+    if (enrichment.failed > 0) {
+      console.warn(`[obsidian] Failed to enrich ${enrichment.failed} person note(s) for ${input.event.title}`);
     }
   }
 

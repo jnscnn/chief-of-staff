@@ -26,6 +26,9 @@ beforeEach(() => {
   const db = storeDb.getDb();
   db.exec(`
     DELETE FROM execution_traces;
+    DELETE FROM entity_relationships;
+    DELETE FROM automation_proposal_entities;
+    DELETE FROM entity_catalog;
     DELETE FROM automation_proposals;
   `);
 });
@@ -153,4 +156,53 @@ test("proposal detail screen includes linked entities when present", () => {
   assert.match(screen.fallback, /Linked entities: 2/);
   assert.match(screen.fallback, /source: email[,—] Escalation email/);
   assert.match(screen.fallback, /target: task[,—] Follow up with customer/);
+});
+
+test("proposal detail screen shows provenance chain from linked task to source email", () => {
+  const proposalId = storeDb.createAutomationProposal({
+    kind: "todoist",
+    action: "create_task",
+    title: "Create follow-up from task",
+    summary: "Draft a follow-up based on an existing task.",
+    sourceWorkflow: "task-sync",
+  });
+  const proposal = storeDb.getAutomationProposal(proposalId);
+  assert.ok(proposal);
+
+  const sourceEmail = storeEntities.upsertCanonicalEntity({
+    type: "email",
+    provider: "outlook",
+    sourceId: "proposal-source-email",
+    title: "Azure escalation",
+    role: "source",
+  });
+  const sourceTask = storeEntities.upsertCanonicalEntity({
+    type: "task",
+    provider: "todoist",
+    sourceId: "proposal-source-task",
+    title: "Follow up with Alex",
+    role: "source",
+  });
+
+  storeEntities.recordTaskTargetEntityRelationships(
+    sourceTask.canonicalId,
+    [{ canonicalId: sourceEmail.canonicalId, entityRole: "source" }],
+    { createdBy: "manual" },
+  );
+  storeEntities.linkAutomationProposalEntities(proposalId, [
+    {
+      canonicalId: sourceTask.canonicalId,
+      type: "task",
+      role: "source",
+    },
+  ]);
+
+  const screen = proposalSurface.buildProposalDetailScreen(
+    proposal!,
+    { filter: "pending", page: 0 },
+    [],
+    storeDb.listAutomationProposalEntities(proposalId),
+  );
+  assert.match(screen.fallback, /Provenance/);
+  assert.match(screen.fallback, /Created from ✅ Follow up with Alex which originated from 📧 Azure escalation\./);
 });

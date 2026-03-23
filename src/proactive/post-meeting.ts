@@ -51,17 +51,65 @@ export function markMeetingsProcessed(meetings: EndedMeeting[]): void {
 
 export function buildPostMeetingPrompt(meeting: EndedMeeting): string {
   const attendees = meeting.event.attendees.map((a) => a.name || a.email).join(", ");
+  const meetingEntity = JSON.stringify({
+    type: "meeting",
+    provider: "outlook-calendar",
+    source_id: meeting.event.id,
+    title: meeting.event.subject,
+    start_at: meeting.event.start,
+    end_at: meeting.event.end,
+    summary: `Post-meeting pipeline for ${meeting.event.subject}`,
+    role: "source",
+  });
+  const noteEntityTemplate = JSON.stringify({
+    type: "note",
+    provider: "obsidian",
+    path: "<path returned by create_meeting_note>",
+    title: meeting.event.subject,
+    summary: `Meeting note for ${meeting.event.subject}`,
+    role: "related",
+    metadata: {
+      calendarEventId: meeting.event.id,
+      noteType: "meeting-note",
+    },
+  });
+  const emailTargetTemplate = JSON.stringify({
+    type: "email",
+    provider: "outlook",
+    source_id: `post-meeting-email:${meeting.event.id}`,
+    title: `Follow-up · ${meeting.event.subject}`,
+    summary: `Draft follow-up email for ${meeting.event.subject}`,
+    role: "target",
+    metadata: {
+      calendarEventId: meeting.event.id,
+      gated: true,
+    },
+  });
   return [
     `A meeting just ended: "${meeting.event.subject}" (ended ${meeting.endedMinutesAgo} minutes ago).`,
+    `Calendar event ID: ${meeting.event.id}.`,
+    `Start: ${meeting.event.start}. End: ${meeting.event.end}.`,
     attendees ? `Attendees: ${attendees}.` : "",
-    "Use the `followup-ops` and `chief-of-staff` skills to:",
-    "1. Create an Obsidian meeting note using `create_meeting_note` with attendee and context details.",
-    "2. Draft follow-up email if external attendees were present — stage as an email proposal (kind='email').",
-    "3. Create Todoist tasks for any obvious follow-up actions — stage as todoist proposals.",
-    "4. Extract decisions and commitments from the meeting:",
+    meeting.event.location ? `Location: ${meeting.event.location}.` : "",
+    meeting.event.teamsLink ? `Teams link: ${meeting.event.teamsLink}.` : "",
+    meeting.event.bodyPreview ? `Body preview: ${meeting.event.bodyPreview}.` : "",
+    "Run a resilient post-meeting pipeline. Treat each stage as independent: if note creation fails, still continue with tasks and email; if task extraction or staging fails, still continue with the email draft; if email staging fails, still capture decisions and commitments.",
+    "Use the `followup-ops` and `chief-of-staff` skills to execute this exact order:",
+    "1. Create or update the Obsidian meeting note with `create_meeting_note` using this exact calendar event ID so reruns update in place instead of creating a duplicate note. Resolve `project_id` or `area_name` from existing work context, include the attendee/context details, and pass extracted action items when you already know them. If the tool succeeds, capture the returned path and treat that note as a canonical artifact for later entity linking.",
+    `   - Meeting source entity for later proposal linking: ${meetingEntity}`,
+    `   - If the note is written successfully, represent it as a supporting note entity like: ${noteEntityTemplate}`,
+    "2. Extract concrete action items and create Todoist work through the structured task-sync path: call `prepare_todoist_create_execution`, then stage each returned proposal candidate with `stage_automation_proposal` (kind=`todoist`, action=`create_task`). Do not create raw Todoist proposals by hand unless the preparer cannot express the task.",
+    `   - Deduplicate every task by calendar event ID: set workgraph.workspaceScope='microsoft', managedBy='max', originWorkflowSlug='post-meeting-followup', familyKey='meeting:${meeting.event.id}', and a stable sourceDedupKey derived from the calendar event ID plus the owner/action text. This must prevent duplicate tasks on reruns.`,
+    "   - When staging each Todoist proposal, include the meeting entity as `role: source`. If the note exists, include it as a supporting/related note entity so the entity catalog can connect the meeting, note, and downstream tasks.",
+    "3. Draft the follow-up email after task extraction, but keep it gated. Stage exactly one email draft proposal with `stage_automation_proposal` (kind=`email`, action=`create_draft`) when a substantive follow-up is warranted. Never send the email directly, never approve it in the same turn, and never auto-send it.",
+    `   - Keep reruns idempotent by using a stable subject/body intent plus a deterministic target email entity such as: ${emailTargetTemplate}`,
+    "   - Include the meeting entity as `role: source`. If available, include the note entity and any relevant task entities as supporting context so the entity catalog links meeting → email draft and preserves surrounding context.",
+    "4. Link all artifacts in the entity catalog. Minimum target state: meeting event → note, meeting → Todoist tasks, meeting → email draft. Prefer explicit `entities` arrays on staged proposals and keep provider/source identifiers stable across reruns.",
+    "5. Extract decisions and commitments from the meeting:",
     "   - For each substantive decision made, call `record_decision` with the decision text, context (meeting subject), rationale if known, and contact_id (look up attendees via `get_contacts`). Skip vague or trivial items.",
     "   - For each clear commitment (promises, deadlines, action items with owners), call `record_commitment` with the commitment text, deadline as ISO date if stated, and contact_id of the person who owns it.",
-    "All side effects must go through the proposal queue. Do not send emails directly.",
+    "Important dedup contract: the calendar event ID is the root identity for this entire pipeline. Reuse it for the meeting note write, Todoist task workgraph dedup fields, and the email-draft proposal/entity metadata so reruns refresh or reuse existing artifacts instead of creating duplicates.",
+    "Email drafts are always gated. All email side effects must go through the proposal queue, and no email may be sent directly from this background run.",
     "Keep the output brief — this is a background automation, not a user-facing report.",
   ].filter(Boolean).join(" ");
 }

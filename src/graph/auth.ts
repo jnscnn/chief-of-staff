@@ -16,6 +16,10 @@ export interface StoredToken {
   expires_at: number;
 }
 
+export interface GetAccessTokenOptions {
+  interactive?: boolean;
+}
+
 interface TokenApiResponse {
   access_token: string;
   refresh_token?: string;
@@ -184,10 +188,11 @@ async function startPkceFlow(): Promise<StoredToken> {
   });
 }
 
-export async function getAccessToken(): Promise<string> {
+export async function getAccessToken(options: GetAccessTokenOptions = {}): Promise<string> {
   if (!graphConfig.isConfigured) {
     throw new Error("Graph API not configured: GRAPH_CLIENT_ID is required");
   }
+  const interactive = options.interactive ?? true;
   const stored = readStoredToken();
   if (stored && !isTokenExpired(stored.expires_at)) {
     return stored.access_token;
@@ -196,9 +201,20 @@ export async function getAccessToken(): Promise<string> {
     try {
       const refreshed = await refreshAccessToken(stored.refresh_token);
       return refreshed.access_token;
-    } catch {
-      console.warn("[max] Graph token refresh failed — re-authenticating via PKCE...");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!interactive) {
+        throw new Error(`Graph token refresh failed: ${message}`);
+      }
+      console.warn(`[max] Graph token refresh failed — re-authenticating via PKCE: ${message}`);
     }
+  }
+  if (!interactive) {
+    throw new Error(
+      stored
+        ? "Graph authentication needs interactive re-login."
+        : "Graph authentication has not been completed yet.",
+    );
   }
   const fresh = await startPkceFlow();
   return fresh.access_token;

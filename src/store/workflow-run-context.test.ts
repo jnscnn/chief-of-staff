@@ -107,6 +107,82 @@ test("workflow and proposal lifecycle writes operator-visible execution traces",
   );
 });
 
+test("workflow health scorecard summarizes the last 24 hours by workflow slug", () => {
+  const healthyRunA = storeDb.createWorkflowRun({ workflowSlug: "morning-brief", triggerKind: "scheduled" });
+  const healthyRunB = storeDb.createWorkflowRun({ workflowSlug: "morning-brief", triggerKind: "scheduled" });
+  const failingRun = storeDb.createWorkflowRun({ workflowSlug: "task-sync", triggerKind: "scheduled" });
+  const oldRun = storeDb.createWorkflowRun({ workflowSlug: "old-workflow", triggerKind: "scheduled" });
+
+  storeDb.completeWorkflowRun(healthyRunA, { resultSummary: "Done" });
+  storeDb.failWorkflowRun(healthyRunB, { errorMessage: "Transient issue" });
+  storeDb.failWorkflowRun(failingRun, { errorMessage: "Broken MCP session" });
+  storeDb.completeWorkflowRun(oldRun, { resultSummary: "Old success" });
+
+  const db = storeDb.getDb();
+  db.prepare(
+    `UPDATE workflow_runs
+     SET created_at = datetime('now', '-2 hours'),
+         started_at = datetime('now', '-119 minutes'),
+         completed_at = datetime('now', '-118 minutes'),
+         updated_at = datetime('now', '-118 minutes')
+     WHERE id = ?`,
+  ).run(healthyRunA);
+  db.prepare(
+    `UPDATE workflow_runs
+     SET created_at = datetime('now', '-90 minutes'),
+         started_at = datetime('now', '-89 minutes'),
+         completed_at = datetime('now', '-88 minutes'),
+         updated_at = datetime('now', '-88 minutes')
+     WHERE id = ?`,
+  ).run(healthyRunB);
+  db.prepare(
+    `UPDATE workflow_runs
+     SET created_at = datetime('now', '-45 minutes'),
+         started_at = datetime('now', '-44 minutes'),
+         completed_at = datetime('now', '-43 minutes'),
+         updated_at = datetime('now', '-43 minutes')
+     WHERE id = ?`,
+  ).run(failingRun);
+  db.prepare(
+    `UPDATE workflow_runs
+     SET created_at = datetime('now', '-30 hours'),
+         started_at = datetime('now', '-29 hours'),
+         completed_at = datetime('now', '-29 hours'),
+         updated_at = datetime('now', '-29 hours')
+     WHERE id = ?`,
+  ).run(oldRun);
+
+  const scorecard = storeDb.getWorkflowHealthScorecard();
+  assert.deepEqual(
+    scorecard.map((entry) => ({
+      workflowSlug: entry.workflowSlug,
+      totalRuns: entry.totalRuns,
+      successfulRuns: entry.successfulRuns,
+      failedRuns: entry.failedRuns,
+      status: entry.status,
+      icon: entry.icon,
+    })),
+    [
+      {
+        workflowSlug: "morning-brief",
+        totalRuns: 2,
+        successfulRuns: 1,
+        failedRuns: 1,
+        status: "degraded",
+        icon: "⚠️",
+      },
+      {
+        workflowSlug: "task-sync",
+        totalRuns: 1,
+        successfulRuns: 0,
+        failedRuns: 1,
+        status: "failing",
+        icon: "❌",
+      },
+    ],
+  );
+});
+
 test("scheduled workflow linkage records workflow entity events for staged proposals and shown items", () => {
   const runId = createScheduledRun("inbox-triage");
   const emailEntity = {
@@ -189,13 +265,14 @@ test("scheduled workflow linkage records workflow entity events for staged propo
     sourceWorkflow: "inbox-triage",
     entityRole: "source",
   });
-  assert.deepEqual(JSON.parse(shownEvent?.payloadJson ?? "{}"), {
-    workflowSlug: "inbox-triage",
-    itemType: "email",
-    itemKey: resolvedShownItem.itemKey,
-    title: "Customer escalation",
-    summary: "Escalation email surfaced in the scheduled report.",
-  });
+  const shownPayload = JSON.parse(shownEvent?.payloadJson ?? "{}") as Record<string, unknown>;
+  assert.equal(shownPayload.workflowSlug, "inbox-triage");
+  assert.equal(shownPayload.itemType, "email");
+  assert.equal(shownPayload.globalItemType, "email");
+  assert.equal(shownPayload.itemKey, resolvedShownItem.itemKey);
+  assert.equal(shownPayload.title, "Customer escalation");
+  assert.equal(shownPayload.summary, "Escalation email surfaced in the scheduled report.");
+  assert.equal(typeof shownPayload.stateHash, "string");
 });
 
 test("shown-item reads prefer shared canonical events over legacy raw keys", () => {
@@ -551,6 +628,66 @@ test("shown-item reads can include related workflow scopes when requested", () =
   assert.equal(shownItems.length, 1);
   assert.equal(shownItems[0]?.workflowSlug, "daily-briefing");
   assert.equal(shownItems[0]?.itemKey, "email:v1:cross-workflow");
+});
+
+test("shown-item reads use the global dedup pool across workflows for canonical entities", () => {
+  const taskSyncRunId = createScheduledRun("task-sync");
+
+  storeDb.markShownItems([
+    {
+      workflowSlug: "task-sync",
+      itemType: "task-hygiene-item",
+      itemKey: "task:v1:global-shared-task",
+      title: "Follow up with customer",
+      summary: "Status=open|owner=Jonas|due=2026-01-02|recommendation=follow-up",
+      workflowRunId: taskSyncRunId,
+      canonicalEntityId: "task:v1:global-shared-task",
+    },
+  ]);
+
+  const shownItems = storeDb.listShownItems({
+    workflowSlug: "morning-brief",
+    itemType: "briefing-item",
+    sinceHours: 24,
+    limit: 10,
+  });
+
+  assert.equal(shownItems.length, 1);
+  assert.equal(shownItems[0]?.workflowSlug, "task-sync");
+  assert.equal(shownItems[0]?.itemType, "task");
+  assert.equal(shownItems[0]?.itemKey, "task:v1:global-shared-task");
+});
+
+test("global dedup only suppresses unchanged state hashes", () => {
+  const runId = createScheduledRun("morning-brief");
+  const itemKey = "email:v1:stateful-item";
+
+  const firstMarked = storeDb.markItemSurfaced({
+    workflowSlug: "morning-brief",
+    itemType: "briefing-item",
+    itemKey,
+    title: "Customer escalation",
+    summary: "urgency=high|owner=Jonas|bucket=Needs review",
+    workflowRunId: runId,
+    canonicalEntityId: itemKey,
+    stateHash: "state:v1",
+  });
+  assert.equal(firstMarked, true);
+  assert.equal(storeDb.wasItemSurfaced({ itemKey, itemType: "email", sinceHours: 24, stateHash: "state:v1" }), true);
+  assert.equal(storeDb.wasItemSurfaced({ itemKey, itemType: "email", sinceHours: 24, stateHash: "state:v2" }), false);
+
+  const secondMarked = storeDb.markItemSurfaced({
+    workflowSlug: "inbox-delta",
+    itemType: "email",
+    itemKey,
+    title: "Customer escalation",
+    summary: "urgency=critical|owner=Jonas|bucket=Flagged in Outlook",
+    stateHash: "state:v2",
+    canonicalEntityId: itemKey,
+  });
+  assert.equal(secondMarked, true);
+  assert.equal(storeDb.wasItemSurfaced({ itemKey, itemType: "email", sinceHours: 24, stateHash: "state:v1" }), false);
+  assert.equal(storeDb.wasItemSurfaced({ itemKey, itemType: "email", sinceHours: 24, stateHash: "state:v2" }), true);
 });
 
 test("manual and non-canonical paths remain compatible and skip workflow entity events", () => {

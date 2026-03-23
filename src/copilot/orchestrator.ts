@@ -15,7 +15,6 @@ import {
   getState,
   logConversation,
   setState,
-  updateWorkflowRun,
 } from "../store/db.js";
 import { SESSIONS_DIR } from "../paths.js";
 import { resolveModel, type Tier, type RouteResult } from "./router.js";
@@ -23,11 +22,7 @@ import { createPermissionHandler } from "../permissions/policy.js";
 import { primeAcceptedWorkIqSession } from "./workiq.js";
 import { humanizeBackgroundNotification } from "../humanize.js";
 import {
-  formatWorkflowRetryLine,
-  getWorkflowRetryDecision,
   isWorkflowRetryableError,
-  summarizeWorkflowRetryLines,
-  WORKFLOW_MAX_ATTEMPTS,
 } from "../workflow-runs/retries.js";
 import { summarizeWorkflowRunText } from "../workflow-runs/observability.js";
 
@@ -242,183 +237,78 @@ function notifyWorkflowFailure(slug: string, errorText: string): void {
 export async function runScheduledWorkflow(
   slug: string,
   prompt: string,
-  args: { runId?: number } = {},
+  args: { runId?: number; finalizeFailure?: boolean } = {},
 ): Promise<void> {
   const taggedPrompt = `[Scheduled workflow: ${slug}]\n\n${prompt}`;
-  const retryLines: string[] = [];
+  let finalized = false;
+  let finalText = "";
 
-  for (let attempt = 1; attempt <= WORKFLOW_MAX_ATTEMPTS; attempt++) {
-    let finalized = false;
-    let finalText = "";
-
-    if (attempt > 1) {
-      appendWorkflowRunTrace(
-        args.runId,
-        "retry_started",
-        `Retry attempt ${attempt}/${WORKFLOW_MAX_ATTEMPTS} started for workflow '${slug}'.`,
-      );
-      persistWorkflowRun(args.runId, (runId) => {
-        updateWorkflowRun(runId, {
-          resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
-          errorMessage: null,
-        });
-      });
-    }
-
-    try {
-      await sendToOrchestrator(
-        taggedPrompt,
-        { type: "background", workflowRunId: args.runId },
-        (text, done) => {
-          if (!done) {
-            return;
-          }
-          finalized = true;
-          finalText = text;
-        },
-      );
-    } catch (err) {
-      const retryDecision = isWorkflowRetryableError(err)
-        ? getWorkflowRetryDecision(attempt)
-        : { retry: false as const };
-      const reason = `Recoverable execution error: ${formatError(err)}`;
-      const retryLine = formatWorkflowRetryLine({
-        attempt,
-        reason,
-        delayMs: retryDecision.delayMs,
-      });
-      retryLines.push(retryLine);
-      appendWorkflowRunTrace(args.runId, retryDecision.retry ? "retry_scheduled" : "failed", retryLine);
-
-      if (retryDecision.retry && retryDecision.delayMs) {
-        persistWorkflowRun(args.runId, (runId) => {
-          updateWorkflowRun(runId, {
-            resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
-            errorMessage: truncateWorkflowTrace(retryLine),
-          });
-        });
-        await sleep(retryDecision.delayMs);
-        continue;
-      }
-
+  try {
+    await sendToOrchestrator(
+      taggedPrompt,
+      { type: "background", workflowRunId: args.runId },
+      (text, done) => {
+        if (!done) {
+          return;
+        }
+        finalized = true;
+        finalText = text;
+      },
+    );
+  } catch (err) {
+    const reason = `Workflow dispatch failed: ${formatError(err)}`;
+    if (args.finalizeFailure !== false) {
       persistWorkflowRun(args.runId, (runId) => {
         failWorkflowRun(runId, {
           completedAt: new Date().toISOString(),
-          resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
-          errorMessage: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines) ?? reason) ?? reason,
+          errorMessage: reason,
         });
       });
-      notifyWorkflowFailure(slug, summarizeWorkflowRetryLines(retryLines) ?? reason);
-      return;
     }
+    throw new Error(reason);
+  }
 
-    if (!finalized) {
-      const retryDecision = getWorkflowRetryDecision(attempt);
-      const retryLine = formatWorkflowRetryLine({
-        attempt,
-        reason: "The orchestrator returned without a terminal result.",
-        delayMs: retryDecision.delayMs,
-      });
-      retryLines.push(retryLine);
-      appendWorkflowRunTrace(args.runId, retryDecision.retry ? "retry_scheduled" : "failed", retryLine);
-
-      if (retryDecision.retry && retryDecision.delayMs) {
-        persistWorkflowRun(args.runId, (runId) => {
-          updateWorkflowRun(runId, {
-            resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
-            errorMessage: truncateWorkflowTrace(retryLine),
-          });
-        });
-        await sleep(retryDecision.delayMs);
-        continue;
-      }
-
+  if (!finalized) {
+    const errorMessage = "Scheduled workflow exited without a terminal result.";
+    if (args.finalizeFailure !== false) {
       persistWorkflowRun(args.runId, (runId) => {
         failWorkflowRun(runId, {
           completedAt: new Date().toISOString(),
-          resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
-          errorMessage: "Scheduled workflow exited without a terminal result.",
+          errorMessage,
         });
       });
-      notifyWorkflowFailure(
-        slug,
-        summarizeWorkflowRetryLines([
-          ...retryLines,
-          "Final failure: Scheduled workflow exited without a terminal result.",
-        ]) ?? "Scheduled workflow exited without a terminal result.",
-      );
-      return;
     }
+    throw new Error(errorMessage);
+  }
 
-    const completedAt = new Date().toISOString();
-    const resultSummary = trimWorkflowRunText(finalText);
-    if (/^Error:/i.test(finalText.trim())) {
-      const terminalError = extractWorkflowRunError(finalText);
-      const retryDecision = isWorkflowRetryableError(terminalError)
-        ? getWorkflowRetryDecision(attempt)
-        : { retry: false as const };
-      const retryLine = formatWorkflowRetryLine({
-        attempt,
-        reason: `Recoverable execution error: ${terminalError}`,
-        delayMs: retryDecision.delayMs,
-      });
-
-      if (retryDecision.retry && retryDecision.delayMs) {
-        retryLines.push(retryLine);
-        appendWorkflowRunTrace(args.runId, "retry_scheduled", retryLine);
-        persistWorkflowRun(args.runId, (runId) => {
-          updateWorkflowRun(runId, {
-            resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
-            errorMessage: truncateWorkflowTrace(retryLine),
-          });
-        });
-        await sleep(retryDecision.delayMs);
-        continue;
-      }
-
-      const combinedError = summarizeWorkflowRetryLines([
-        ...retryLines,
-        `Final failure: ${terminalError}`,
-      ]);
+  const completedAt = new Date().toISOString();
+  const resultSummary = trimWorkflowRunText(finalText);
+  if (/^Error:/i.test(finalText.trim())) {
+    const terminalError = extractWorkflowRunError(finalText);
+    if (args.finalizeFailure !== false) {
       persistWorkflowRun(args.runId, (runId) => {
         failWorkflowRun(runId, {
           completedAt,
-          resultSummary: truncateWorkflowTrace(combinedError) ?? resultSummary,
-          errorMessage: truncateWorkflowTrace(combinedError) ?? terminalError,
+          resultSummary,
+          errorMessage: terminalError,
         });
       });
-      notifyWorkflowFailure(slug, combinedError ?? terminalError);
-      return;
     }
+    throw new Error(terminalError);
+  }
 
-    if (attempt > 1) {
-      const recoveredLine = formatWorkflowRetryLine({
-        attempt,
-        reason: "The workflow completed after a retry.",
-        recovered: true,
-      });
-      retryLines.push(recoveredLine);
-      appendWorkflowRunTrace(args.runId, "recovered", recoveredLine);
-    }
-
-    persistWorkflowRun(args.runId, (runId) => {
-      completeWorkflowRun(runId, {
-        completedAt,
-        resultSummary: attempt > 1
-          ? trimWorkflowRunText(
-              `${summarizeWorkflowRetryLines(retryLines) ?? ""}\n\nFinal result:\n${resultSummary}`.trim(),
-            )
-          : resultSummary,
-      });
+  persistWorkflowRun(args.runId, (runId) => {
+    completeWorkflowRun(runId, {
+      completedAt,
+      resultSummary,
     });
+  });
 
-    if (proactiveNotifyFn) {
-      const normalized = normalizeBackgroundNotification(finalText, { slug });
-      if (normalized) {
-        proactiveNotifyFn(normalized);
-      }
+  if (proactiveNotifyFn) {
+    const normalized = normalizeBackgroundNotification(finalText, { slug });
+    if (normalized) {
+      proactiveNotifyFn(normalized);
     }
-    return;
   }
 }
 
@@ -789,4 +679,34 @@ export async function cancelCurrentMessage(): Promise<boolean> {
 
 export function getWorkers(): Map<string, WorkerInfo> {
   return workers;
+}
+
+export async function selfCheckOrchestratorSession(): Promise<{ restarted: boolean; message: string }> {
+  const previousSessionId = orchestratorSession?.sessionId;
+  const previousClientState = copilotClient?.getState() ?? "missing";
+
+  try {
+    const client = await ensureClient();
+    await primeAcceptedWorkIqSession(client, { reason: "daemon-self-check" });
+    const session = await ensureOrchestratorSession();
+    const restarted = previousClientState !== "connected"
+      || !previousSessionId
+      || previousSessionId !== session.sessionId;
+    return {
+      restarted,
+      message: restarted
+        ? `Orchestrator self-check restarted the session (${previousClientState} → connected).`
+        : "Orchestrator self-check passed.",
+    };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    invalidateOrchestratorSession();
+    const client = await resetConnectedClient(`Daemon self-check failed: ${reason}. Restarting orchestrator…`);
+    await primeAcceptedWorkIqSession(client, { force: true, reason: "daemon-self-check-restart" });
+    const session = await ensureOrchestratorSession();
+    return {
+      restarted: true,
+      message: `Orchestrator self-check restarted session ${session.sessionId.slice(0, 8)} after: ${reason}`,
+    };
+  }
 }

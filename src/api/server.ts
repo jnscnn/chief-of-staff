@@ -296,13 +296,13 @@ app.get("/dashboard/timeline", (_req: Request, res: Response) => {
       });
     }
 
-    if (p.completedAt && (p.status === "applied" || p.status === "failed")) {
+    if (p.completedAt && (p.status === "applied" || p.status === "failed" || p.status === "expired")) {
       events.push({
         timestamp: p.completedAt,
         kind: "outcome",
         event: p.status,
         title: p.title,
-        detail: p.resultNote || (p.status === "applied" ? "Applied" : "Failed"),
+        detail: p.resultNote || (p.status === "applied" ? "Applied" : p.status === "expired" ? "Expired" : "Failed"),
         refKind: "proposal",
         refId: p.id,
         status: p.status,

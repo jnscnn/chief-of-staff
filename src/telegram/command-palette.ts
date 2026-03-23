@@ -9,6 +9,14 @@ export interface CommandPalette {
   keyboard: InlineKeyboard;
 }
 
+export interface WorkflowHealthSummary {
+  workflowSlug: string;
+  icon: "✅" | "⚠️" | "❌";
+  successRate: number;
+  successfulRuns: number;
+  totalRuns: number;
+}
+
 const PALETTE_DEFS: Record<string, CommandAction[][]> = {
   briefing: [
     [
@@ -126,6 +134,7 @@ export function buildStatusCard(
   workers: { total: number; running: number },
   runs: { recent: number; failed: number },
   proposals: { pending: number },
+  health: WorkflowHealthSummary[] = [],
 ): { text: string; keyboard: InlineKeyboard } {
   const lines = [
     "# Max Status",
@@ -143,6 +152,15 @@ export function buildStatusCard(
   lines.push(`👷 **Workers:** ${workers.running} active / ${workers.total} total`);
   lines.push(`📊 **Runs:** ${runs.recent} recent, ${runs.failed} failed`);
   lines.push(`📝 **Proposals:** ${proposals.pending} pending`);
+  if (health.length > 0) {
+    lines.push("");
+    lines.push("**Workflow health (24h):**");
+    for (const entry of health) {
+      lines.push(
+        `${entry.icon} ${entry.workflowSlug} — ${Math.round(entry.successRate * 100)}% (${entry.successfulRuns}/${entry.totalRuns})`,
+      );
+    }
+  }
 
   const keyboard = new InlineKeyboard();
 

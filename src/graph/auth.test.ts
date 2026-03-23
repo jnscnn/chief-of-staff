@@ -121,3 +121,36 @@ test("getAccessToken returns stored token when it is still fresh", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("getAccessToken refreshes a token that is inside the five-minute expiry buffer", async () => {
+  authModule.writeToken("stale-token", "refresh-token", Date.now() + 2 * 60_000);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({ access_token: "refreshed-token", refresh_token: "next-refresh", expires_in: 3600, token_type: "Bearer" }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  try {
+    const token = await authModule.getAccessToken({ interactive: false });
+    assert.equal(token, "refreshed-token");
+    const stored = authModule.readStoredToken();
+    assert.equal(stored?.access_token, "refreshed-token");
+    assert.equal(stored?.refresh_token, "next-refresh");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("getAccessToken in non-interactive mode throws when refresh fails", async () => {
+  authModule.writeToken("stale-token", "refresh-token", Date.now() + 2 * 60_000);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("refresh failed", { status: 401 });
+  try {
+    await assert.rejects(
+      () => authModule.getAccessToken({ interactive: false }),
+      /Graph token refresh failed/i,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

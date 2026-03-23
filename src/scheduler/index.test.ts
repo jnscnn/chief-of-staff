@@ -104,6 +104,24 @@ test("meeting prep prompt treats Obsidian and QMD as the canonical prep context"
   assert.match(prompt, /relevant project, people, and recent meeting-note context/i);
 });
 
+test("morning brief prompt mentions workflow health scorecard for degraded automation", () => {
+  const prompt = buildMorningBriefPrompt();
+  assert.match(prompt, /call `get_workflow_health_scorecard`/i);
+  assert.match(prompt, /degraded or failing/i);
+});
+
+test("morning brief prompt prioritizes Graph cache and fixed section order", () => {
+  const prompt = buildMorningBriefPrompt();
+  assert.match(prompt, /Start with Graph cache for speed/i);
+  assert.match(prompt, /call `get_calendar_events` with days_ahead=1/i);
+  assert.match(prompt, /call `get_recent_mail`/i);
+  assert.match(
+    prompt,
+    /exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Risk flags`, and `Health`/i,
+  );
+  assert.match(prompt, /meetings with no prep, back-to-back meetings with no buffer, and unanswered email from key contacts older than 24 hours/i);
+});
+
 test("follow-through loop prompt packages work into the four operating lanes", () => {
   const prompt = buildFollowThroughLoopPrompt();
   assert.match(prompt, /`chief-of-staff`, `followup-ops`, and `asset-generation` skills/i);
@@ -119,6 +137,14 @@ test("inbox delta prompt stages follow-up suggestions through the structured Tod
   assert.match(prompt, /call `prepare_todoist_create_execution` before staging anything/i);
   assert.match(prompt, /If it reports an existing Todoist task match, reuse that context instead of staging a duplicate create/i);
   assert.match(prompt, /stage that exact `todoist` payload/i);
+});
+
+test("inbox delta graph fallback prompt switches to cached Graph mail triage", () => {
+  const prompt = buildInboxDeltaPrompt({ graphFallback: true });
+  assert.match(prompt, /Use `get_recent_mail` to fetch cached Graph API inbox data/i);
+  assert.match(prompt, /Do not attempt WorkIQ tools or `delegate_followup_email_review`/i);
+  assert.match(prompt, /Graph mail cache provides sender, subject, body preview, importance, and read status/i);
+  assert.doesNotMatch(prompt, /Start with WorkIQ-backed semantic triage/i);
 });
 
 test("user-initiated workflow prompts bypass shared dedup suppression", () => {
@@ -138,6 +164,13 @@ test("user-initiated workflow prompts bypass shared dedup suppression", () => {
     );
     assert.match(prompt, /call `mark_items_shown`/);
   }
+});
+
+test("morning brief prompt calls out stale pending proposals", () => {
+  const prompt = buildMorningBriefPrompt();
+  assert.match(prompt, /call `list_automation_proposals` with status=`pending`/i);
+  assert.match(prompt, /older than 48 hours/i);
+  assert.match(prompt, /surface any proposal older than 48 hours in `Open items`/i);
 });
 
 test("default workflow seeds match the core cadence plus optional follow-through lanes", () => {

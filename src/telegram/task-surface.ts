@@ -3,6 +3,7 @@ import {
   listEntityCatalogRecords,
   type EntityCatalogRecord,
 } from "../store/db.js";
+import { getEntityTimeline, type EntityTimelineEntry } from "../store/entities.js";
 import { toTelegramHtml, toTelegramText } from "./formatter.js";
 import type { TelegramInlineScreen } from "./proposal-surface.js";
 
@@ -10,6 +11,7 @@ const TASK_PAGE_SIZE = 5;
 const MAX_TASK_FETCH = 200;
 const MAX_DETAIL_TEXT_LENGTH = 3200;
 const MAX_LIST_TITLE_LENGTH = 44;
+const MAX_RELATED_ENTRIES = 4;
 
 export type TaskListFilter = "today" | "overdue" | "all";
 
@@ -67,6 +69,15 @@ const PRIORITY_ICONS: Record<number, string> = {
   3: "🟠",
   2: "🔵",
   1: "⚪",
+};
+
+const ENTITY_TYPE_ICONS: Record<EntityTimelineEntry["entityType"], string> = {
+  email: "📧",
+  task: "✅",
+  meeting: "📅",
+  note: "📝",
+  document: "📄",
+  proposal: "🧠",
 };
 
 function buildScreen(text: string, replyMarkup: InlineKeyboard): TelegramInlineScreen {
@@ -254,6 +265,24 @@ function formatTaskListItem(task: TaskDisplayItem): string {
   return `• ${icon} **${truncateText(task.title, MAX_LIST_TITLE_LENGTH)}**\n  ${due}${project}`;
 }
 
+function formatRelatedEntries(
+  entries: readonly EntityTimelineEntry[],
+): string | undefined {
+  const nonProposal = entries.filter((entry) => entry.entityType !== "proposal");
+  const preferred = nonProposal.filter((entry) => entry.entityType !== "task");
+  const selected = (preferred.length > 0 ? preferred : nonProposal).slice(0, MAX_RELATED_ENTRIES);
+  if (selected.length === 0) {
+    return undefined;
+  }
+
+  return selected
+    .map((entry) => {
+      const icon = ENTITY_TYPE_ICONS[entry.entityType] ?? "📎";
+      return `• ${icon} ${truncateText(entry.title, 72).replace(/\n/g, " ")}`;
+    })
+    .join("\n");
+}
+
 function buildTaskDetailKeyboard(task: TaskDisplayItem, navigation: TaskNavigation): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   keyboard
@@ -333,6 +362,15 @@ export function buildTaskDetailScreen(
     const section = `## Description\n${desc}`;
     blocks.push(section);
     budget -= section.length + 2;
+  }
+
+  if (budget > 80) {
+    const relatedBlock = formatRelatedEntries(getEntityTimeline(record.canonicalId));
+    if (relatedBlock) {
+      const section = `## 📎 Related\n${relatedBlock}`;
+      blocks.push(section);
+      budget -= section.length + 2;
+    }
   }
 
   return buildScreen(

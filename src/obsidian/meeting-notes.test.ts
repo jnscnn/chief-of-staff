@@ -151,6 +151,48 @@ describe("createOrUpdateMeetingNote", () => {
     assert.ok(!content.includes("[[Unknown Person]]"), "should not link unknown person");
   });
 
+  test("enriches indexed people notes after meeting note write", async () => {
+    const janeFile = join(testVault, "50 People", "Client", "Jane Doe.md");
+    writeFileSync(janeFile, `---
+type: person
+relationship: client
+entity: Contoso
+role: Sponsor
+team: Sales
+seniority: senior
+confidence: high
+full-name-needed: false
+created: 2026-01-01
+last-contact: "2026-06-01"
+---
+# Jane Doe
+
+Working notes.`);
+    storeDb.getDb().prepare(`
+      INSERT INTO obsidian_person_index (display_name, vault_path, relationship, last_indexed)
+      VALUES (?, ?, ?, ?)
+    `).run("jane doe", janeFile, "client", new Date().toISOString());
+
+    const eventId = "people-enrichment-1";
+    const input = makeMeetingInput({
+      event: {
+        ...makeMeetingInput().event,
+        id: eventId,
+        title: "Weekly Sync",
+        bodyPreview: "Discuss roadmap and blockers.",
+      },
+    });
+
+    await meetingNotes.createOrUpdateMeetingNote(input);
+    await meetingNotes.createOrUpdateMeetingNote(input);
+
+    const updated = readFileSync(janeFile, "utf-8");
+    assert.ok(updated.includes("## Interactions"));
+    assert.ok(updated.includes("Weekly Sync"));
+    assert.ok(updated.includes("Discuss roadmap and blockers."));
+    assert.equal((updated.match(/max-interaction:2026-07-22:people-enrichment-1/g) ?? []).length, 1);
+  });
+
   test("returns failed when vault is not configured", async () => {
     const saved = process.env.OBSIDIAN_VAULT_PATH;
     try {

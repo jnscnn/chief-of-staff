@@ -1,8 +1,22 @@
 import { getClient, stopClient } from "./copilot/client.js";
-import { initOrchestrator, setMessageLogger, setProactiveNotify, getWorkers, runScheduledWorkflow } from "./copilot/orchestrator.js";
+import {
+  initOrchestrator,
+  setMessageLogger,
+  setProactiveNotify,
+  getWorkers,
+  runScheduledWorkflow,
+  selfCheckOrchestratorSession,
+} from "./copilot/orchestrator.js";
 import { startApiServer, broadcastToSSE } from "./api/server.js";
 import { createBot, startBot, stopBot, sendProactiveMessage } from "./telegram/bot.js";
-import { getDb, closeDb } from "./store/db.js";
+import {
+  appendExecutionTrace,
+  completeWorkflowRun,
+  expirePendingAutomationProposals,
+  getDb,
+  closeDb,
+  updateWorkflowRun,
+} from "./store/db.js";
 import { config } from "./config.js";
 import { spawn } from "child_process";
 import { checkForUpdate } from "./update.js";
@@ -16,11 +30,28 @@ import { ensureDailySnapshotTable } from "./risk/daily-snapshot.js";
 import { initObsidian } from "./obsidian/index.js";
 import { scanForMeetingPrepNudges, markNudgesSent, ensureMeetingNudgeTable } from "./proactive/meeting-prep.js";
 import { detectEndedMeetings, markMeetingsProcessed, buildPostMeetingPrompt, ensurePostMeetingTable } from "./proactive/post-meeting.js";
+import {
+  getScheduledWorkflowRetryDelayMs,
+  SCHEDULED_WORKFLOW_DEGRADED_FAILURE_THRESHOLD,
+  SCHEDULED_WORKFLOW_FAILURE_WINDOW_MS,
+  summarizeWorkflowRetryLines,
+} from "./workflow-runs/retries.js";
 
-const STUCK_PROPOSAL_RECOVERY_INTERVAL_MS = 5 * 60_000;
+const MAINTENANCE_INTERVAL_MS = 5 * 60_000;
 const STUCK_PROPOSAL_THRESHOLD_MINUTES = 120;
+const STALE_PENDING_PROPOSAL_EXPIRY_HOURS = 24 * 7;
+const ZOMBIE_WORKER_THRESHOLD_MS = 30 * 60_000;
 
-let proposalRecoveryTimer: ReturnType<typeof setInterval> | undefined;
+let maintenanceTimer: ReturnType<typeof setInterval> | undefined;
+
+type WorkflowHealingState = {
+  consecutiveFailures: number;
+  firstFailureAt: number;
+  degraded: boolean;
+  retryLines: string[];
+};
+
+const workflowHealingState = new Map<string, WorkflowHealingState>();
 
 function truncate(text: string, max = 200): string {
   const oneLine = text.replace(/\n/g, " ").trim();
@@ -60,6 +91,13 @@ async function notifyRecoveredStuckProposals(message: string): Promise<void> {
   }
 }
 
+async function notifyDegradedWorkflow(message: string): Promise<void> {
+  broadcastToSSE(message);
+  if (config.telegramEnabled) {
+    await sendProactiveMessage(message).catch(() => {});
+  }
+}
+
 async function recoverStuckProposals(reason: string): Promise<number> {
   const recovered = recoverStuckApprovedProposalExecutions({
     olderThanMinutes: STUCK_PROPOSAL_THRESHOLD_MINUTES,
@@ -75,26 +113,223 @@ async function recoverStuckProposals(reason: string): Promise<number> {
   return recovered.length;
 }
 
-function startProposalRecoveryLoop(): void {
-  if (proposalRecoveryTimer) {
-    return;
-  }
-
-  proposalRecoveryTimer = setInterval(() => {
-    recoverStuckProposals("Periodic automation recovery")
-      .catch((err) => {
-        console.error("[max] Stuck proposal recovery failed:", err);
-      });
-  }, STUCK_PROPOSAL_RECOVERY_INTERVAL_MS);
-  proposalRecoveryTimer.unref?.();
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function stopProposalRecoveryLoop(): void {
-  if (!proposalRecoveryTimer) {
+function startMaintenanceLoop(): void {
+  if (maintenanceTimer) {
     return;
   }
-  clearInterval(proposalRecoveryTimer);
-  proposalRecoveryTimer = undefined;
+
+  maintenanceTimer = setInterval(() => {
+    runDaemonMaintenance("Periodic daemon maintenance")
+      .catch((err) => {
+        console.error("[max] Daemon maintenance failed:", err);
+      });
+  }, MAINTENANCE_INTERVAL_MS);
+  maintenanceTimer.unref?.();
+}
+
+function stopMaintenanceLoop(): void {
+  if (!maintenanceTimer) {
+    return;
+  }
+  clearInterval(maintenanceTimer);
+  maintenanceTimer = undefined;
+}
+
+function getWorkflowHealingState(slug: string, now = Date.now()): WorkflowHealingState {
+  const existing = workflowHealingState.get(slug);
+  if (!existing || (!existing.degraded && now - existing.firstFailureAt > SCHEDULED_WORKFLOW_FAILURE_WINDOW_MS)) {
+    const nextState: WorkflowHealingState = {
+      consecutiveFailures: 0,
+      firstFailureAt: now,
+      degraded: false,
+      retryLines: [],
+    };
+    workflowHealingState.set(slug, nextState);
+    return nextState;
+  }
+  return existing;
+}
+
+function recordWorkflowRetry(runId: number | undefined, line: string): void {
+  if (!runId) {
+    return;
+  }
+  appendExecutionTrace({
+    workflowRunId: runId,
+    eventKind: "retry_scheduled",
+    message: line,
+  });
+  updateWorkflowRun(runId, {
+    resultSummary: summarizeWorkflowRetryLines([line]),
+    errorMessage: line,
+  });
+}
+
+async function runScheduledWorkflowWithHealing(workflow: {
+  slug: string;
+  prompt: string;
+  runId?: number;
+}): Promise<void> {
+  let retryAttempt = 0;
+  const runId = workflow.runId;
+
+  while (true) {
+    if (retryAttempt > 0 && runId) {
+      appendExecutionTrace({
+        workflowRunId: runId,
+        eventKind: "retry_started",
+        message: `Retry attempt ${retryAttempt + 1} started for workflow '${workflow.slug}'.`,
+      });
+      updateWorkflowRun(runId, {
+        errorMessage: null,
+      });
+    }
+
+    try {
+      if (workflow.slug === "graph-refresh") {
+        const changes = await runGraphRefresh();
+        await processGraphChanges(changes);
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: `Graph refresh completed with ${changes.length} change(s).`,
+          });
+        }
+      } else if (workflow.slug === "vault-health-check") {
+        const { toolRunVaultHealthCheck } = await import("./obsidian/index.js");
+        await toolRunVaultHealthCheck();
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: "Vault health check completed successfully.",
+          });
+        }
+      } else {
+        await runScheduledWorkflow(workflow.slug, workflow.prompt, {
+          runId,
+          finalizeFailure: false,
+        });
+      }
+
+      const state = workflowHealingState.get(workflow.slug);
+      if (state?.degraded && runId) {
+        appendExecutionTrace({
+          workflowRunId: runId,
+          eventKind: "recovered",
+          message: `Workflow '${workflow.slug}' recovered after ${state.consecutiveFailures} consecutive failure(s).`,
+        });
+      }
+      workflowHealingState.delete(workflow.slug);
+      if (runId) {
+        updateWorkflowRun(runId, {
+          errorMessage: null,
+        });
+      }
+      return;
+    } catch (err) {
+      retryAttempt += 1;
+      const now = Date.now();
+      const state = getWorkflowHealingState(workflow.slug, now);
+      if (state.consecutiveFailures === 0) {
+        state.firstFailureAt = now;
+      }
+      state.consecutiveFailures += 1;
+
+      const delayMs = getScheduledWorkflowRetryDelayMs(state.consecutiveFailures);
+      const reason = err instanceof Error ? err.message : String(err);
+      const line =
+        `Attempt ${state.consecutiveFailures} failed. ${reason} ` +
+        `Retrying in ${Math.round(delayMs / 1000)}s.`;
+      state.retryLines = [...state.retryLines.slice(-9), line];
+      recordWorkflowRetry(runId, summarizeWorkflowRetryLines(state.retryLines) ?? line);
+
+      if (!state.degraded && state.consecutiveFailures >= SCHEDULED_WORKFLOW_DEGRADED_FAILURE_THRESHOLD) {
+        state.degraded = true;
+        const degradedMessage =
+          `⚠️ Workflow degraded: ${workflow.slug} has failed ${state.consecutiveFailures} consecutive times. ` +
+          "Max is continuing retries with exponential backoff until it recovers.";
+        if (runId) {
+          appendExecutionTrace({
+            workflowRunId: runId,
+            eventKind: "degraded",
+            message: degradedMessage,
+          });
+        }
+        await notifyDegradedWorkflow(degradedMessage);
+      }
+
+      await sleep(delayMs);
+    }
+  }
+}
+
+async function expireStalePendingProposals(): Promise<number> {
+  const expired = expirePendingAutomationProposals({
+    olderThanHours: STALE_PENDING_PROPOSAL_EXPIRY_HOURS,
+  });
+  if (expired.length > 0) {
+    console.warn(`[max] Periodic cleanup expired ${expired.length} stale automation proposal(s).`);
+  }
+  return expired.length;
+}
+
+async function reapZombieWorkers(): Promise<number> {
+  const workers = getWorkers();
+  const runningWorkers = Array.from(workers.values());
+  const now = Date.now();
+  let reaped = 0;
+
+  await Promise.allSettled(
+    runningWorkers.map(async (worker) => {
+      if (worker.status !== "running" || !worker.startedAt) {
+        return;
+      }
+      const elapsedMs = now - worker.startedAt;
+      if (elapsedMs < ZOMBIE_WORKER_THRESHOLD_MS) {
+        return;
+      }
+
+      const elapsedMinutes = Math.round(elapsedMs / 60_000);
+      const message =
+        `Worker '${worker.name}' exceeded the ${Math.round(ZOMBIE_WORKER_THRESHOLD_MS / 60_000)} minute limit ` +
+        `and was reaped after ${elapsedMinutes} minutes.`;
+
+      if (worker.workflowRunId) {
+        appendExecutionTrace({
+          workflowRunId: worker.workflowRunId,
+          eventKind: "worker_reaped",
+          message,
+        });
+      }
+
+      try {
+        await worker.session.destroy();
+      } catch {
+        // Best effort cleanup.
+      }
+
+      workers.delete(worker.name);
+      getDb().prepare(`DELETE FROM worker_sessions WHERE name = ?`).run(worker.name);
+      console.warn(`[max] ${message}`);
+      reaped += 1;
+    }),
+  );
+
+  return reaped;
+}
+
+async function runDaemonMaintenance(reason: string): Promise<void> {
+  await recoverStuckProposals(reason);
+  await expireStalePendingProposals();
+  await reapZombieWorkers();
+  const orchestratorHealth = await selfCheckOrchestratorSession();
+  if (orchestratorHealth.restarted) {
+    console.warn(`[max] ${orchestratorHealth.message}`);
+  }
 }
 
 async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {
@@ -129,7 +364,9 @@ async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {
     for (const meeting of ended) {
       const prompt = buildPostMeetingPrompt(meeting);
       console.log(`[max] Post-meeting trigger: ${meeting.event.subject} (ended ${meeting.endedMinutesAgo}min ago)`);
-      runScheduledWorkflow("post-meeting-followup", prompt, {});
+      runScheduledWorkflow("post-meeting-followup", prompt, {}).catch((err) => {
+        console.error("[max] Post-meeting follow-up failed:", err);
+      });
     }
     if (ended.length > 0) {
       markMeetingsProcessed(ended);
@@ -202,27 +439,13 @@ async function main(): Promise<void> {
   }
 
   startChiefOfStaffScheduler(async (workflow) => {
-    if (workflow.slug === "graph-refresh") {
-      try {
-        const changes = await runGraphRefresh();
-        await processGraphChanges(changes);
-      } catch (err) {
-        console.error("[max] Graph refresh failed:", err);
-      }
-      return;
-    }
-    if (workflow.slug === "vault-health-check") {
-      const { toolRunVaultHealthCheck } = await import("./obsidian/index.js");
-      await toolRunVaultHealthCheck().catch((err) => console.error("[max] Vault health check failed:", err));
-      return;
-    }
-    runScheduledWorkflow(workflow.slug, workflow.prompt, { runId: workflow.runId });
+    await runScheduledWorkflowWithHealing(workflow);
   });
   startGraphRefreshLoop();
   console.log("[max] Chief-of-staff scheduler ready");
 
-  await recoverStuckProposals("Startup automation recovery");
-  startProposalRecoveryLoop();
+  await runDaemonMaintenance("Startup daemon maintenance");
+  startMaintenanceLoop();
 
   console.log("[max] Max is fully operational.");
 
@@ -277,7 +500,7 @@ async function shutdown(): Promise<void> {
   }
   stopChiefOfStaffScheduler();
   stopGraphRefreshLoop();
-  stopProposalRecoveryLoop();
+  stopMaintenanceLoop();
 
   // Destroy all active worker sessions to free memory
   await Promise.allSettled(
@@ -307,7 +530,7 @@ export async function restartDaemon(): Promise<void> {
   }
   stopChiefOfStaffScheduler();
   stopGraphRefreshLoop();
-  stopProposalRecoveryLoop();
+  stopMaintenanceLoop();
 
   // Destroy all active worker sessions to free memory
   await Promise.allSettled(

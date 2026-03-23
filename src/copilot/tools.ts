@@ -14,6 +14,7 @@ import {
   findOpenAutomationProposalByDedupKey,
   getAutomationProposal,
   getDb,
+  getWorkflowHealthScorecard,
   listAutomationProposalEntities,
   listEntityCatalogRecords,
   listAutomationProposals,
@@ -65,6 +66,7 @@ import {
 } from "./proposal-approval.js";
 import {
   deriveCanonicalEntityId,
+  getEntityTimeline,
   linkAutomationProposalEntities,
   recordAutomationProposalEntityRelationships,
   recordTaskTargetAutolinkEvents,
@@ -142,6 +144,17 @@ function formatWorkerError(workerName: string, startedAt: number, timeoutMs: num
     `Worker '${workerName}' failed after ${elapsed}s: ${msg}`,
     { variant: "notification" },
   );
+}
+
+const WORKER_SESSION_RECONNECT_DELAYS_MS = [1_000, 3_000, 10_000] as const;
+
+function isRecoverableWorkerSessionError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /timeout|timed?\s*out|disconnect|connection|EPIPE|ECONNRESET|ECONNREFUSED|socket|closed|expired|stale|mcp/i.test(msg);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function formatAutomationProposalSummary(proposal: {
@@ -678,6 +691,74 @@ function getWorkerSpecialist(worker: WorkerInfo): SpecialistDefinition | undefin
   return worker.specialistId ? getSpecialistDefinition(worker.specialistId) : undefined;
 }
 
+async function ensureManagedWorkerSessionForPrompt(
+  deps: ToolDeps,
+  worker: WorkerInfo,
+  prompt: string,
+  options: { forceReset?: boolean } = {},
+): Promise<void> {
+  if (worker.attached) {
+    return;
+  }
+
+  const specialist = getWorkerSpecialist(worker);
+  const nextMcpServerKey = buildMcpServerKey(
+    selectMaxSessionMcpServers(deps.allMcpServers, {
+      role: "worker",
+      prompt,
+      includeServerNames: specialist?.mcpProfile?.includeServerNames,
+      excludeServerNames: specialist?.mcpProfile?.excludeServerNames,
+    }),
+  );
+
+  if (!options.forceReset && worker.mcpServerKey === nextMcpServerKey) {
+    return;
+  }
+
+  const { session: nextSession, mcpServerKey } = await createManagedWorkerSession(
+    deps,
+    worker.workingDir,
+    prompt,
+    specialist,
+  );
+  const previousSession = worker.session;
+  worker.session = nextSession;
+  worker.mcpServerKey = mcpServerKey;
+  await previousSession.destroy().catch(() => {});
+}
+
+async function runWorkerPromptWithReconnect(
+  deps: ToolDeps,
+  worker: WorkerInfo,
+  prompt: string,
+  timeoutMs: number,
+): Promise<string> {
+  for (let attempt = 0; attempt <= WORKER_SESSION_RECONNECT_DELAYS_MS.length; attempt++) {
+    try {
+      await ensureManagedWorkerSessionForPrompt(deps, worker, prompt, { forceReset: attempt > 0 });
+      const result = await worker.session.sendAndWait({ prompt }, timeoutMs);
+      return result?.data?.content || "No response";
+    } catch (err) {
+      if (
+        worker.attached
+        || !isRecoverableWorkerSessionError(err)
+        || attempt >= WORKER_SESSION_RECONNECT_DELAYS_MS.length
+      ) {
+        throw err;
+      }
+
+      const delayMs = WORKER_SESSION_RECONNECT_DELAYS_MS[attempt];
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[max] Worker '${worker.name}' session error: ${message}. Reconnecting after ${delayMs}ms…`,
+      );
+      await sleep(delayMs);
+    }
+  }
+
+  return "No response";
+}
+
 async function spawnWorkerSession(
   deps: ToolDeps,
   args: {
@@ -760,17 +841,20 @@ async function spawnWorkerSession(
     ).run(args.name);
 
     const timeoutMs = config.workerTimeoutMs;
-    session.sendAndWait({
-      prompt: `Working directory: ${validatedDir.resolvedDir}\n\n${WORKER_BROWSER_POLICY}\n\n${args.initialPrompt}`,
-    }, timeoutMs).then((result) => {
-      worker.lastOutput = result?.data?.content || "No response";
+    runWorkerPromptWithReconnect(
+      deps,
+      worker,
+      `Working directory: ${validatedDir.resolvedDir}\n\n${WORKER_BROWSER_POLICY}\n\n${args.initialPrompt}`,
+      timeoutMs,
+    ).then((result) => {
+      worker.lastOutput = result;
       deps.onWorkerComplete(args.name, worker.lastOutput);
     }).catch((err) => {
       const errMsg = formatWorkerError(args.name, worker.startedAt!, timeoutMs, err);
       worker.lastOutput = errMsg;
       deps.onWorkerComplete(args.name, errMsg);
     }).finally(() => {
-      session.destroy().catch(() => {});
+      worker.session.destroy().catch(() => {});
       deps.workers.delete(args.name);
       getDb().prepare(`DELETE FROM worker_sessions WHERE name = ?`).run(args.name);
     });
@@ -923,42 +1007,14 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         if (!worker.skipWorkIqPrime) {
           await primeAcceptedWorkIqSession(deps.client, { reason: `worker-send:${args.name}` });
         }
-        try {
-          if (!worker.attached) {
-            const specialist = getWorkerSpecialist(worker);
-            const nextMcpServerKey = buildMcpServerKey(
-              selectMaxSessionMcpServers(deps.allMcpServers, {
-                role: "worker",
-                prompt: args.prompt,
-                includeServerNames: specialist?.mcpProfile?.includeServerNames,
-                excludeServerNames: specialist?.mcpProfile?.excludeServerNames,
-              }),
-            );
-            if (worker.mcpServerKey !== nextMcpServerKey) {
-              const { session: nextSession } = await createManagedWorkerSession(
-                deps,
-                worker.workingDir,
-                args.prompt,
-                specialist,
-              );
-              const previousSession = worker.session;
-              worker.session = nextSession;
-              worker.mcpServerKey = nextMcpServerKey;
-              await previousSession.destroy().catch(() => {});
-            }
-          }
-        } catch (err) {
-          const errMsg = formatWorkerError(args.name, worker.startedAt!, timeoutMs, err);
-          worker.status = "idle";
-          worker.lastOutput = errMsg;
-          db.prepare(`UPDATE worker_sessions SET status = 'idle', updated_at = CURRENT_TIMESTAMP WHERE name = ?`).run(
-            args.name
-          );
-          return `Failed to prepare worker '${args.name}': ${errMsg}`;
-        }
         // Non-blocking: dispatch work and return immediately
-        worker.session.sendAndWait({ prompt: `${WORKER_BROWSER_POLICY}\n\n${args.prompt}` }, timeoutMs).then((result) => {
-          worker.lastOutput = result?.data?.content || "No response";
+        runWorkerPromptWithReconnect(
+          deps,
+          worker,
+          `${WORKER_BROWSER_POLICY}\n\n${args.prompt}`,
+          timeoutMs,
+        ).then((result) => {
+          worker.lastOutput = result;
           deps.onWorkerComplete(args.name, worker.lastOutput);
         }).catch((err) => {
           const errMsg = formatWorkerError(args.name, worker.startedAt!, timeoutMs, err);
@@ -1706,6 +1762,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         workflow_slugs: z.array(z.string().trim().min(1)).max(10).optional().describe("Optional additional workflow slugs to search when related recurring lanes should share dedup memory"),
         item_type: z.string().trim().min(1).describe("Item bucket such as email, task-hygiene-item, meeting-prep-item, or briefing-item"),
         since_hours: z.number().int().min(1).max(24 * 30).optional().describe("Lookback window in hours (default 24)"),
+        state_hash: z.string().trim().min(1).optional().describe("Optional current-state fingerprint; when provided, only unchanged previously surfaced items are returned"),
         limit: z.number().int().min(1).max(200).optional().describe("Maximum records to return (default 50)"),
       }),
       handler: async (args) => {
@@ -1714,6 +1771,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           workflowSlugs: args.workflow_slugs,
           itemType: args.item_type,
           sinceHours: args.since_hours,
+          stateHash: args.state_hash,
           limit: args.limit,
         });
         return items.length === 0 ? "[]" : JSON.stringify(items, null, 2);
@@ -1732,6 +1790,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
             item_key: z.string().trim().min(1).describe("Stable dedup key such as an Outlook item ID or sender+subject+timestamp"),
             title: z.string().optional().describe("Optional short title for operator review"),
             summary: z.string().optional().describe("Optional short summary of why the item was shown"),
+            state_hash: z.string().optional().describe("Optional current-state fingerprint so unchanged items stay suppressed until their state changes"),
             entity: ENTITY_DESCRIPTOR_SCHEMA.optional().describe("Optional canonical entity descriptor; when present, Max stores the entity's canonical ID as the dedup key"),
           }),
         ).min(1).max(50).describe("Items actually surfaced to Jonas in the visible report"),
@@ -1744,6 +1803,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           itemKey: string;
           title?: string;
           summary?: string;
+          stateHash?: string;
           workflowRunId?: number;
           canonicalEntityId?: string;
         }> = [];
@@ -1773,6 +1833,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
             itemKey,
             title: item.title,
             summary: item.summary,
+            stateHash: item.state_hash,
             workflowRunId,
             canonicalEntityId,
           });
@@ -2113,9 +2174,46 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         const source = proposal.sourceWorkflow ? `\nSource workflow: ${proposal.sourceWorkflow}` : "";
         const decided = proposal.decidedAt ? `\nDecided at: ${proposal.decidedAt}` : "";
         const executionStarted = proposal.executionStartedAt ? `\nExecution started: ${proposal.executionStartedAt}` : "";
-        const completedLabel = proposal.status === "failed" ? "Failed at" : proposal.status === "applied" ? "Applied at" : "Completed at";
+        const completedLabel = proposal.status === "failed"
+          ? "Failed at"
+          : proposal.status === "applied"
+            ? "Applied at"
+            : proposal.status === "expired"
+              ? "Expired at"
+              : "Completed at";
         const completed = proposal.completedAt ? `\n${completedLabel}: ${proposal.completedAt}` : "";
         return `Automation proposal #${proposal.id}\nStatus: ${proposal.status}\nTarget: ${proposal.kind}/${proposal.action}\nTitle: ${humanizeProposalTitle(proposal.title)}\nSummary: ${humanizeProposalBody(proposal.summary)}${source}\nCreated: ${proposal.createdAt}${decided}${executionStarted}${completed}${details}${payload}${entities}${decision}${result}`;
+      },
+    }),
+
+    defineTool("get_entity_timeline", {
+      description:
+        "Get the related-entity timeline for one canonical entity. " +
+        "Returns linked proposals plus connected tasks, emails, meetings, notes, and documents in date order.",
+      parameters: z.object({
+        canonical_id: z.string().describe("Canonical entity ID such as task:v1:... or email:v1:..."),
+      }),
+      handler: async (args) => {
+        const timeline = getEntityTimeline(args.canonical_id);
+        if (timeline.length === 0) {
+          return `No related timeline entries found for ${args.canonical_id}.`;
+        }
+
+        const lines = timeline.map((entry) => {
+          const icon = entry.entityType === "email"
+            ? "📧"
+            : entry.entityType === "task"
+              ? "✅"
+              : entry.entityType === "meeting"
+                ? "📅"
+                : entry.entityType === "note"
+                  ? "📝"
+                  : entry.entityType === "document"
+                    ? "📄"
+                    : "🧠";
+          return `• ${entry.timestamp} | ${icon} ${entry.title} | ${entry.relationship} | ${entry.canonicalId}`;
+        });
+        return `Entity timeline for ${args.canonical_id}:\n${lines.join("\n")}`;
       },
     }),
 
@@ -2463,6 +2561,24 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
             `${w.account_id ? ` | account_id: ${w.account_id}` : ""}`,
         );
         return `${rows.length} workstream(s):\n${lines.join("\n")}`;
+      },
+    }),    defineTool("get_workflow_health_scorecard", {
+      description:
+        "Summarize workflow success rates over the last 24 hours. " +
+        "Use in status checks and briefings to spot degraded or failing automation.",
+      parameters: z.object({}),
+      handler: async () => {
+        const rows = getWorkflowHealthScorecard();
+        if (rows.length === 0) {
+          return "No completed or failed workflow runs were recorded in the last 24 hours.";
+        }
+        const lines = rows.map(
+          (row) =>
+            `• ${row.icon} ${row.workflowSlug} | ${Math.round(row.successRate * 100)}% success` +
+            ` | ${row.successfulRuns}/${row.totalRuns} successful` +
+            `${row.failedRuns > 0 ? ` | ${row.failedRuns} failed` : ""}`,
+        );
+        return `Workflow health (24h):\n${lines.join("\n")}`;
       },
     }),    defineTool("upsert_account", {
       description:

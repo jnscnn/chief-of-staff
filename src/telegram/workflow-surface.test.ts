@@ -401,3 +401,31 @@ test("buildStatusCard includes failed runs button when failures exist", () => {
   assert.ok(failedButton, "Should have a button for failed runs");
   assert.match(failedButton!.text, /4/);
 });
+
+test("buildStatusCard includes workflow health scorecard rows when provided", () => {
+  const result = commandPalette.buildStatusCard(
+    {},
+    { total: 2, running: 0 },
+    { recent: 10, failed: 4 },
+    { pending: 0 },
+    [
+      {
+        workflowSlug: "morning-brief",
+        icon: "⚠️",
+        successRate: 0.8,
+        successfulRuns: 4,
+        totalRuns: 5,
+      },
+      {
+        workflowSlug: "task-sync",
+        icon: "❌",
+        successRate: 0.25,
+        successfulRuns: 1,
+        totalRuns: 4,
+      },
+    ],
+  );
+  assert.match(result.text, /Workflow health \(24h\):/);
+  assert.match(result.text, /⚠️ morning-brief — 80% \(4\/5\)/);
+  assert.match(result.text, /❌ task-sync — 25% \(1\/4\)/);
+});

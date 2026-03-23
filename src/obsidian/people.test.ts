@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
@@ -146,6 +146,97 @@ describe("updateLastContact", () => {
     const result = await people.updateLastContact(filePath, new Date());
     assert.equal(result.status, "failed");
     assert.ok((result as { error: string }).error.includes("Could not parse"));
+  });
+});
+
+// ─── enrichPersonNotes ─────────────────────────────────────────────────────────
+
+describe("enrichPersonNotes", () => {
+  test("creates an Interactions section and updates last-contact for indexed notes", async () => {
+    const filePath = createPersonFile("Interaction Test", "Client", { "last-contact": '"2026-06-01"' });
+    storeDb.getDb().prepare(`
+      INSERT INTO obsidian_person_index (display_name, vault_path, relationship, last_indexed)
+      VALUES (?, ?, ?, ?)
+    `).run("interaction test", filePath, "client", new Date().toISOString());
+
+    const result = await people.enrichPersonNotes(
+      [{ displayName: "Interaction Test", email: "interaction@contoso.com" }],
+      {
+        eventId: "meeting-123",
+        title: "Weekly Sync",
+        occurredAt: new Date("2026-07-15T10:00:00Z"),
+        contextSnippet: "Discussed Q3 roadmap and next steps.",
+      },
+    );
+
+    assert.equal(result.updated, 1);
+
+    const updated = readFileSync(filePath, "utf-8");
+    assert.ok(updated.includes('last-contact: "2026-07-15"'));
+    assert.ok(updated.includes("## Interactions"));
+    assert.ok(updated.includes("Weekly Sync"));
+    assert.ok(updated.includes("Discussed Q3 roadmap and next steps."));
+    assert.ok(updated.includes("max-interaction:2026-07-15:meeting-123"));
+  });
+
+  test("appends to an existing Interactions section without duplicating the same event", async () => {
+    const filePath = join(testVault, "50 People", "Client", "Append Test.md");
+    writeFileSync(filePath, `---
+type: person
+relationship: client
+entity: Contoso
+role: Account Manager
+team: Sales
+seniority: senior
+confidence: high
+full-name-needed: false
+created: 2026-01-01
+last-contact: "2026-06-01"
+---
+# Append Test
+
+## Interactions
+- 2026-06-01T09:00:00Z — Prior Sync — Existing context. <!-- max-interaction:2026-06-01:prior -->
+
+## Notes
+Original notes stay here.`);
+    storeDb.getDb().prepare(`
+      INSERT INTO obsidian_person_index (display_name, vault_path, relationship, last_indexed)
+      VALUES (?, ?, ?, ?)
+    `).run("append test", filePath, "client", new Date().toISOString());
+
+    const context = {
+      eventId: "meeting-456",
+      title: "Roadmap Review",
+      occurredAt: new Date("2026-07-16T11:30:00Z"),
+      contextSnippet: "Aligned on launch milestones.",
+    };
+
+    await people.enrichPersonNotes([{ displayName: "Append Test", email: "append@contoso.com" }], context);
+    await people.enrichPersonNotes([{ displayName: "Append Test", email: "append@contoso.com" }], context);
+
+    const updated = readFileSync(filePath, "utf-8");
+    assert.ok(updated.includes("Existing context."));
+    assert.ok(updated.includes("Roadmap Review"));
+    assert.ok(updated.includes("Aligned on launch milestones."));
+    assert.equal((updated.match(/max-interaction:2026-07-16:meeting-456/g) ?? []).length, 1);
+    assert.ok(updated.includes("## Notes\nOriginal notes stay here."));
+  });
+
+  test("skips missing notes without auto-creating them", async () => {
+    const result = await people.enrichPersonNotes(
+      [{ displayName: "Ghost Person", email: "ghost@example.com" }],
+      {
+        eventId: "meeting-789",
+        title: "Missing Note Meeting",
+        occurredAt: new Date("2026-07-17T08:00:00Z"),
+        contextSnippet: "Nothing should be created.",
+      },
+    );
+
+    assert.equal(result.updated, 0);
+    assert.equal(result.skippedMissing, 1);
+    assert.equal(existsSync(join(testVault, "50 People", "Client", "Ghost Person.md")), false);
   });
 });
 

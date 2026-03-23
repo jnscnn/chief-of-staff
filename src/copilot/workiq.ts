@@ -92,6 +92,16 @@ export async function primeAcceptedWorkIqSession(
   return activePrime;
 }
 
+export function isWorkIqHealthy(): boolean {
+  if (!getAcceptedWorkIqConsentPath()) {
+    return false;
+  }
+  if (!getWorkIqServerConfig()) {
+    return false;
+  }
+  return hasFreshWorkIqPrime(WORKIQ_PRIME_COOLDOWN_MS);
+}
+
 async function primeWorkIqWithRetries(
   client: CopilotClient,
   consentPath: string,

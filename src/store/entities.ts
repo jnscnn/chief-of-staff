@@ -5,8 +5,12 @@ import {
   getEntityCatalogRecord,
   linkAutomationProposalEntity,
   listAutomationProposalEntities,
+  listAutomationProposals,
+  listEntityRelationships,
   type AutomationProposalEntityRecord,
+  type AutomationProposalRecord,
   type EntityRelationshipCreatedBy,
+  type EntityRelationshipRecord,
   type EntityRelationshipWrite,
   type EntityRelationshipType,
   type EntityCatalogRecord,
@@ -59,6 +63,16 @@ export interface ResolvedAutomationProposalEntity {
 export interface RelationshipEntityReference {
   canonicalId: string;
   entityRole: string;
+}
+
+export type EntityTimelineEntityType = EntityCatalogType | "proposal";
+
+export interface EntityTimelineEntry {
+  canonicalId: string;
+  entityType: EntityTimelineEntityType;
+  title: string;
+  relationship: string;
+  timestamp: string;
 }
 
 interface BuiltAutomationProposalRelationship {
@@ -502,6 +516,66 @@ export function resolveShownItemKey(args: {
   };
 }
 
+export function getEntityTimeline(canonicalId: string): EntityTimelineEntry[] {
+  const normalizedCanonicalId = normalizeDisplayText(canonicalId);
+  if (!normalizedCanonicalId || !getEntityCatalogRecord(normalizedCanonicalId)) {
+    return [];
+  }
+
+  const entries = new Map<string, EntityTimelineEntry>();
+  const directRelationships = [
+    ...listEntityRelationships({ fromEntityId: normalizedCanonicalId, limit: 250 }),
+    ...listEntityRelationships({ toEntityId: normalizedCanonicalId, limit: 250 }),
+  ];
+
+  for (const relationship of directRelationships) {
+    const relatedEntityId = relationship.fromEntityId === normalizedCanonicalId
+      ? relationship.toEntityId
+      : relationship.fromEntityId;
+    const relatedEntity = getEntityCatalogRecord(relatedEntityId);
+    if (!relatedEntity) {
+      continue;
+    }
+
+    const direction = relationship.fromEntityId === normalizedCanonicalId ? "outgoing" : "incoming";
+    addTimelineEntry(entries, {
+      canonicalId: relatedEntity.canonicalId,
+      entityType: relatedEntity.entityType,
+      title: getEntityTimelineTitle(relatedEntity),
+      relationship: describeTimelineRelationship(relationship.relationshipType, direction),
+      timestamp: getEntityTimelineTimestamp(relatedEntity, relationship.createdAt),
+    });
+  }
+
+  const proposalsById = new Map<number, AutomationProposalRecord>();
+  for (const relationship of directRelationships) {
+    if (typeof relationship.proposalId === "number" && relationship.proposalId > 0) {
+      const proposal = getAutomationProposal(relationship.proposalId);
+      if (proposal) {
+        proposalsById.set(proposal.id, proposal);
+      }
+    }
+  }
+
+  for (const proposal of listAutomationProposals(undefined, 500)) {
+    if (isProposalLinkedToEntity(proposal, normalizedCanonicalId)) {
+      proposalsById.set(proposal.id, proposal);
+    }
+  }
+
+  for (const proposal of proposalsById.values()) {
+    addTimelineEntry(entries, {
+      canonicalId: `proposal:${proposal.id}`,
+      entityType: "proposal",
+      title: proposal.title,
+      relationship: "linked-proposal",
+      timestamp: proposal.createdAt,
+    });
+  }
+
+  return Array.from(entries.values()).sort(compareTimelineEntries);
+}
+
 function normalizeCanonicalEntity(entity: CanonicalEntityDescriptor): NormalizedCanonicalEntity {
   const sourceSystem = (normalizeDisplayText(entity.provider) ?? DEFAULT_PROVIDER_BY_TYPE[entity.type]).toLowerCase();
   const sourceIdentity = buildSourceIdentity(entity, sourceSystem);
@@ -709,6 +783,102 @@ function deriveEntityTitle(entity: CanonicalEntityDescriptor): string | undefine
 function normalizeRole(value: string | undefined): string {
   const normalized = normalizeDisplayText(value)?.toLowerCase();
   return normalized && normalized.length > 0 ? normalized : "related";
+}
+
+function addTimelineEntry(
+  entries: Map<string, EntityTimelineEntry>,
+  entry: EntityTimelineEntry,
+): void {
+  const key = `${entry.entityType}\u0000${entry.canonicalId}\u0000${entry.relationship}`;
+  const existing = entries.get(key);
+  if (!existing || compareTimelineEntries(entry, existing) < 0) {
+    entries.set(key, entry);
+  }
+}
+
+function compareTimelineEntries(left: EntityTimelineEntry, right: EntityTimelineEntry): number {
+  const timeDelta = getComparableTimestamp(right.timestamp) - getComparableTimestamp(left.timestamp);
+  if (timeDelta !== 0) {
+    return timeDelta;
+  }
+  return left.title.localeCompare(right.title);
+}
+
+function getComparableTimestamp(timestamp: string): number {
+  const parsed = Date.parse(timestamp);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function getEntityTimelineTitle(record: EntityCatalogRecord): string {
+  return normalizeDisplayText(record.title)
+    ?? normalizeDisplayText(record.summary)
+    ?? record.canonicalId;
+}
+
+function getEntityTimelineTimestamp(record: EntityCatalogRecord, fallbackTimestamp: string): string {
+  const metadata = parseEntityMetadata(record.metadataJson);
+  switch (record.entityType) {
+    case "email":
+      return readMetadataString(metadata.receivedAt) ?? fallbackTimestamp;
+    case "meeting":
+      return readMetadataString(metadata.startAt) ?? readMetadataString(metadata.endAt) ?? fallbackTimestamp;
+    default:
+      return record.updatedAt || record.createdAt || fallbackTimestamp;
+  }
+}
+
+function describeTimelineRelationship(
+  relationshipType: EntityRelationshipType,
+  direction: "incoming" | "outgoing",
+): string {
+  switch (relationshipType) {
+    case "originates-from":
+      return direction === "outgoing" ? "originates-from" : "originated";
+    case "supports":
+      return direction === "outgoing" ? "supports" : "supported-by";
+    case "created-from-proposal":
+      return direction === "outgoing" ? "created-from-proposal" : "spawned";
+    case "duplicates":
+      return direction === "outgoing" ? "duplicates" : "duplicated-by";
+    case "supersedes":
+      return direction === "outgoing" ? "supersedes" : "superseded-by";
+  }
+}
+
+function isProposalLinkedToEntity(proposal: AutomationProposalRecord, canonicalId: string): boolean {
+  if (proposal.primaryEntityId === canonicalId) {
+    return true;
+  }
+
+  if (!proposal.linkedEntityIdsJson) {
+    return false;
+  }
+
+  try {
+    const linkedIds = JSON.parse(proposal.linkedEntityIdsJson) as unknown;
+    return Array.isArray(linkedIds) && linkedIds.includes(canonicalId);
+  } catch {
+    return false;
+  }
+}
+
+function parseEntityMetadata(metadataJson: string | undefined | null): Record<string, unknown> {
+  if (!metadataJson) {
+    return {};
+  }
+
+  try {
+    const parsed = JSON.parse(metadataJson) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function readMetadataString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 function selectPrimaryEntityId(entities: AutomationProposalEntityRecord[]): string | null {

@@ -169,6 +169,31 @@ test("stuck approved executions are marked failed for a clean retry", () => {
   assert.ok(traces.some((trace) => trace.eventKind === "failed"));
 });
 
+test("stale pending proposals are expired during cleanup", () => {
+  const proposalId = storeDb.createAutomationProposal({
+    kind: "todoist",
+    action: "create",
+    title: "Stale pending follow-up",
+    summary: "This proposal has been waiting too long.",
+  });
+
+  const staleCreatedAt = new Date(Date.now() - (8 * 24 * 60 * 60_000)).toISOString();
+  storeDb.getDb().prepare(`
+    UPDATE automation_proposals
+    SET created_at = ?, updated_at = ?
+    WHERE id = ?
+  `).run(staleCreatedAt, staleCreatedAt, proposalId);
+
+  const expired = storeDb.expirePendingAutomationProposals({ olderThanHours: 24 * 7 });
+  const proposal = storeDb.getAutomationProposal(proposalId);
+  const traces = storeDb.listExecutionTraces({ proposalId, limit: 10 });
+
+  assert.ok(expired.some((item) => item.id === proposalId));
+  assert.equal(proposal?.status, "expired");
+  assert.match(proposal?.resultNote ?? "", /Proposal expired after remaining pending/i);
+  assert.ok(traces.some((trace) => trace.eventKind === "expired"));
+});
+
 test("approved Todoist reschedule execution emits a single-task reschedule contract", async () => {
   const proposalId = createApprovedTodoistProposal({
     action: "reschedule_task",

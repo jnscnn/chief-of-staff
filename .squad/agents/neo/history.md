@@ -10,6 +10,15 @@
 
 <!-- Append learnings below -->
 
+📌 R1 implementation specs produced (2026-07-24): Concrete specs for R1.2 (WorkIQ-to-Graph Failover) and R1.5 (Health Scorecard).
+
+**R1.2 key finding:** The current failover is entirely prompt-based — the LLM is instructed to notice WorkIQ failures and use `delegate_followup_email_review`, which is itself fragile (Playwright-dependent). The fix is code-level: `primeAcceptedWorkIqSession()` already returns a boolean but the result is discarded at `orchestrator.ts:696`. Solution: export `isWorkIqHealthy()` from `workiq.ts`, check it in the scheduler before dispatching `inbox-delta`, regenerate the prompt with `graphFallback: true` to use `get_recent_mail` (Graph cache) instead. ~17 lines of production code. No new dependencies.
+
+**R1.5 key finding:** No new table needed. `workflow_runs` already has slug + status + timestamps. A pure-query module (`src/store/workflow-health.ts`) computes rolling 24h success rates per workflow. Surfaces in `/status` API, Telegram `buildStatusCard()`, and morning-brief via a new `get_workflow_health` tool. Thresholds: ≥80% healthy, 50-79% degraded, <50% failing.
+
+Both items can be built in parallel. R1.2 estimated ~2h, R1.5 ~3h. Decision written to `.squad/decisions/inbox/neo-r1-specs.md`.
+
+
 📌 Stakeholder memory & decision tracking plan produced (2025-07-24): Combined plan for `explicit-decision-tracking` and `stakeholder-memory-and-briefing-packets`. Key finding: dashboard wiring, API endpoints, store CRUD, copilot tools, morning brief commitment prompts, and completion-feedback fulfillment are ALL already built and functional. The real gap is the capture side — nothing systematically writes decisions/commitments from workflows. Plan: 4 batches — (1) add decision/commitment extraction to post-meeting prompt + decision recording on proposal approval, (2) meeting packet builder that bundles stakeholder briefings for attendees, (3) Telegram `/decisions` surface following existing pattern, (4) proactive overdue marking in scheduler. All autonomous tier. ~8h Tank work. Decision written to `.squad/decisions/inbox/neo-decisions-stakeholder-plan.md`.
 
 📌 Telegram expansion plan produced (2026-07-23): 5-batch prioritized implementation plan for operator loop expansion. Key architectural findings:
