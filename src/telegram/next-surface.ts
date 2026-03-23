@@ -6,8 +6,8 @@ import {
   type EntityCatalogRecord,
 } from "../store/db.js";
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
-import { humanizeProposalTitle } from "../humanize.js";
-import { formatCompactCard, toTelegramHtml, toTelegramText } from "./formatter.js";
+import { humanizeProposalTitle, toHumanizedTelegramContent } from "../humanize.js";
+import { formatCompactCard } from "./formatter.js";
 import type { TelegramInlineScreen } from "./proposal-surface.js";
 
 const MAX_ITEMS = 5;
@@ -32,9 +32,10 @@ interface MeetingItem {
 }
 
 function buildScreen(text: string, replyMarkup: InlineKeyboard): TelegramInlineScreen {
+  const content = toHumanizedTelegramContent(text, { variant: "message" });
   return {
-    formatted: toTelegramHtml(text),
-    fallback: toTelegramText(text),
+    formatted: content.formatted,
+    fallback: content.fallback,
     replyMarkup,
   };
 }

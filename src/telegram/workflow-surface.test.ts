@@ -39,7 +39,7 @@ after(() => {
 
 test("run list screen shows empty state for recent filter", () => {
   const screen = workflowSurface.buildRunListScreen("recent", 0);
-  assert.match(screen.fallback, /Recent workflow runs/);
+  assert.match(screen.fallback, /Recent background task/i);
   assert.match(screen.fallback, /No runs yet/);
 });
 

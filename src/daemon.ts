@@ -65,6 +65,7 @@ const NO_DELTA_PATTERNS = [
   /no (?:new |meaningful )?meeting prep delta/i,
   /picture is (?:materially )?(?:unchanged|steady)/i,
   /day is steady/i,
+  /no daily summary to send/i,
   /nothing new to report/i,
 ];
 

@@ -24,6 +24,19 @@ export interface BackgroundNotificationContext {
   userFacingWorkerCompletion?: boolean;
 }
 
+export const HUMANIZE_BANNED_TERMS = [
+  "MCP",
+  "WorkIQ",
+  "SQLite",
+  "entity catalog",
+  "workflow run",
+  "daemon",
+  "orchestrator",
+  "Playwright",
+  "canonical ID",
+  "fingerprint",
+] as const;
+
 type ProtectedSegment = {
   token: string;
   value: string;
@@ -67,6 +80,32 @@ const PHRASE_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bfosters?\b/gi, "supports"],
   [/\bfacilitates?\b/gi, "helps"],
 ] as const;
+
+const USER_FACING_TERM_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bworkflow runs?\b/gi, "background task"],
+  [/\bdaemons?\b/gi, "Max"],
+  [/\borchestrators?\b/gi, "Max"],
+  [/\bentity catalog\b[:\s-]*/gi, ""],
+  [/\bMCP\b/gi, "tool connection"],
+  [/\bWorkIQ\b/gi, "work signals"],
+  [/\bSQLite\b/gi, "database"],
+  [/\bPlaywright\b/gi, "browser automation"],
+  [/\bcanonical ID\b/gi, "ID"],
+  [/\bfingerprint\b/gi, "change check"],
+] as const;
+
+function applyReplacementCasing(source: string, replacement: string): string {
+  if (!replacement) {
+    return replacement;
+  }
+  if (source.toUpperCase() === source) {
+    return replacement.toUpperCase();
+  }
+  if (source[0] && source[0] === source[0].toUpperCase()) {
+    return `${replacement[0]?.toUpperCase() ?? ""}${replacement.slice(1)}`;
+  }
+  return replacement;
+}
 
 function protectSegments(text: string): { text: string; segments: ProtectedSegment[] } {
   const segments: ProtectedSegment[] = [];
@@ -131,6 +170,28 @@ function applyPhraseReplacements(text: string): string {
   return output.trim();
 }
 
+export function sanitizeUserFacingText(text: string): string {
+  let output = text.replace(/\r\n/g, "\n");
+
+  for (const [pattern, replacement] of USER_FACING_TERM_REPLACEMENTS) {
+    output = output.replace(pattern, (match) => applyReplacementCasing(match, replacement));
+  }
+
+  output = output
+    .replace(/\(\s*\)/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/([:;,.!?])\s*(?:[:;,.!?]\s*)+/g, "$1 ")
+    .replace(/\n([,.;:!?])/g, "$1")
+    .replace(/ {2,}/g, " ")
+    .replace(/\n +/g, "\n")
+    .trim();
+
+  return output;
+}
+
 function finalizeHumanizedText(text: string, options: HumanizeTextOptions): string {
   const variant = options.variant ?? "message";
   let output = text;
@@ -156,7 +217,8 @@ export function humanizeReadableText(text: string, options: HumanizeTextOptions 
   const stripped = stripAssistantArtifacts(protectedText);
   const rewritten = applyPhraseReplacements(stripped);
   const restored = restoreSegments(rewritten, segments);
-  return finalizeHumanizedText(restored, options);
+  const sanitized = sanitizeUserFacingText(restored);
+  return finalizeHumanizedText(sanitized, options);
 }
 
 export function humanizeProposalTitle(text: string): string {

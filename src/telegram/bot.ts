@@ -1,14 +1,12 @@
 import { Bot, type Context, type InlineKeyboard } from "grammy";
 import { config, persistModel } from "../config.js";
-import { sendToOrchestrator, cancelCurrentMessage, getWorkers, getLastRouteResult } from "../copilot/orchestrator.js";
+import { sendToOrchestrator, cancelCurrentMessage, getLastRouteResult, getWorkers } from "../copilot/orchestrator.js";
 import {
   createWorkflowRun,
   decideAutomationProposal,
   getAutomationProposal,
-  getWorkflowHealthScorecard,
   getWorkflowRun,
   listAutomationProposalEntities,
-  listAutomationProposals,
   listExecutionTraces,
   listWorkflowRuns,
   searchMemories,
@@ -16,6 +14,7 @@ import {
 } from "../store/db.js";
 import { listSkills } from "../copilot/skills.js";
 import {
+  buildDailySummaryPrompt,
   buildFollowThroughLoopPrompt,
   buildInboxDeltaPrompt,
   buildMeetingPrepScanPrompt,
@@ -55,19 +54,25 @@ import {
   type DecisionListFilter,
   type DecisionNavigation,
 } from "./decision-surface.js";
-import { buildNextScreen } from "./next-surface.js";
 import {
   buildCommandPalette,
-  buildStatusCard,
   parseCommandCallbackData,
 } from "./command-palette.js";
+import {
+  buildFastNextCard,
+  buildFastStatusResponse,
+  buildFastTaskList,
+  parseFastTaskListFilter,
+} from "./fast-path.js";
 import { queueApprovedProposalExecution as scheduleApprovedProposalExecution } from "../automation/execution.js";
-import { formatHumanizedTelegramMessage } from "../humanize.js";
+import {
+  formatHumanizedTelegramMessage,
+  sanitizeUserFacingText,
+  toHumanizedTelegramContent,
+} from "../humanize.js";
 import {
   parseWorkflowRunCommand,
 } from "../workflow-runs/observability.js";
-import { toTelegramHtml, toTelegramText } from "./formatter.js";
-
 let bot: Bot | undefined;
 const TELEGRAM_REPLY_STYLE_GUIDANCE =
   "Lead with the answer. Use short sections, short bullets, and blank lines so the reply is easy to scan on mobile. Keep metadata light.";
@@ -121,6 +126,67 @@ async function replyWithFormattedMessage(
   }
 }
 
+async function replyWithHumanizedText(
+  ctx: Context,
+  text: string,
+  replyParams?: { message_id: number },
+  replyMarkup?: InlineKeyboard,
+): Promise<void> {
+  const content = toHumanizedTelegramContent(text, { variant: "message" });
+  const replyMarkupOption = replyMarkup ? { reply_markup: replyMarkup } : {};
+  try {
+    await ctx.reply(
+      content.formatted,
+      replyParams
+        ? { parse_mode: "HTML", reply_parameters: replyParams, ...replyMarkupOption }
+        : { parse_mode: "HTML", ...replyMarkupOption },
+    );
+  } catch {
+    await ctx.reply(
+      content.fallback,
+      replyParams
+        ? { reply_parameters: replyParams, ...replyMarkupOption }
+        : replyMarkupOption,
+    ).catch(() => {});
+  }
+}
+
+async function editOrReplyWithHumanizedText(
+  ctx: Context,
+  text: string,
+  target?: { chatId: number; messageId: number },
+  replyMarkup?: InlineKeyboard,
+  replyParams?: { message_id: number },
+): Promise<void> {
+  const chunks = formatHumanizedTelegramMessage(text, undefined, { variant: "message" });
+  if (!target || chunks.length === 0) {
+    await replyWithFormattedMessage(ctx, text, replyParams, replyMarkup);
+    return;
+  }
+
+  const [firstChunk, ...restChunks] = chunks;
+
+  try {
+    await ctx.api.editMessageText(target.chatId, target.messageId, firstChunk.formatted, {
+      parse_mode: "HTML",
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    });
+  } catch {
+    try {
+      await ctx.api.editMessageText(target.chatId, target.messageId, firstChunk.fallback, {
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      });
+    } catch {
+      await replyWithFormattedMessage(ctx, text, replyParams, replyMarkup);
+      return;
+    }
+  }
+
+  for (const chunk of restChunks) {
+    await ctx.reply(chunk.formatted, { parse_mode: "HTML" }).catch(() => ctx.reply(chunk.fallback).catch(() => {}));
+  }
+}
+
 function buildTelegramCommandPrompt(command: string, basePrompt: string, scope?: string): string {
   const lines = [
     TELEGRAM_COMPACT_STYLE_HINT,
@@ -136,11 +202,84 @@ function buildTelegramCommandPrompt(command: string, basePrompt: string, scope?:
 }
 
 async function replyWithDispatchError(ctx: Context, replyParams: { message_id: number }): Promise<void> {
-  await replyWithFormattedMessage(
+  await sendFriendlyError(
     ctx,
-    "Sorry, something went wrong while I was processing that request. Please try again.",
+    "Something went wrong pulling that together.",
+    "I'll try again in a moment.",
+    "You do not need to do anything right now.",
     replyParams,
   );
+}
+
+function buildFriendlyErrorText(what: string, doing: string, userAction?: string): string {
+  return sanitizeUserFacingText(
+    [what, doing, userAction ?? "You do not need to do anything right now."]
+      .filter((part) => part.trim().length > 0)
+      .join(" → "),
+  );
+}
+
+async function sendFriendlyError(
+  ctx: Context,
+  what: string,
+  doing: string,
+  userAction?: string,
+  replyParams?: { message_id: number },
+): Promise<void> {
+  const text = buildFriendlyErrorText(what, doing, userAction);
+  const alertText = sanitizeUserFacingText(`${what} ${doing}`);
+  if (ctx.callbackQuery) {
+    await ctx.answerCallbackQuery({
+      text: alertText.slice(0, 180),
+      show_alert: true,
+    }).catch(() => {});
+  }
+  await replyWithHumanizedText(ctx, text, replyParams);
+}
+
+function isDispatchErrorText(text: string): boolean {
+  return /^Error:\s*/i.test(text.trim());
+}
+
+async function runOrchestratorPromptWithRetry(
+  prompt: string,
+  source: Parameters<typeof sendToOrchestrator>[1],
+): Promise<{ text: string; partialText?: string; failed: boolean }> {
+  let bestPartial = "";
+  let lastError = "Error: Something went wrong.";
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let partialText = "";
+    let finalText = "";
+
+    try {
+      await sendToOrchestrator(prompt, source, (text, done) => {
+        if (done) {
+          finalText = text;
+          return;
+        }
+        partialText = text;
+      });
+    } catch (error) {
+      finalText = `Error: ${error instanceof Error ? error.message : String(error)}`;
+    }
+
+    if (partialText.trim().length > 0) {
+      bestPartial = partialText;
+    }
+
+    if (finalText.trim().length === 0 && partialText.trim().length > 0) {
+      return { text: partialText, partialText, failed: false };
+    }
+
+    if (!isDispatchErrorText(finalText)) {
+      return { text: finalText, partialText: bestPartial || undefined, failed: false };
+    }
+
+    lastError = finalText;
+  }
+
+  return { text: lastError, partialText: bestPartial || undefined, failed: true };
 }
 
 function queueApprovedProposalExecution(proposalId: number): void {
@@ -399,13 +538,16 @@ async function dispatchTelegramPrompt(
   commandName?: string,
 ): Promise<void> {
   if (!ctx.chat || !ctx.message) {
-    await ctx.reply("This command is only available from a chat message.");
+    await replyWithHumanizedText(ctx, "This command is only available from a chat message.");
     return;
   }
 
   const chatId = ctx.chat.id;
   const userMessageId = ctx.message.message_id;
   const replyParams = { message_id: userMessageId };
+  const loadingText = "Pulling that together...";
+  let loadingMessageId: number | undefined;
+  let loadingTimer: ReturnType<typeof setTimeout> | undefined;
 
   let typingInterval: ReturnType<typeof setInterval> | undefined;
   const startTyping = () => {
@@ -421,36 +563,87 @@ async function dispatchTelegramPrompt(
     }
   };
 
-  startTyping();
-  let delivered = false;
-  void sendToOrchestrator(
-    prompt,
-    { type: "telegram", chatId, messageId: userMessageId },
-    (text: string, done: boolean) => {
-      if (done) {
-        delivered = true;
-        stopTyping();
-        const quickActions = mergeQuickActionKeyboards(text);
-        const palette = commandName ? buildCommandPalette(commandName) : undefined;
-        const keyboard = quickActions ?? palette?.keyboard;
-        void replyWithFormattedMessage(ctx, text, replyParams, keyboard);
-      }
-    },
-  ).catch((error) => {
-    console.error("[max] Telegram dispatch failed:", error);
-    if (!delivered) {
-      return replyWithDispatchError(ctx, replyParams);
+  const scheduleLoadingMessage = () => {
+    loadingTimer = setTimeout(() => {
+      const content = toHumanizedTelegramContent(loadingText, { variant: "message" });
+      void ctx.reply(content.formatted, {
+        parse_mode: "HTML",
+        reply_parameters: replyParams,
+      }).then((message) => {
+        loadingMessageId = message.message_id;
+      }).catch(async () => {
+        const sent = await ctx.reply(content.fallback, { reply_parameters: replyParams }).catch(() => undefined);
+        loadingMessageId = sent?.message_id;
+      });
+    }, 3000);
+  };
+
+  const clearLoadingTimer = () => {
+    if (loadingTimer) {
+      clearTimeout(loadingTimer);
+      loadingTimer = undefined;
     }
-    return undefined;
-  }).finally(() => {
+  };
+
+  startTyping();
+  scheduleLoadingMessage();
+
+  try {
+    const result = await runOrchestratorPromptWithRetry(
+      prompt,
+      { type: "telegram", chatId, messageId: userMessageId },
+    );
+
+    clearLoadingTimer();
     stopTyping();
-  });
+
+    const partialText = result.partialText?.trim();
+    if (result.failed) {
+      if (partialText) {
+        const partialMessage = `Here's what I have so far...\n\n${partialText}\n\nI'm still checking the rest.`;
+        await editOrReplyWithHumanizedText(
+          ctx,
+          partialMessage,
+          loadingMessageId ? { chatId, messageId: loadingMessageId } : undefined,
+          undefined,
+          replyParams,
+        );
+      }
+      await sendFriendlyError(
+        ctx,
+        "Something went wrong pulling that together.",
+        partialText
+          ? "I saved the part that was ready and will keep another pass simple."
+          : "I'll try again in a moment.",
+        partialText ? "You can use what is here for now." : "You do not need to do anything right now.",
+        replyParams,
+      );
+      return;
+    }
+
+    const quickActions = mergeQuickActionKeyboards(result.text);
+    const palette = commandName ? buildCommandPalette(commandName) : undefined;
+    const keyboard = quickActions ?? palette?.keyboard;
+    await editOrReplyWithHumanizedText(
+      ctx,
+      result.text,
+      loadingMessageId ? { chatId, messageId: loadingMessageId } : undefined,
+      keyboard,
+      replyParams,
+    );
+  } catch (error) {
+    clearLoadingTimer();
+    stopTyping();
+    console.error("[max] Telegram dispatch failed:", error);
+    await replyWithDispatchError(ctx, replyParams);
+  }
 }
 
 const COMMAND_PROMPTS: Record<string, (scope?: string) => string> = {
   inbox: (scope) => buildTelegramCommandPrompt("inbox", buildInboxDeltaPrompt({ userInitiated: true, forceReviewOnly: true }), scope),
   tasks: (scope) => buildTelegramCommandPrompt("tasks", buildTaskSyncPrompt({ userInitiated: true }), scope),
   briefing: (scope) => buildTelegramCommandPrompt("briefing", buildMorningBriefPrompt({ userInitiated: true }), scope),
+  "daily-summary": () => buildDailySummaryPrompt(),
   prep: (scope) => buildTelegramCommandPrompt("prep", buildMeetingPrepScanPrompt({ userInitiated: true }), scope),
   ops: (scope) => buildTelegramCommandPrompt("ops", buildFollowThroughLoopPrompt({ userInitiated: true }), scope),
 };
@@ -460,6 +653,7 @@ const TRIGGER_SLUG_TO_COMMAND: Record<string, string> = {
   tasks: "tasks",
   ops: "ops",
   prep: "prep",
+  "daily-summary": "daily-summary",
   "morning-brief": "briefing",
   "task-sync": "tasks",
   "follow-through-loop": "ops",
@@ -472,6 +666,9 @@ async function handleCommandFromCallback(ctx: Context, command: string): Promise
     return;
   }
   const chatId = ctx.chat.id;
+  const loadingText = "Pulling that together...";
+  let loadingMessageId: number | undefined;
+  let loadingTimer: ReturnType<typeof setTimeout> | undefined;
   let typingInterval: ReturnType<typeof setInterval> | undefined;
   const startTyping = () => {
     void ctx.api.sendChatAction(chatId, "typing").catch(() => {});
@@ -485,33 +682,70 @@ async function handleCommandFromCallback(ctx: Context, command: string): Promise
       typingInterval = undefined;
     }
   };
+  const scheduleLoadingMessage = () => {
+    loadingTimer = setTimeout(() => {
+      const content = toHumanizedTelegramContent(loadingText, { variant: "message" });
+      void ctx.reply(content.formatted, { parse_mode: "HTML" }).then((message) => {
+        loadingMessageId = message.message_id;
+      }).catch(async () => {
+        const sent = await ctx.reply(content.fallback).catch(() => undefined);
+        loadingMessageId = sent?.message_id;
+      });
+    }, 3000);
+  };
+  const clearLoadingTimer = () => {
+    if (loadingTimer) {
+      clearTimeout(loadingTimer);
+      loadingTimer = undefined;
+    }
+  };
 
   startTyping();
-  void sendToOrchestrator(
-    promptBuilder(),
-    { type: "telegram", chatId, messageId: 0 },
-    (text: string, done: boolean) => {
-      if (done) {
-        stopTyping();
-        const quickActions = mergeQuickActionKeyboards(text);
-        const palette = buildCommandPalette(command);
-        const keyboard = quickActions ?? palette?.keyboard;
-        void ctx.reply(toTelegramHtml(text), {
-          parse_mode: "HTML",
-          ...(keyboard ? { reply_markup: keyboard } : {}),
-        }).catch(() =>
-          ctx.reply(toTelegramText(text), {
-            ...(keyboard ? { reply_markup: keyboard } : {}),
-          }).catch(() => {})
+  scheduleLoadingMessage();
+
+  try {
+    const result = await runOrchestratorPromptWithRetry(
+      promptBuilder(),
+      { type: "telegram", chatId, messageId: 0 },
+    );
+    clearLoadingTimer();
+    stopTyping();
+
+    const palette = buildCommandPalette(command);
+    const keyboard = mergeQuickActionKeyboards(result.text) ?? palette?.keyboard;
+    const target = loadingMessageId ? { chatId, messageId: loadingMessageId } : undefined;
+    const partialText = result.partialText?.trim();
+
+    if (result.failed) {
+      if (partialText) {
+        await editOrReplyWithHumanizedText(
+          ctx,
+          `Here's what I have so far...\n\n${partialText}\n\nI'm still checking the rest.`,
+          target,
         );
       }
-    },
-  ).catch((error) => {
+      await sendFriendlyError(
+        ctx,
+        "Something went wrong pulling that together.",
+        partialText
+          ? "I kept the part that was ready and will keep the retry simple."
+          : "I'll try again in a moment.",
+        partialText ? "You can use what is here for now." : "You do not need to do anything right now.",
+      );
+      return;
+    }
+
+    await editOrReplyWithHumanizedText(ctx, result.text, target, keyboard);
+  } catch (error) {
+    clearLoadingTimer();
+    stopTyping();
     console.error("[max] Telegram command callback dispatch failed:", error);
-    stopTyping();
-  }).finally(() => {
-    stopTyping();
-  });
+    await sendFriendlyError(
+      ctx,
+      "Something went wrong pulling that together.",
+      "I'll try again in a moment.",
+    );
+  }
 }
 
 export function createBot(): Bot {
@@ -532,7 +766,9 @@ export function createBot(): Bot {
   });
 
   // /start and /help
-  bot.command("start", (ctx) => ctx.reply("Max is online. Send me anything."));
+  bot.command("start", async (ctx) => {
+    await replyWithHumanizedText(ctx, "Max is online. Send me anything.");
+  });
   bot.command("help", async (ctx) => {
     const text = [
       "# Max",
@@ -562,22 +798,11 @@ export function createBot(): Bot {
     ].join("\n");
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
     const palette = buildCommandPalette("status");
-    try {
-      await ctx.reply(toTelegramHtml(text), {
-        parse_mode: "HTML",
-        ...(replyParams ? { reply_parameters: replyParams } : {}),
-        ...(palette ? { reply_markup: palette.keyboard } : {}),
-      });
-    } catch {
-      await ctx.reply(toTelegramText(text), {
-        ...(replyParams ? { reply_parameters: replyParams } : {}),
-        ...(palette ? { reply_markup: palette.keyboard } : {}),
-      });
-    }
+    await replyWithHumanizedText(ctx, text, replyParams, palette?.keyboard);
   });
   bot.command("cancel", async (ctx) => {
     const cancelled = await cancelCurrentMessage();
-    await ctx.reply(cancelled ? "⛔ Cancelled." : "Nothing to cancel.");
+    await replyWithHumanizedText(ctx, cancelled ? "⛔ Cancelled." : "Nothing to cancel.");
   });
   bot.command("model", async (ctx) => {
     const arg = ctx.match?.trim();
@@ -593,7 +818,7 @@ export function createBot(): Bot {
             .filter((m) => m.id.includes(arg) || m.id.toLowerCase().includes(arg.toLowerCase()))
             .map((m) => m.id);
           const hint = suggestions.length > 0 ? ` Did you mean: ${suggestions.join(", ")}?` : "";
-          await ctx.reply(`Model '${arg}' not found.${hint}`);
+          await replyWithHumanizedText(ctx, `Model '${arg}' not found.${hint}`);
           return;
         }
       } catch {
@@ -602,9 +827,9 @@ export function createBot(): Bot {
       const previous = config.copilotModel;
       config.copilotModel = arg;
       persistModel(arg);
-      await ctx.reply(`Model: ${previous} → ${arg}`);
+      await replyWithHumanizedText(ctx, `Model: ${previous} → ${arg}`);
     } else {
-      await ctx.reply(`Current model: ${config.copilotModel}`);
+      await replyWithHumanizedText(ctx, `Current model: ${config.copilotModel}`);
     }
   });
   bot.command("inbox", async (ctx) => {
@@ -626,6 +851,12 @@ export function createBot(): Bot {
     );
   });
   bot.command("tasks", async (ctx) => {
+    const fastFilter = parseFastTaskListFilter(ctx.match?.trim());
+    if (fastFilter) {
+      const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+      await replyWithInlineScreen(ctx, buildFastTaskList(fastFilter), replyParams);
+      return;
+    }
     await dispatchTelegramPrompt(
       ctx,
       buildTelegramCommandPrompt("tasks", buildTaskSyncPrompt({ userInitiated: true }), ctx.match?.trim()),
@@ -649,16 +880,16 @@ export function createBot(): Bot {
   bot.command("memory", async (ctx) => {
     const memories = searchMemories(undefined, undefined, 50);
     if (memories.length === 0) {
-      await ctx.reply("No memories stored.");
+      await replyWithHumanizedText(ctx, "No memories stored.");
     } else {
       const lines = memories.map((m) => `#${m.id} [${m.category}] ${m.content}`);
-      await ctx.reply(lines.join("\n") + `\n\n${memories.length} total`);
+      await replyWithHumanizedText(ctx, lines.join("\n") + `\n\n${memories.length} total`);
     }
   });
   bot.command("proposals", async (ctx) => {
     const command = parseProposalCommand(ctx.match);
     if (!command) {
-      await ctx.reply("Usage: /proposals [pending|approved|applied|failed|rejected|all|<id>|show <id>]");
+      await replyWithHumanizedText(ctx, "Usage: /proposals [pending|approved|applied|failed|rejected|all|<id>|show <id>]");
       return;
     }
 
@@ -675,7 +906,7 @@ export function createBot(): Bot {
   bot.command("runs", async (ctx) => {
     const command = parseWorkflowRunCommand(ctx.match, { defaultLimit: 6 });
     if (!command) {
-      await ctx.reply("Usage: /runs [recent|failed|show <id>]");
+      await replyWithHumanizedText(ctx, "Usage: /runs [recent|failed|show <id>]");
       return;
     }
 
@@ -688,42 +919,18 @@ export function createBot(): Bot {
     await showRunList(ctx, filter as "recent" | "running" | "completed" | "failed" | "pending", 0);
   });
   bot.command("next", async (ctx) => {
-    const screen = buildNextScreen();
+    const screen = buildFastNextCard();
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
     await replyWithInlineScreen(ctx, screen, replyParams);
   });
   bot.command("status", async (ctx) => {
-    const workers = Array.from(getWorkers().values());
-    const recentRuns = listWorkflowRuns({ limit: 20 });
-    const failedRuns = listWorkflowRuns({ status: "failed", limit: 20 });
-    const pendingProposals = listAutomationProposals("pending", 100);
-    const workflowHealth = getWorkflowHealthScorecard();
-
-    const statusCard = buildStatusCard(
-      { model: config.copilotModel },
-      { total: workers.length, running: workers.filter((w) => w.status === "running").length },
-      { recent: recentRuns.length, failed: failedRuns.length },
-      { pending: pendingProposals.length },
-      workflowHealth,
-    );
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
-    try {
-      await ctx.reply(toTelegramHtml(statusCard.text), {
-        parse_mode: "HTML",
-        ...(replyParams ? { reply_parameters: replyParams } : {}),
-        reply_markup: statusCard.keyboard,
-      });
-    } catch {
-      await ctx.reply(toTelegramText(statusCard.text), {
-        ...(replyParams ? { reply_parameters: replyParams } : {}),
-        reply_markup: statusCard.keyboard,
-      });
-    }
+    await replyWithInlineScreen(ctx, buildFastStatusResponse(), replyParams);
   });
   bot.command("skills", async (ctx) => {
     const skills = listSkills();
     if (skills.length === 0) {
-      await ctx.reply("No skills installed.");
+      await replyWithHumanizedText(ctx, "No skills installed.");
       return;
     }
     const text = [
@@ -732,21 +939,12 @@ export function createBot(): Bot {
       ...skills.map((s) => `• **${s.name}** (${s.source})\n  ${s.description}`),
     ].join("\n");
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
-    try {
-      await ctx.reply(toTelegramHtml(text), {
-        parse_mode: "HTML",
-        ...(replyParams ? { reply_parameters: replyParams } : {}),
-      });
-    } catch {
-      await ctx.reply(toTelegramText(text), {
-        ...(replyParams ? { reply_parameters: replyParams } : {}),
-      });
-    }
+    await replyWithHumanizedText(ctx, text, replyParams);
   });
   bot.command("workers", async (ctx) => {
     const workers = Array.from(getWorkers().values());
     if (workers.length === 0) {
-      await ctx.reply("No active worker sessions.");
+      await replyWithHumanizedText(ctx, "No active worker sessions.");
       return;
     }
     const statusIcon = (s: string) => s === "running" ? "🏃" : s === "error" ? "⚠️" : "💤";
@@ -761,19 +959,10 @@ export function createBot(): Bot {
       }),
     ].join("\n");
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
-    try {
-      await ctx.reply(toTelegramHtml(text), {
-        parse_mode: "HTML",
-        ...(replyParams ? { reply_parameters: replyParams } : {}),
-      });
-    } catch {
-      await ctx.reply(toTelegramText(text), {
-        ...(replyParams ? { reply_parameters: replyParams } : {}),
-      });
-    }
+    await replyWithHumanizedText(ctx, text, replyParams);
   });
   bot.command("restart", async (ctx) => {
-    await ctx.reply("⏳ Restarting Max...");
+    await replyWithHumanizedText(ctx, "⏳ Restarting Max...");
     setTimeout(() => {
       void import("../daemon.js").then(({ restartDaemon }) => restartDaemon()).catch((err) => {
         console.error("[max] Restart failed:", err);
@@ -790,22 +979,25 @@ export function createBot(): Bot {
         if (cmdAction.kind === "trigger") {
           const triggerCommand = TRIGGER_SLUG_TO_COMMAND[cmdAction.slug];
           if (!triggerCommand) {
-            await ctx.answerCallbackQuery({ text: `Unknown trigger: ${cmdAction.slug}` }).catch(() => {});
+            await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`Unknown trigger: ${cmdAction.slug}`) }).catch(() => {});
             return;
           }
-          await ctx.answerCallbackQuery({ text: `⏳ Triggering ${cmdAction.slug}…` }).catch(() => {});
+          await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`⏳ Triggering ${cmdAction.slug}…`) }).catch(() => {});
           await handleCommandFromCallback(ctx, triggerCommand);
           return;
         }
         switch (cmdAction.command) {
           case "inbox":
-          case "tasks":
           case "briefing":
           case "prep":
           case "ops":
-            await ctx.answerCallbackQuery({ text: `Running /${cmdAction.command}…` }).catch(() => {});
+            await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`Running /${cmdAction.command}…`) }).catch(() => {});
             // Simulate the command by dispatching its prompt
             await handleCommandFromCallback(ctx, cmdAction.command);
+            return;
+          case "tasks":
+            await editOrReplyWithInlineScreen(ctx, buildFastTaskList());
+            await ctx.answerCallbackQuery().catch(() => {});
             return;
           case "proposals":
             await showProposalList(ctx, "pending", 0);
@@ -816,7 +1008,7 @@ export function createBot(): Bot {
             await ctx.answerCallbackQuery().catch(() => {});
             return;
           case "next": {
-            const screen = buildNextScreen();
+            const screen = buildFastNextCard();
             await editOrReplyWithInlineScreen(ctx, screen);
             await ctx.answerCallbackQuery().catch(() => {});
             return;
@@ -838,24 +1030,25 @@ export function createBot(): Bot {
             const chatId = ctx.chat?.id;
             const messageId = ctx.callbackQuery?.message?.message_id;
             if (chatId && messageId) {
-              try {
-                await ctx.api.editMessageText(chatId, messageId, toTelegramHtml(text), { parse_mode: "HTML" });
-              } catch {
-                await ctx.reply(toTelegramText(text));
-              }
+              await editOrReplyWithHumanizedText(ctx, text, { chatId, messageId });
             } else {
-              await ctx.reply(toTelegramText(text));
+              await replyWithHumanizedText(ctx, text);
             }
             await ctx.answerCallbackQuery().catch(() => {});
             return;
           }
           default:
-            await ctx.answerCallbackQuery({ text: `Unknown command: ${cmdAction.command}` }).catch(() => {});
+            await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`Unknown command: ${cmdAction.command}`) }).catch(() => {});
             return;
         }
       } catch (error) {
         console.error("[max] Telegram command callback failed:", error);
-        await ctx.answerCallbackQuery({ text: "Something went wrong.", show_alert: true }).catch(() => {});
+        await sendFriendlyError(
+          ctx,
+          "Something went wrong.",
+          "I'll try again in a moment.",
+          "You can tap the button again in a bit.",
+        );
         return;
       }
     }
@@ -877,24 +1070,29 @@ export function createBot(): Bot {
         if (runAction.kind === "run_rerun") {
           const originalRun = getWorkflowRun(runAction.runId);
           if (!originalRun) {
-            await ctx.answerCallbackQuery({ text: `Run #${runAction.runId} not found.` }).catch(() => {});
+            await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`Run #${runAction.runId} not found.`) }).catch(() => {});
             return;
           }
           const slug = originalRun.workflowSlug;
           const triggerCommand = TRIGGER_SLUG_TO_COMMAND[slug];
           if (!triggerCommand) {
-            await ctx.answerCallbackQuery({ text: `No trigger mapping for ${slug}.` }).catch(() => {});
+            await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`No trigger mapping for ${slug}.`) }).catch(() => {});
             return;
           }
           const newRunId = createWorkflowRun({ workflowSlug: slug, triggerKind: "manual" });
           startWorkflowRun(newRunId);
-          await ctx.answerCallbackQuery({ text: `⏳ Rerunning ${slug}…` }).catch(() => {});
+          await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`⏳ Rerunning ${slug}…`) }).catch(() => {});
           await handleCommandFromCallback(ctx, triggerCommand);
           return;
         }
       } catch (error) {
         console.error("[max] Telegram run interaction failed:", error);
-        await ctx.answerCallbackQuery({ text: "Something went wrong. Try /runs again.", show_alert: true }).catch(() => {});
+        await sendFriendlyError(
+          ctx,
+          "Something went wrong opening that run.",
+          "I'm keeping the view steady while I retry.",
+          "If it still does not load, try /runs again.",
+        );
         return;
       }
     }
@@ -914,15 +1112,13 @@ export function createBot(): Bot {
           return;
         }
         if (taskAction.kind === "task_done") {
-          await ctx.answerCallbackQuery({ text: "⏳ Completing task…" }).catch(() => {});
+          await ctx.answerCallbackQuery({ text: sanitizeUserFacingText("⏳ Completing task…") }).catch(() => {});
           void sendToOrchestrator(
             `Complete (close) Todoist task with ID "${taskAction.taskId}" using the Todoist MCP tools. Just close it, no other changes. Confirm with a one-line reply.`,
             { type: "background" },
             (text: string, done: boolean) => {
               if (done) {
-                void ctx.reply(toTelegramHtml(text), { parse_mode: "HTML" }).catch(() =>
-                  ctx.reply(toTelegramText(text)).catch(() => {}),
-                );
+                void replyWithHumanizedText(ctx, text).catch(() => {});
               }
             },
           ).catch((error) => {
@@ -934,15 +1130,13 @@ export function createBot(): Bot {
         }
         if (taskAction.kind === "task_snooze") {
           const tomorrow = getTomorrowDateString();
-          await ctx.answerCallbackQuery({ text: `⏳ Rescheduling to ${tomorrow}…` }).catch(() => {});
+          await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`⏳ Rescheduling to ${tomorrow}…`) }).catch(() => {});
           void sendToOrchestrator(
             `Reschedule Todoist task with ID "${taskAction.taskId}" to tomorrow (${tomorrow}) using the Todoist MCP tools. Just change the due date, no other changes. Confirm with a one-line reply.`,
             { type: "background" },
             (text: string, done: boolean) => {
               if (done) {
-                void ctx.reply(toTelegramHtml(text), { parse_mode: "HTML" }).catch(() =>
-                  ctx.reply(toTelegramText(text)).catch(() => {}),
-                );
+                void replyWithHumanizedText(ctx, text).catch(() => {});
               }
             },
           ).catch((error) => {
@@ -954,7 +1148,12 @@ export function createBot(): Bot {
         }
       } catch (error) {
         console.error("[max] Telegram task interaction failed:", error);
-        await ctx.answerCallbackQuery({ text: "Something went wrong. Try again.", show_alert: true }).catch(() => {});
+        await sendFriendlyError(
+          ctx,
+          "Something went wrong updating that task.",
+          "I'll keep the task where it is until I can confirm the change.",
+          "Please try again in a bit if you still need it.",
+        );
         return;
       }
     }
@@ -985,7 +1184,12 @@ export function createBot(): Bot {
         }
       } catch (error) {
         console.error("[max] Telegram decision interaction failed:", error);
-        await ctx.answerCallbackQuery({ text: "Something went wrong. Try /decisions again.", show_alert: true }).catch(() => {});
+        await sendFriendlyError(
+          ctx,
+          "Something went wrong opening that decision.",
+          "I'm keeping the current view in place while I retry.",
+          "If it still does not load, try /decisions again.",
+        );
         return;
       }
     }
@@ -1028,13 +1232,15 @@ export function createBot(): Bot {
         : changed
           ? `${decision === "approved" ? "Approved and queued" : "Rejected"} proposal #${action.proposalId}.`
           : `Proposal #${action.proposalId} is already ${proposal.status}.`;
-      await ctx.answerCallbackQuery({ text: callbackText }).catch(() => {});
+      await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(callbackText) }).catch(() => {});
     } catch (error) {
       console.error("[max] Telegram proposal interaction failed:", error);
-      await ctx.answerCallbackQuery({
-        text: "Something went wrong. Try /proposals again.",
-        show_alert: true,
-      }).catch(() => {});
+      await sendFriendlyError(
+        ctx,
+        "Something went wrong updating that proposal.",
+        "I'm keeping the latest saved state on screen.",
+        "If it still looks off, try /proposals again.",
+      );
     }
   });
 

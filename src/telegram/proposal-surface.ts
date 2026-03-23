@@ -8,8 +8,7 @@ import {
   type ExecutionTraceRecord,
 } from "../store/db.js";
 import { getEntityTimeline, type EntityTimelineEntry } from "../store/entities.js";
-import { humanizeProposalBody, humanizeProposalTitle } from "../humanize.js";
-import { toTelegramHtml, toTelegramText } from "./formatter.js";
+import { humanizeProposalBody, humanizeProposalTitle, toHumanizedTelegramContent } from "../humanize.js";
 
 const PROPOSAL_PAGE_SIZE = 5;
 const MAX_PROPOSAL_FETCH = 100;
@@ -95,9 +94,10 @@ function normalizeBlock(text: string): string {
 }
 
 function buildScreen(text: string, replyMarkup: InlineKeyboard): TelegramInlineScreen {
+  const content = toHumanizedTelegramContent(text, { variant: "message" });
   return {
-    formatted: toTelegramHtml(text),
-    fallback: toTelegramText(text),
+    formatted: content.formatted,
+    fallback: content.fallback,
     replyMarkup,
   };
 }

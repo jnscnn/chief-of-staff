@@ -121,6 +121,37 @@ export interface WorkflowHealthScorecardEntry {
   lastRunAt: string | null;
 }
 
+export interface DailySummaryWorkflowRunSnapshot {
+  workflowSlug: string;
+  totalRuns: number;
+  successfulRuns: number;
+  failedRuns: number;
+}
+
+export interface DailySummaryRecoverySnapshot {
+  ownerKind: ExecutionTraceOwnerKind;
+  count: number;
+  latestAt: string | null;
+  latestMessage: string | null;
+}
+
+export interface DailySummarySnapshot {
+  workflowRuns: DailySummaryWorkflowRunSnapshot[];
+  meaningfulWorkflowRuns: DailySummaryWorkflowRunSnapshot[];
+  proposals: {
+    staged: number;
+    applied: number;
+    rejected: number;
+  };
+  meetingNotesCreated: number;
+  commitments: {
+    tracked: number;
+    fulfilled: number;
+  };
+  recoveredFailures: DailySummaryRecoverySnapshot[];
+  meaningfulActivity: boolean;
+}
+
 export interface AutomationProposalRecord {
   id: number;
   kind: AutomationProposalKind;
@@ -1652,6 +1683,135 @@ export function getWorkflowHealthScorecard(): WorkflowHealthScorecardEntry[] {
       lastRunAt: row.last_run_at,
     };
   });
+}
+
+const NON_MEANINGFUL_DAILY_SUMMARY_WORKFLOWS = new Set([
+  "context-refresh",
+  "daily-summary",
+  "graph-refresh",
+  "vault-health-check",
+]);
+
+export function getDailySummarySnapshot(): DailySummarySnapshot {
+  const db = getDb();
+  const workflowRuns = db.prepare(`
+    SELECT
+      workflow_slug,
+      COUNT(*) AS total_runs,
+      SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS successful_runs,
+      SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_runs
+    FROM workflow_runs
+    WHERE date(COALESCE(completed_at, started_at, scheduled_for, created_at), 'localtime') = date('now', 'localtime')
+    GROUP BY workflow_slug
+    ORDER BY total_runs DESC, workflow_slug COLLATE NOCASE ASC
+  `).all() as Array<{
+    workflow_slug: string;
+    total_runs: number;
+    successful_runs: number;
+    failed_runs: number;
+  }>;
+
+  const mappedWorkflowRuns = workflowRuns.map((row) => ({
+    workflowSlug: row.workflow_slug,
+    totalRuns: row.total_runs,
+    successfulRuns: row.successful_runs,
+    failedRuns: row.failed_runs,
+  }));
+  const meaningfulWorkflowRuns = mappedWorkflowRuns.filter(
+    (row) => !NON_MEANINGFUL_DAILY_SUMMARY_WORKFLOWS.has(row.workflowSlug),
+  );
+
+  const proposalStats = db.prepare(`
+    SELECT
+      SUM(CASE WHEN date(created_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END) AS staged,
+      SUM(CASE WHEN status = 'applied' AND completed_at IS NOT NULL AND date(completed_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END) AS applied,
+      SUM(CASE WHEN status = 'rejected' AND decided_at IS NOT NULL AND date(decided_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END) AS rejected
+    FROM automation_proposals
+  `).get() as {
+    staged: number | null;
+    applied: number | null;
+    rejected: number | null;
+  };
+
+  const hasObsidianWriteLog = Boolean(
+    db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'obsidian_write_log'`).get(),
+  );
+  const meetingNotesRow = hasObsidianWriteLog
+    ? db.prepare(`
+        SELECT COUNT(*) AS count
+        FROM obsidian_write_log
+        WHERE note_type = 'meeting-note'
+          AND date(written_at, 'localtime') = date('now', 'localtime')
+      `).get() as { count: number }
+    : { count: 0 };
+
+  const commitmentsRow = db.prepare(`
+    SELECT
+      SUM(CASE WHEN date(created_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END) AS tracked,
+      SUM(CASE WHEN status = 'fulfilled' AND date(updated_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END) AS fulfilled
+    FROM commitments
+  `).get() as {
+    tracked: number | null;
+    fulfilled: number | null;
+  };
+
+  const recoveryRows = db.prepare(`
+    SELECT owner_kind, created_at, message
+    FROM execution_traces
+    WHERE event_kind IN ('recovered', 'execution_recovered')
+      AND date(created_at, 'localtime') = date('now', 'localtime')
+    ORDER BY datetime(created_at) DESC, id DESC
+  `).all() as Array<{
+    owner_kind: ExecutionTraceOwnerKind;
+    created_at: string;
+    message: string;
+  }>;
+
+  const recoveryMap = new Map<ExecutionTraceOwnerKind, DailySummaryRecoverySnapshot>();
+  for (const row of recoveryRows) {
+    const existing = recoveryMap.get(row.owner_kind);
+    if (existing) {
+      existing.count += 1;
+      continue;
+    }
+    recoveryMap.set(row.owner_kind, {
+      ownerKind: row.owner_kind,
+      count: 1,
+      latestAt: row.created_at,
+      latestMessage: row.message,
+    });
+  }
+
+  const proposals = {
+    staged: proposalStats.staged ?? 0,
+    applied: proposalStats.applied ?? 0,
+    rejected: proposalStats.rejected ?? 0,
+  };
+  const commitments = {
+    tracked: commitmentsRow.tracked ?? 0,
+    fulfilled: commitmentsRow.fulfilled ?? 0,
+  };
+  const meetingNotesCreated = meetingNotesRow.count ?? 0;
+  const recoveredFailures = Array.from(recoveryMap.values());
+  const meaningfulActivity =
+    meaningfulWorkflowRuns.length > 0
+    || proposals.staged > 0
+    || proposals.applied > 0
+    || proposals.rejected > 0
+    || meetingNotesCreated > 0
+    || commitments.tracked > 0
+    || commitments.fulfilled > 0
+    || recoveredFailures.length > 0;
+
+  return {
+    workflowRuns: mappedWorkflowRuns,
+    meaningfulWorkflowRuns,
+    proposals,
+    meetingNotesCreated,
+    commitments,
+    recoveredFailures,
+    meaningfulActivity,
+  };
 }
 
 export function createAutomationProposal(proposal: {

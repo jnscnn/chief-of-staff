@@ -13,6 +13,7 @@ import {
 } from "../store/db.js";
 import { chiefOfStaffProfile } from "../config.js";
 import { isWorkIqHealthy } from "../copilot/workiq.js";
+import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
 import { markOverdueCommitments } from "../store/stakeholder-memory.js";
 
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt"> & { runId?: number }) => void | Promise<void>;
@@ -36,21 +37,21 @@ export const AUTOPILOT_MODES: readonly AutopilotModeDefinition[] = [
     slug: "monitor",
     label: "Monitor",
     description: "Keep the core executive pulse running without adding heavier autonomous drafting loops.",
-    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync"],
+    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "daily-summary"],
     autoRoutingEnabled: false,
   },
   {
     slug: "delegate",
     label: "Delegate",
     description: "Keep Max watching the core operating loops and let it proactively draft follow-through work.",
-    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "follow-through-loop"],
+    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "daily-summary", "follow-through-loop"],
     autoRoutingEnabled: true,
   },
   {
     slug: "fully-agentic",
     label: "Fully agentic",
     description: "Run the full chief-of-staff cadence: pulse, inbox, task sync, follow-through, and meeting prep.",
-    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "follow-through-loop", "meeting-prep-scan"],
+    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "daily-summary", "follow-through-loop", "meeting-prep-scan"],
     autoRoutingEnabled: true,
   },
 ] as const;
@@ -98,17 +99,63 @@ function formatWorkflowSlugList(workflowSlugs: string[]): string {
   return `[${workflowSlugs.map((slug) => `\`${slug}\``).join(", ")}]`;
 }
 
+function isSameLocalDay(left: Date, right: Date): boolean {
+  return left.getFullYear() === right.getFullYear()
+    && left.getMonth() === right.getMonth()
+    && left.getDate() === right.getDate();
+}
+
+function countTodaysMeetings(now: Date, events: CalendarEvent[] | null): number {
+  if (!events || events.length === 0) {
+    return 0;
+  }
+
+  return events.reduce((count, event) => {
+    if (!event.start) {
+      return count;
+    }
+    const start = new Date(event.start);
+    return Number.isNaN(start.getTime()) || !isSameLocalDay(start, now) ? count : count + 1;
+  }, 0);
+}
+
+export function getDayShape(now = new Date(), events: CalendarEvent[] | null = getCachedCalendarEvents()): "heavy" | "normal" | "light" {
+  const meetingCount = countTodaysMeetings(now, events);
+  if (meetingCount >= 4) {
+    return "heavy";
+  }
+  if (meetingCount <= 1) {
+    return "light";
+  }
+  return "normal";
+}
+
 export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): string {
   markOverdueCommitments();
+  const dayShape = getDayShape();
   const lines = [
     "Run the morning briefing using the `briefings` skill.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
     "Start with Graph cache for speed: call `get_calendar_events` with days_ahead=1 to load today's meetings, attendees, and Teams links, then call `get_recent_mail` to load cached overnight mail and threads needing response. Only if Graph cache is empty should you fall back to WorkIQ / M365 context if available.",
     "Use Todoist for task hygiene, QMD for prep notes, and OneDrive / SharePoint context when available. Prefer cached and local reads so the briefing finishes within 60 seconds.",
     "Summarize what moved overnight, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
-    "Structure the final briefing with exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Risk flags`, and `Health`. Do not add other top-level headings.",
+    "When there is actionable content, structure the final briefing with exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Risk flags`, and `Health`. Do not add other top-level headings.",
+    "Adapt your output length and focus to the day's shape. Skip empty sections entirely — never show 'Nothing to report'. If nothing is actionable, say so in one line.",
     TELEGRAM_SUMMARY_STYLE_GUIDANCE,
   ];
+  if (dayShape === "heavy") {
+    lines.push(
+      "Today's calendar is heavy (4+ meetings). Lead with meeting prep and timeline risk, explicitly flag back-to-backs or missing buffer, and keep the task/follow-up coverage short unless it is urgent for today.",
+    );
+  } else if (dayShape === "light") {
+    lines.push(
+      "Today's calendar is light (0-1 meetings). Lead with tasks, follow-ups, and focus opportunities. Call out the best deep-work windows and keep meeting coverage brief unless a meeting clearly needs prep.",
+    );
+  } else {
+    lines.push(
+      "Today's calendar is balanced (2-3 meetings). Keep a balanced split between meeting prep, inbox movement, and the highest-value tasks/follow-ups.",
+    );
+  }
   appendSharedWorkflowDedupLines(lines, {
     userInitiated: opts?.userInitiated,
     workflowSlug: "morning-brief",
@@ -368,6 +415,20 @@ export function buildMeetingNoteSyncPrompt(): string {
   ].join(" ");
 }
 
+export function buildDailySummaryPrompt(): string {
+  return [
+    "Run the daily summary using the `briefings` skill.",
+    "Call `get_daily_summary_snapshot` first. It returns today's local-time workflow activity, proposal counts, meeting-note writes, commitment activity, and any recovered failures from SQLite-backed cache/state.",
+    "Your job is to send a concise end-of-day Telegram summary of what Max actually did today.",
+    "Lead with concrete output and outcomes, not process narration.",
+    "Mention workflow runs only when they help explain user-visible work. Prefer concrete lines such as task sync, meeting notes, proposals staged/applied/rejected, commitments tracked/fulfilled, and recoveries.",
+    "Include recovered failures when present, with the latest local-time recovery moment if you can infer it from the snapshot, for example: 'Recovered from 1 sync failure at 11:23.'",
+    "Return 3-8 short lines total. Mention only non-zero categories. Do not include headings, JSON, debug chatter, or empty buckets.",
+    "Never send a 'nothing happened' message. If `meaningfulActivity` is false, return exactly: No daily summary to send.",
+    TELEGRAM_SUMMARY_STYLE_GUIDANCE,
+  ].join(" ");
+}
+
 export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
   return [
     {
@@ -405,6 +466,15 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       scheduleKind: "daily",
       hour: 15,
       minute: 30,
+      enabled: true,
+    },
+    {
+      slug: "daily-summary",
+      description: "Send an end-of-day summary of what Max accomplished and recovered today.",
+      prompt: buildDailySummaryPrompt(),
+      scheduleKind: "daily",
+      hour: 17,
+      minute: 0,
       enabled: true,
     },
     {

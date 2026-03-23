@@ -12,6 +12,7 @@ import {
   createAutomationProposal,
   decideAutomationProposal,
   findOpenAutomationProposalByDedupKey,
+  getDailySummarySnapshot,
   getAutomationProposal,
   getDb,
   getWorkflowHealthScorecard,
@@ -2579,6 +2580,14 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
             `${row.failedRuns > 0 ? ` | ${row.failedRuns} failed` : ""}`,
         );
         return `Workflow health (24h):\n${lines.join("\n")}`;
+      },
+    }),    defineTool("get_daily_summary_snapshot", {
+      description:
+        "Return today's local-time activity snapshot for the daily summary workflow: " +
+        "workflow runs, proposal activity, meeting notes, commitments, and recovered failures.",
+      parameters: z.object({}),
+      handler: async () => {
+        return JSON.stringify(getDailySummarySnapshot(), null, 2);
       },
     }),    defineTool("upsert_account", {
       description:

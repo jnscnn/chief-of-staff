@@ -14,7 +14,7 @@ import {
   summarizeWorkflowRunText,
   type WorkflowRunListFilters,
 } from "../workflow-runs/observability.js";
-import { toTelegramHtml, toTelegramText } from "./formatter.js";
+import { toHumanizedTelegramContent } from "../humanize.js";
 import type { TelegramInlineScreen } from "./proposal-surface.js";
 
 const RUN_PAGE_SIZE = 5;
@@ -59,9 +59,10 @@ interface RunListPage extends RunNavigation {
 }
 
 function buildScreen(text: string, replyMarkup: InlineKeyboard): TelegramInlineScreen {
+  const content = toHumanizedTelegramContent(text, { variant: "message" });
   return {
-    formatted: toTelegramHtml(text),
-    fallback: toTelegramText(text),
+    formatted: content.formatted,
+    fallback: content.fallback,
     replyMarkup,
   };
 }

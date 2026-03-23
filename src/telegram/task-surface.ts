@@ -4,7 +4,7 @@ import {
   type EntityCatalogRecord,
 } from "../store/db.js";
 import { getEntityTimeline, type EntityTimelineEntry } from "../store/entities.js";
-import { toTelegramHtml, toTelegramText } from "./formatter.js";
+import { toHumanizedTelegramContent } from "../humanize.js";
 import type { TelegramInlineScreen } from "./proposal-surface.js";
 
 const TASK_PAGE_SIZE = 5;
@@ -81,9 +81,10 @@ const ENTITY_TYPE_ICONS: Record<EntityTimelineEntry["entityType"], string> = {
 };
 
 function buildScreen(text: string, replyMarkup: InlineKeyboard): TelegramInlineScreen {
+  const content = toHumanizedTelegramContent(text, { variant: "message" });
   return {
-    formatted: toTelegramHtml(text),
-    fallback: toTelegramText(text),
+    formatted: content.formatted,
+    fallback: content.fallback,
     replyMarkup,
   };
 }

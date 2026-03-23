@@ -7,7 +7,7 @@ import {
   type DecisionStatus,
   type StakeholderDecisionRecord,
 } from "../store/stakeholder-memory.js";
-import { toTelegramHtml, toTelegramText } from "./formatter.js";
+import { toHumanizedTelegramContent } from "../humanize.js";
 import type { TelegramInlineScreen } from "./proposal-surface.js";
 
 const PAGE_SIZE = 5;
@@ -54,9 +54,10 @@ const COMMITMENT_FILTER_LABELS: Record<CommitmentListFilter, string> = {
 };
 
 function buildScreen(text: string, replyMarkup: InlineKeyboard): TelegramInlineScreen {
+  const content = toHumanizedTelegramContent(text, { variant: "message" });
   return {
-    formatted: toTelegramHtml(text),
-    fallback: toTelegramText(text),
+    formatted: content.formatted,
+    fallback: content.fallback,
     replyMarkup,
   };
 }

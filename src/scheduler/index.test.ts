@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   AUTOPILOT_MODES,
+  buildDailySummaryPrompt,
   buildFollowThroughLoopPrompt,
   buildInboxDeltaPrompt,
   buildDefaultWorkflows,
@@ -9,6 +10,7 @@ import {
   buildMorningBriefPrompt,
   buildTaskSyncPrompt,
   computeNextRun,
+  getDayShape,
   resolveAutopilotMode,
 } from "./index.js";
 
@@ -122,6 +124,39 @@ test("morning brief prompt prioritizes Graph cache and fixed section order", () 
   assert.match(prompt, /meetings with no prep, back-to-back meetings with no buffer, and unanswered email from key contacts older than 24 hours/i);
 });
 
+test("day shape detection classifies heavy, normal, and light meeting loads", () => {
+  const now = new Date("2026-07-24T08:00:00");
+  const makeEvent = (hour: number) => ({
+    id: `evt-${hour}`,
+    subject: `Meeting ${hour}`,
+    start: `2026-07-24T${String(hour).padStart(2, "0")}:00:00`,
+    end: `2026-07-24T${String(hour + 1).padStart(2, "0")}:00:00`,
+    attendees: [],
+    teamsLink: null,
+    location: null,
+    bodyPreview: null,
+  });
+
+  assert.equal(getDayShape(now, [makeEvent(9), makeEvent(11), makeEvent(13), makeEvent(15)]), "heavy");
+  assert.equal(getDayShape(now, [makeEvent(9), makeEvent(13)]), "normal");
+  assert.equal(getDayShape(now, [makeEvent(10)]), "light");
+  assert.equal(getDayShape(now, null), "light");
+});
+
+test("morning brief prompt includes adaptive day-shape guidance and empty-section guardrails", () => {
+  const prompt = buildMorningBriefPrompt();
+  assert.match(prompt, /Adapt your output length and focus to the day's shape/i);
+  assert.match(prompt, /Skip empty sections entirely/i);
+  assert.match(prompt, /Today's calendar is (heavy|light|balanced)/i);
+});
+
+test("daily summary prompt uses the snapshot tool and suppresses no-op summaries", () => {
+  const prompt = buildDailySummaryPrompt();
+  assert.match(prompt, /call `get_daily_summary_snapshot` first/i);
+  assert.match(prompt, /Return 3-8 short lines total/i);
+  assert.match(prompt, /return exactly: No daily summary to send\./i);
+});
+
 test("follow-through loop prompt packages work into the four operating lanes", () => {
   const prompt = buildFollowThroughLoopPrompt();
   assert.match(prompt, /`chief-of-staff`, `followup-ops`, and `asset-generation` skills/i);
@@ -177,6 +212,7 @@ test("default workflow seeds match the core cadence plus optional follow-through
   const workflows = buildDefaultWorkflows();
   const inboxDelta = workflows.find((workflow) => workflow.slug === "inbox-delta");
   const taskSync = workflows.find((workflow) => workflow.slug === "task-sync");
+  const dailySummary = workflows.find((workflow) => workflow.slug === "daily-summary");
   const followThrough = workflows.find((workflow) => workflow.slug === "follow-through-loop");
   const meetingPrep = workflows.find((workflow) => workflow.slug === "meeting-prep-scan");
 
@@ -207,6 +243,20 @@ test("default workflow seeds match the core cadence plus optional follow-through
       scheduleKind: "daily",
       hour: 15,
       minute: 30,
+      enabled: true,
+    },
+  );
+  assert.deepEqual(
+    dailySummary && {
+      scheduleKind: dailySummary.scheduleKind,
+      hour: dailySummary.hour,
+      minute: dailySummary.minute,
+      enabled: dailySummary.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 17,
+      minute: 0,
       enabled: true,
     },
   );
@@ -281,6 +331,7 @@ test("autopilot mode resolver distinguishes exact presets from custom tuning", (
         { slug: "morning-brief", enabled: true },
         { slug: "inbox-delta", enabled: true },
         { slug: "task-sync", enabled: true },
+        { slug: "daily-summary", enabled: true },
         { slug: "follow-through-loop", enabled: true },
         { slug: "meeting-prep-scan", enabled: false },
       ],
@@ -295,6 +346,7 @@ test("autopilot mode resolver distinguishes exact presets from custom tuning", (
         { slug: "morning-brief", enabled: true },
         { slug: "inbox-delta", enabled: true },
         { slug: "task-sync", enabled: true },
+        { slug: "daily-summary", enabled: false },
         { slug: "follow-through-loop", enabled: false },
         { slug: "meeting-prep-scan", enabled: false },
       ],
