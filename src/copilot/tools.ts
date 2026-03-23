@@ -42,6 +42,9 @@ import { selectMaxSessionMcpServers } from "./mcp-config.js";
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
+import { getCachedCalendarEvents, getCachedMailMessages } from "../graph/index.js";
+import { runAllRiskDetectors } from "../risk/detector.js";
+import { ensureDailySnapshotTable, captureDailySnapshot, computeOvernightDelta } from "../risk/daily-snapshot.js";
 import {
   FOLLOWUP_EMAIL_EXECUTION_SHAPES,
   FOLLOWUP_EMAIL_REVIEW_MODES,
@@ -2644,6 +2647,116 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       handler: async (args) => {
         const result = await toolResolveProjectFolder(args.project_id);
         return JSON.stringify(result);
+      },
+    }),
+
+    // ── Graph data tools (M2: Daily Rhythm) ──
+
+    defineTool("get_calendar_events", {
+      description:
+        "Return today's and upcoming calendar events from the Graph API cache. " +
+        "Includes meeting title, attendees, start/end times, Teams link, and location. " +
+        "Cache is refreshed every 20 minutes. Use in morning briefings and meeting prep.",
+      parameters: z.object({
+        days_ahead: z.number().int().optional().default(1).describe("How many days ahead to include (default: 1 = today only)"),
+      }),
+      handler: async (args) => {
+        const events = getCachedCalendarEvents();
+        if (!events || events.length === 0) return "No calendar events in cache. Graph API may not be configured.";
+        const now = new Date();
+        const cutoff = new Date(now);
+        cutoff.setDate(cutoff.getDate() + (args.days_ahead ?? 1));
+        cutoff.setHours(23, 59, 59, 999);
+        const filtered = events.filter((e) => {
+          const start = new Date(e.start);
+          return start >= new Date(now.getFullYear(), now.getMonth(), now.getDate()) && start <= cutoff;
+        });
+        if (filtered.length === 0) return `No events in the next ${args.days_ahead ?? 1} day(s).`;
+        const lines = filtered.map((e) => {
+          const start = new Date(e.start);
+          const end = new Date(e.end);
+          const time = `${start.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}–${end.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+          const attendeeList = e.attendees.map((a) => a.name || a.email).join(", ");
+          let line = `• ${time} ${e.subject}`;
+          if (attendeeList) line += ` | attendees: ${attendeeList}`;
+          if (e.teamsLink) line += ` | Teams: ${e.teamsLink}`;
+          if (e.location) line += ` | location: ${e.location}`;
+          return line;
+        });
+        return `${filtered.length} event(s):\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("get_recent_mail", {
+      description:
+        "Return recent unread and flagged email messages from the Graph API cache. " +
+        "Includes sender, subject, importance, read status, and preview. " +
+        "Cache is refreshed every 20 minutes. Use in morning briefings and inbox triage.",
+      parameters: z.object({
+        unread_only: z.boolean().optional().default(false).describe("If true, filter to unread messages only"),
+        importance: z.enum(["high", "normal", "low"]).optional().describe("Filter by importance level"),
+      }),
+      handler: async (args) => {
+        const messages = getCachedMailMessages();
+        if (!messages || messages.length === 0) return "No mail messages in cache. Graph API may not be configured.";
+        let filtered = messages;
+        if (args.unread_only) filtered = filtered.filter((m) => !m.isRead);
+        if (args.importance) filtered = filtered.filter((m) => m.importance === args.importance);
+        if (filtered.length === 0) return "No messages match the filter.";
+        const lines = filtered.map((m) => {
+          const age = formatAge(new Date(m.receivedAt));
+          let line = `• ${m.from.name || m.from.email}: ${m.subject}`;
+          if (m.importance !== "normal") line += ` [${m.importance}]`;
+          if (!m.isRead) line += " 📩";
+          line += ` (${age})`;
+          if (m.bodyPreview) line += `\n  ${m.bodyPreview.slice(0, 120)}`;
+          return line;
+        });
+        return `${filtered.length} message(s):\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("get_risk_flags", {
+      description:
+        "Detect schedule and communication risks from today's calendar and mail. " +
+        "Returns risk flags: back-to-back meetings, unanswered high-priority email, " +
+        "upcoming external meetings with no agenda. Use in morning briefings.",
+      parameters: z.object({}),
+      handler: async () => {
+        const events = getCachedCalendarEvents();
+        const messages = getCachedMailMessages();
+        const flags = runAllRiskDetectors(events, messages);
+        if (flags.length === 0) return "No risk flags detected.";
+        const lines = flags.map((f) => {
+          const icon = f.severity === "high" ? "🔴" : f.severity === "medium" ? "🟡" : "⚪";
+          return `${icon} [${f.type}] ${f.summary}`;
+        });
+        return `${flags.length} risk flag(s):\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("get_overnight_delta", {
+      description:
+        "Show what changed overnight: new/removed calendar events, new mail, high-importance email changes. " +
+        "Captures today's snapshot if not yet taken. Use in morning briefings for the 'what moved' section.",
+      parameters: z.object({}),
+      handler: async () => {
+        ensureDailySnapshotTable();
+        const today = new Date().toISOString().slice(0, 10);
+        const events = getCachedCalendarEvents();
+        const messages = getCachedMailMessages();
+        captureDailySnapshot(today, events, messages);
+        const delta = computeOvernightDelta(today);
+        if (!delta.hasPreviousSnapshot) {
+          return `First snapshot captured for ${today}. No previous day to compare — delta will be available tomorrow.`;
+        }
+        const parts: string[] = [];
+        if (delta.addedEventSubjects.length > 0) parts.push(`📅 +${delta.newEvents} new event(s): ${delta.addedEventSubjects.join(", ")}`);
+        if (delta.removedEventSubjects.length > 0) parts.push(`📅 -${delta.removedEvents} removed: ${delta.removedEventSubjects.join(", ")}`);
+        if (delta.newMail > 0) parts.push(`📧 +${delta.newMail} new unread message(s)`);
+        if (delta.highImportanceDelta > 0) parts.push(`⚠️ +${delta.highImportanceDelta} high-importance email(s)`);
+        if (parts.length === 0) return "No material changes overnight — steady state.";
+        return `What moved overnight:\n${parts.join("\n")}`;
       },
     }),
   ];

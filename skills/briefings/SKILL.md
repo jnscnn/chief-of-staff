@@ -1,6 +1,6 @@
 ---
 name: briefings
-description: Build daily and weekly briefings across Todoist, WorkIQ, QMD, and inbox signals for Jonas's Microsoft work.
+description: Build daily and weekly briefings across Todoist, Graph API, QMD, and inbox signals for Jonas's Microsoft work.
 ---
 
 # Briefings
@@ -19,12 +19,11 @@ Use this skill when Jonas asks for:
    - overdue
    - due today
    - due this week
-2. Scan WorkIQ for:
-   - unresponded or waiting emails
-   - today's and tomorrow's meetings
-   - recent file or document context when it affects today's priorities
-3. Check QMD / Obsidian inbox or other staging areas for notes that have gone stale.
-4. Present a compact operational briefing:
+2. Call `get_calendar_events` for today's and tomorrow's meetings.
+3. Call `get_recent_mail` for unread/flagged email.
+4. Fall back to WorkIQ only if Graph cache is empty.
+5. Check QMD / Obsidian inbox or other staging areas for notes that have gone stale.
+6. Present a compact operational briefing:
    - urgent items
    - meetings needing preparation
    - blocked or overdue follow-ups

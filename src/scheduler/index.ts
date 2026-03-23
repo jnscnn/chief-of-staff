@@ -100,7 +100,7 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   const lines = [
     "Run the morning briefing using the `briefings` skill.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
-    "Use WorkIQ / M365 for email, calendar, and document context if available.",
+    "Call `get_calendar_events` to load today's meetings. Call `get_recent_mail` to load unread/flagged email. If Graph cache is empty, fall back to WorkIQ / M365 context if available.",
     "Use Todoist for task hygiene, QMD for notes, and OneDrive / SharePoint context when available.",
     "Summarize urgent items, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
     TELEGRAM_SUMMARY_STYLE_GUIDANCE,
@@ -129,6 +129,20 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     "Call `get_accounts` with status=active to load active accounts." +
     " Use this account list as context when discussing today's meetings and emails — where relevant, note which named account a meeting or email relates to (e.g. 'this meeting is with your Contoso account')." +
     " Do not list raw account rows in the briefing unless an account is directly referenced by a meeting or email.",
+  );
+  lines.push(
+    "Call `get_calendar_events` with days_ahead=1 first, then structure the briefing around today's timeline." +
+    " For each meeting, note prep status, attendee context (cross-reference with `get_accounts` and `get_contacts`), and Teams link.",
+  );
+  lines.push(
+    "Call `get_risk_flags` to detect schedule and communication risks." +
+    " Include any high/medium risk flags in a '⚠️ Risk flags' section." +
+    " If no flags, skip the section.",
+  );
+  lines.push(
+    "Call `get_overnight_delta` for the 'What moved overnight' section." +
+    " Show new/removed meetings and new mail." +
+    " If it's the first snapshot (no previous day), skip the section.",
   );
   lines.push("Keep any side effects behind the current permission policy.");
   return lines.join(" ");

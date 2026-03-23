@@ -113,7 +113,9 @@ export async function resolveMeetingNoteFolder(
   projectId: string | null,
   areaName: string | null,
 ): Promise<{ folderPath: string; source: "project" | "area" | "inbox"; label: string }> {
-  const vaultRoot = getVaultRoot();
+  let vaultRoot: string;
+  try { vaultRoot = getVaultRoot(); }
+  catch { return { folderPath: "", source: "inbox", label: "00 Inbox" }; }
 
   if (projectId) {
     const registry = await loadProjectRegistry();

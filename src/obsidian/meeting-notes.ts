@@ -50,6 +50,10 @@ export async function createOrUpdateMeetingNote(
     .get(input.event.id) as { path: string } | undefined;
 
   const resolved = await resolveMeetingNoteFolder(input.projectId, input.areaName);
+
+  if (!resolved.folderPath) {
+    return { status: "failed", path: "", error: "Obsidian vault not configured (OBSIDIAN_VAULT_PATH missing)" };
+  }
   const filename = formatMeetingNoteFilename(input.event.startAt, input.event.title);
   const absolutePath = existing?.path ?? join(resolved.folderPath, filename);
 

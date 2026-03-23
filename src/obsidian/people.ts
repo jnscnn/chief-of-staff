@@ -48,11 +48,16 @@ function parsePersonFrontmatter(content: string): PersonFrontmatter | null {
 function rewriteFrontmatterField(content: string, key: string, value: string): string {
   const fmMatch = content.match(/^(---\n[\s\S]*?\n---)/);
   if (!fmMatch) return content;
-  const updated = fmMatch[1].replace(
-    new RegExp(`(^${key}:\\s*)(.+)$`, "m"),
-    `$1${value}`,
-  );
-  return content.replace(fmMatch[1], updated);
+  const existing = fmMatch[1];
+  const fieldRe = new RegExp(`(^${key}:\\s*)(.+)$`, "m");
+  let updated: string;
+  if (fieldRe.test(existing)) {
+    updated = existing.replace(fieldRe, `$1${value}`);
+  } else {
+    // Field doesn't exist yet — insert before closing ---
+    updated = existing.replace(/\n---$/, `\n${key}: ${value}\n---`);
+  }
+  return content.replace(existing, updated);
 }
 
 export async function rebuildPersonIndex(opts?: { forceRefresh?: boolean }): Promise<void> {

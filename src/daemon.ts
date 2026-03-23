@@ -10,6 +10,7 @@ import { startChiefOfStaffScheduler, stopChiefOfStaffScheduler } from "./schedul
 import { recoverStuckApprovedProposalExecutions } from "./automation/execution.js";
 import { API_TOKEN_PATH } from "./paths.js";
 import { initGraph, startGraphRefreshLoop, stopGraphRefreshLoop, runGraphRefresh } from "./graph/index.js";
+import { ensureDailySnapshotTable } from "./risk/daily-snapshot.js";
 import { initObsidian } from "./obsidian/index.js";
 
 const STUCK_PROPOSAL_RECOVERY_INTERVAL_MS = 5 * 60_000;
@@ -96,6 +97,7 @@ async function main(): Promise<void> {
   getDb();
   console.log("[max] Database initialized");
   initGraph();
+  ensureDailySnapshotTable();
   await initObsidian();
 
   // Start Copilot SDK client

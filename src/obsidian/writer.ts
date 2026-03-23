@@ -54,6 +54,16 @@ export async function safeWriteNote(
   content: string,
   opts?: WriteOptions,
 ): Promise<WriteResult> {
+  // Guard: path must stay inside vault root when configured
+  const vaultRoot = process.env.OBSIDIAN_VAULT_PATH;
+  if (vaultRoot) {
+    const resolved = absolutePath.replace(/\\/g, "/");
+    const root = vaultRoot.replace(/\\/g, "/");
+    if (!resolved.startsWith(root)) {
+      return { status: "failed", path: absolutePath, error: `Path traversal rejected: ${absolutePath} is outside vault root` };
+    }
+  }
+
   const db = getDb();
   const newFingerprint = sha256(content);
 
