@@ -90,3 +90,18 @@ The orchestrator delegates coding/research to workers — it doesn't need refere
 - **command-palette.ts:** Replaced `tasks` palette with `[📋 Today → task:list:today:0, ⏰ Overdue → task:list:overdue:0, 📝 Proposals → proposal:list:pending:0]`.
 
 **Files touched:** `src/telegram/task-surface.ts` (new), `src/telegram/bot.ts`, `src/telegram/command-palette.ts`.
+
+### Telegram Batches 4 & 5 — /next Command and Richer Proposals (2026-07-23)
+
+**Batch 4 — Quick-Action Stack (`/next` command):**
+- **New file:** `src/telegram/next-surface.ts` — `buildNextScreen()` aggregates pending proposals (`listAutomationProposals("pending", 3)`), top task (from entity catalog, same source as task-surface), and next meeting (from `getCachedCalendarEvents()`).
+- Compact card format using `formatCompactCard()`. Max 5 items, 3200 char limit. Graceful degradation: if calendar cache is empty, shows proposals + tasks only. If nothing actionable, shows "✅ All clear" message.
+- Inline action buttons: ✅/🚫 for proposals (reuses `proposal:approve:/reject:` callbacks), ✅ Done/⏰ Tomorrow for tasks (reuses `task:done:/snooze:` callbacks), 📝 Prep for meetings (triggers `meeting-prep-scan` via existing trigger mechanism).
+- **bot.ts:** `/next` command registered, `cmd:next` callback handling added (edit-or-reply pattern). Added `meeting-prep-scan` and `prep` to `TRIGGER_SLUG_TO_COMMAND`. `/help` text updated with `/next`.
+- **command-palette.ts:** `⚡ Next` button added to `briefing`, `tasks`, and `status` palettes.
+
+**Batch 5 — Richer Proposal Context:**
+- **proposal-surface.ts (5a):** Entity block now shows type icons (`📧 email`, `📋 task`, `📅 meeting`, `📝 note`, `📄 document`) with quoted title preview instead of bare `entityType — label`. Format: `• source: 📧 email: "Re: Azure Private Link question"`.
+- **proposal-surface.ts (5b):** Detail keyboard adds `📊 Runs` button when `proposal.sourceWorkflow` is set, linking to `run:list:recent:0`.
+
+**Files touched:** `src/telegram/next-surface.ts` (new), `src/telegram/bot.ts`, `src/telegram/command-palette.ts`, `src/telegram/proposal-surface.ts`.

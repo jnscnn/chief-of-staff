@@ -300,6 +300,36 @@
 
 ---
 
+---
+
+### 2026-03-23: Tank Batches 4 & 5 Implementation
+
+**By:** Tank (Automation Engineer)
+**Date:** 2026-03-23
+**Status:** Implemented (build passing — pre-existing test errors in workflow-surface.test.ts unrelated)
+
+**What:**
+
+#### Batch 4: `/next` Quick-Action Stack
+
+New `/next` command and `next-surface.ts` aggregation surface. Single compact card showing top pending proposals, highest-priority task, and next calendar meeting — each with inline action buttons.
+
+**Key decisions:**
+- Calendar data comes from `getCachedCalendarEvents()` (sync read from SQLite cache), not async Graph fetch. This means `/next` is instant but depends on the `graph-refresh` scheduler filling the cache.
+- Max 5 items to keep the card scannable on mobile.
+- Meeting prep button triggers `meeting-prep-scan` via the existing `trigger:` callback mechanism — added slug mapping in `TRIGGER_SLUG_TO_COMMAND`.
+- "All clear" message when no actionable items exist.
+
+#### Batch 5: Richer Proposal Entity Previews
+
+Entity block in proposal detail now shows type-specific icons and quoted title previews. Detail keyboard adds a "📊 Runs" button when `sourceWorkflow` is set.
+
+**Key decisions:**
+- Entity icon map is hardcoded for the 5 known `EntityCatalogType` values. Falls back to 🔗.
+- Runs button links to `run:list:recent:0` (generic recent runs list) rather than filtering by specific workflow slug — keeps callback format simple and reuses existing routing.
+
+---
+
 ## Governance
 
 - All meaningful changes require team consensus

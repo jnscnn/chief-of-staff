@@ -1,12 +1,12 @@
 ---
-updated_at: 2026-03-23T19:10:00.000Z
-focus_area: Telegram operator console expansion
+updated_at: 2026-03-23T19:50:00.000Z
+focus_area: Decision tracking + stakeholder memory
 active_issues:
-  - Telegram operator console identified 7 gaps blocking full closed-loop self-service operator experience
-  - Task-sync closed-loop Phases 1-4 complete and fully operational
-  - Next roadmap: expand-telegram-operator-loop (product definition by Trinity, then implementation)
+  - expand-telegram-operator-loop complete (5 batches shipped, all tests passing)
+  - Daemon restarted with Batches 4 & 5 code deployed
+  - Next roadmap: explicit-decision-tracking (wire existing infrastructure), stakeholder-memory-and-briefing-packets
 ---
 
 # What We're Focused On
 
-Task-sync closed-loop is complete (Phases 1-4 done). Pushing next: `expand-telegram-operator-loop` product definition and implementation. Parallel lanes: Tank Phase 5 awaits Graph module signal; Trinity defines Telegram operator console; Neo continues entity-linking refinements.
+`expand-telegram-operator-loop` initiative complete — all 5 batches shipped, daemon live with new code. Pivoting to final roadmap items: **explicit-decision-tracking** (operationalize existing DB/API/tools infrastructure) and **stakeholder-memory-and-briefing-packets** (build role-based briefing aggregation).
