@@ -89,3 +89,19 @@ M2 is partially implemented, but the foundations are fragile because they rest o
 ### Summary Verdict
 
 The system has a strong operational spine (scheduler, proposal queue, Telegram, Todoist, SQLite, permission policy) but the entire OS layer roadmap is blocked at M1. Without native Graph auth + data pipelines, M2 is fragile (WorkIQ-dependent), M3 is partially wired but cannot complete (no Graph draft write, no event push), and M4 is scaffolded but not triggered. The gap between the roadmap's intent and the current codebase is roughly M1 (0%) + M2 (50%) + M3 (30%) + M4 (20%).
+
+---
+
+## Session: 2026-03-23 — Task-Sync Closed-Loop Planning
+
+**Agents:** Explore, Neo, Switch  
+**Outcome:** Closed-loop task-sync architecture locked. 5 gaps identified and addressed. Test suite complete (17 tests, all pass). Implementation phase ready.
+
+**Key decisions written:**
+- `neo-task-sync-closed-loop.md` → decisions.md (active)
+
+**Responsibilities Ralph retains:**
+- Ongoing backlog reconciliation (queue status vs. session history)
+- Monitoring execution reliability post-reliability review
+
+**Parallel work:** Neo owns shared entity-linking model and backlog sequencing. Tank owns reliability implementation lane. Trinity owns product/operator sequencing (task-sync and Telegram operator).

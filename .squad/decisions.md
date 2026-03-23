@@ -71,6 +71,107 @@
 
 ---
 
+### 2026-03-23: Task-sync closed-loop architecture
+
+**By:** Neo  
+**Date:** 2026-03-23  
+**Status:** Implementation ready (tests passing)  
+**What:** Five structural gaps in the task-sync closed-loop cycle are addressed: (1) Pickup auto-batching — `batchStagePickupProposals()` deterministically creates proposals from high/medium confidence scanner output. (2) Completion feedback auto-approval — managed tasks auto-approve "complete" and "update description" proposals instead of pending forever. (3) Entity relationship recording — after execution, `created-from-proposal` relationships are written to the entity catalog. (4) Enrichment tracking — tasks store `enrichedAt` and `enrichmentVersion` in metadata to prevent re-enrichment churn. (5) Email draft entity linking — draft creation records the draft entity and links back to source task; sent detection closes the loop.  
+**Autonomy:** All changes are autonomous tier (internal state: Todoist metadata, entity catalog, proposal queue). Email draft creation remains gated.  
+**Why:** Closes the loop from task detection → proposal → execution → completion without manual intervention or pending forever.
+
+---
+
+### 2026-03-23: Backlog sequencing and parallel lanes
+
+**By:** Neo (Neo)  
+**Date:** 2026-03-23  
+**What:** Sequence backlog in parallel lanes instead of FIFO: (1) Finish `review-reliability-risks` first as trust gate. (2) Start reliability implementation lane with `add-execution-retries-and-traces` (Tank). (3) Start shared graph lane with `add-entity-linking-and-autolink` (Neo). (4) Parallel product definition for `expand-telegram-operator-loop` (Trinity), hold implementation until executor and task-sync settle. (5) Run `build-structured-todoist-executor` before `evolve-task-sync-closed-loop`. (6) Place `add-note-document-tools` after entity-linking shape is defined.  
+**Why:** Ownership clarity, parallelization where independent, sequencing where dependent.
+
+---
+
+### 2026-03-23: Reconciled backlog — queue status
+
+**By:** Ralph (Work Monitor)  
+**Date:** 2026-03-23  
+**What:** Stale backlog in `status.md` reconciled against session history and current codebase. Official done set: `review-reliability-risks`, `add-execution-retries-and-traces`, `build-structured-todoist-executor`, `add-note-document-tools`, `add-entity-linking-and-autolink`. Next active: `evolve-task-sync-closed-loop`. Next ready behind it: `expand-telegram-operator-loop`. Candidates: `explicit-decision-tracking`, `stakeholder-memory-and-briefing-packets` (stay behind active items).  
+**Why:** Prevents stale narrative from misdirecting priority. Code and tests show actual completion; session history is the source of truth for queue state.
+
+---
+
+### 2026-03-23: Post-reliability next item — Todoist executor
+
+**By:** Ralph (Work Monitor)  
+**Date:** 2026-03-23  
+**What:** With client-reset retries and stuck-approved proposal recovery landed, next READY item after `review-reliability-risks` is `build-structured-todoist-executor`. Highest-value gap after reliability fixes: deterministic execution, enrichment, autonomous pickup.  
+**Watch-outs:** Forced client resets may discard recoverable sends; stuck-proposal recovery false-positives on long executions (120-minute threshold and operator messaging stay calibrated).
+
+---
+
+### 2026-03-23: Reliability-first queue sequencing
+
+**By:** Ralph (Work Monitor)  
+**Date:** 2026-03-23  
+**What:** After `review-reliability-risks`, prioritize `add-execution-retries-and-traces` as next ready item. Directly addresses trust gap around brittle background execution, gives failure diagnosis, lowers risk for follow-on Todoist/linking/Telegram work.  
+**Watch-outs:** Tracing fragmented across workflow runs, proposal execution, scheduler triggers, worker/session recovery. No dedicated test script for these flows yet.
+
+---
+
+### 2026-07-22: OS layer roadmap audit — gaps M1–M4
+
+**By:** Ralph (Work Monitor)  
+**Date:** 2026-07-22  
+**Method:** Direct inspection of 38 production files, scheduler prompts, skills, `.env.example`, roadmap spec.  
+**Findings:**  
+- **M1 (Foundation):** 0/7 done. Graph API module, auth, calendar/mail pipelines, token store, `graph-refresh` workflow, `.env` vars all missing.
+- **M2 (Daily Rhythm):** 1/5 done, 4/5 partial. Workstream context done; calendar briefing, email triage, risk flagging, overnight diff all partial (WorkIQ dependent).
+- **M3 (Proactive Push):** 1/5 done, 3/5 partial, 1/5 missing. Inbox triage done; meeting nudges, draft generation, follow-up, Telegram push partial or missing.
+- **M4 (Shared Brain):** 0/5 done, 2/5 partial, 3/5 missing. Meeting notes and follow-up sync partial; person updates, weekly review, vault health all missing.  
+**Top Risks:** M1 is a hard blocker (all M2–M4 partials depend on Graph). Partials create false-progress illusion. Event-driven push (M3) requires new architecture not yet started.  
+**Recommendation:** Strict serialization M1 → M2 → M3 → M4. Safe to parallelize: overnight diff model, risk detector, event-push architecture design, person note updater scaffold, weekly review schedule trigger, vault health checks.
+
+---
+
+### 2026-07-22: Tank — CI validation entrypoint added
+
+**By:** Tank (Automation Engineer)  
+**Date:** 2026-07-22  
+**What:** Added first-class `npm test` and `npm run ci` commands so TypeScript build and `node:test` suite are part of workflow. Added GitHub Actions CI (`npm ci` and `npm run ci` on pushes/PRs). Raised Node engine floor to `>=20`.  
+**Why:** Developer workflow clarity; CI consistency.
+
+---
+
+### 2026-07-22: Tank — Graph API M1 complete
+
+**By:** Tank (Automation Engineer)  
+**Date:** 2026-07-22  
+**Status:** Shipped  
+**What:** M1 Foundation shipped: `src/graph/` native TypeScript modules (auth, calendar, mail, index). OAuth2 PKCE flow, token store in SQLite `graph_tokens`, calendar cache `graph_calendar_cache`, mail cache `graph_mail_cache`. `fetchTodaysEvents()`, `fetchUpcomingMeetings()`, `fetchRecentMail()`, `createDraft()` all working. Infrastructure: scheduler `graph-refresh` workflow (20 min interval), daemon startup integration, `.env` config (`GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID`). Tests for auth, calendar parsing, mail parsing, token round-trip.  
+**Decisions:** Direct scheduler dispatch (non-AI), silent refresh loop (`Promise.allSettled`), 5-min auth timeout, 5-min token expiry buffer.  
+**What M2 needs:** Wire graph tools into orchestrator; integrate into morning briefing workflow.
+
+---
+
+### 2026-07-23: Tank — Work context schema added
+
+**By:** Tank (Automation Engineer)  
+**Date:** 2026-07-23  
+**What:** New SQLite tables in `src/store/db.ts`: `accounts` (customer/partner accounts, priority, status), `contacts` (people linked to accounts, upsert-on-email), `workstreams` (work items, account-linked, health scoring), `push_events` (Telegram dedup log). CRUD and types in new `src/store/work-context.ts`.  
+**Key points:** Import types/CRUD from `../store/work-context.js` (ES module). `upsertWorkstream` is INSERT (no upsert key; id identifies). `hasPushEventFired(rule_slug, entity_id, withinHours)` uses ISO 8601 timestamps. All DDL idempotent.
+
+---
+
+### 2026-03-22: Ralph — Autonomous work loop initiated
+
+**By:** Ralph (Work Monitor)  
+**Date:** 2026-03-22  
+**What:** Started 15-minute autonomous work loop (PID 53524) to build memory system overnight. Uses Max HTTP API (POST /message via SSE) to send one coding task per cycle. Max spawns worker session per task.  
+**State tracking:** `~/.max/memory-work-state.json` (5 todos: schema → tools → briefing/sysmsg → context-refresh); session-state files dir; `autonomous-loop.log`.  
+**Why:** Max already running with all tools available. Sending via HTTP API is lighter than spawning new Copilot processes; avoids auth complexity.
+
+---
+
 ## Governance
 
 - All meaningful changes require team consensus
