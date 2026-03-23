@@ -10,6 +10,14 @@
 
 <!-- Append learnings below -->
 
+📌 Telegram expansion Batch 1+2 test coverage (2026-07-23):
+- **24 new tests** added across `formatter.test.ts` (6 tests) and `workflow-surface.test.ts` (18 tests). All pass.
+- **Batch 1 coverage:** Rerun callback parsing (4 tests: valid, edge cases, invalid runId, missing parts), rerun button presence on completed/failed runs (2 tests), rerun button absence on pending/running runs (2 tests), trigger callback parsing (4 tests: valid slugs, empty slug, extra parts).
+- **Batch 2 coverage:** `formatCompactCard` (6 tests: title+bullets, bullet markers, 1200-char soft cap, empty bullets, oversized bullet truncation, footer). Status card keyboard (4 tests: pending proposals button, zero-pending omission, failed runs button, text content).
+- **Fixed broken test:** Existing `buildStatusCard` test was stale (expected string, got `{text, keyboard}` after Tank's implementation). Updated to use `card.text`.
+- **Pattern note:** Tank already landed all Batch 1+2 implementation: rerun buttons in `workflow-surface.ts`, trigger parsing in `command-palette.ts`, `formatCompactCard` in `formatter.ts`, status card keyboard in `command-palette.ts`. Tests are post-hoc validation, not TDD.
+- **Pre-existing failures:** 2 feedback-proposal tests fail independently (not related to Batch 1/2).
+
 📌 Team update (2026-07-22): OS layer vision locked. Autonomy model (3-tier gating), Graph API via native TS module, Obsidian auto-upkeep as first-class feature, work-only scope. See decisions.md + .squad/decisions/os-layer-roadmap.md + os-layer-architecture.md for full detail.
 
 📌 Task-sync closed-loop test coverage (2026-07-23):

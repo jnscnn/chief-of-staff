@@ -60,3 +60,33 @@ The orchestrator delegates coding/research to workers — it doesn't need refere
 - Dedup key format: `{sourceWorkflow}:{action}:{taskId}`.
 
 **Tool budget note:** This adds 1 new `defineTool()` to the orchestrator. Budget is now ~67 native tools.
+
+### Telegram Batches 1 & 2 — Rerun, Triggers, Compact Cards (2026-07-23)
+
+**Batch 1 — Workflow Rerun & Trigger Buttons:**
+- Added `🔄 Rerun` button to workflow run detail keyboard for `completed` or `failed` runs. Callback format: `run:rerun:<runId>:<filter>:<page>`.
+- Added `run_rerun` kind to `RunCallbackAction` union and parser in `workflow-surface.ts`.
+- In `bot.ts`: `run_rerun` callback creates a new workflow run (`createWorkflowRun` + `startWorkflowRun`), then dispatches via `handleCommandFromCallback` using `TRIGGER_SLUG_TO_COMMAND` mapping.
+- Added `trigger:<slug>` callback prefix. Palette parser (`parseCommandCallbackData`) now handles both `cmd:` and `trigger:` prefixes, returning `{ kind: "trigger", slug }`.
+- Added trigger quick-action buttons (▶️ Briefing, ▶️ Tasks, ▶️ Ops) to the `status` palette in `command-palette.ts`.
+- `TRIGGER_SLUG_TO_COMMAND` maps both short names (`briefing`, `tasks`, `ops`) and scheduler slugs (`morning-brief`, `task-sync`, `follow-through-loop`) to command names.
+
+**Batch 2 — Compact Summary Cards:**
+- Added `formatCompactCard(title, bullets, footer?)` to `formatter.ts`. Builds bold title + bullet list with ~1200 char soft cap.
+- `buildStatusCard` now returns `{ text, keyboard }` instead of plain string. Keyboard includes tappable counts (e.g. "📝 5 pending" → `proposal:list:pending:0`) and trigger buttons.
+- Added `TELEGRAM_COMPACT_STYLE_HINT` constant in `bot.ts`, prepended to all Telegram-dispatched prompts via `buildTelegramCommandPrompt`.
+
+**Files touched:** `src/telegram/workflow-surface.ts`, `src/telegram/bot.ts`, `src/telegram/command-palette.ts`, `src/telegram/formatter.ts`, `src/telegram/workflow-surface.test.ts`.
+
+### Telegram Batch 3 — Task Surface with Inline Actions (2026-07-23)
+
+**What:** Added a dedicated Telegram surface for Todoist tasks, following the exact same architecture as proposal-surface.ts and workflow-surface.ts.
+
+- **New file:** `src/telegram/task-surface.ts` — `TaskCallbackAction` union, `TaskNavigation`, `buildTaskListScreen()`, `buildTaskDetailScreen()`, `parseTaskCallbackData()`. Reads from `listEntityCatalogRecords({ entityType: "task", sourceSystem: "todoist" })`. Filters: `today` (due <= today), `overdue` (due < today), `all` (non-completed). Priority icons (🔴🟠🔵⚪), project name, due date display. Pagination at 5 items.
+- **Detail screen:** Title, priority, due date, project, scope, description (truncated ~500 chars). Buttons: ✅ Done | ⏰ Tomorrow | 🔙 Back.
+- **Callback format:** `task:list:<filter>:<page>`, `task:detail:<taskId>:<filter>:<page>`, `task:done:<taskId>:<filter>:<page>`, `task:snooze:<taskId>:<filter>:<page>`.
+- **Done/Snooze:** Dispatched to orchestrator via `sendToOrchestrator` (MCP-backed Todoist mutation). Autonomous tier — no proposal needed.
+- **bot.ts:** Added `showTaskList`, `showTaskDetail`, `getTomorrowDateString` helpers. Task callback routing between run and proposal blocks.
+- **command-palette.ts:** Replaced `tasks` palette with `[📋 Today → task:list:today:0, ⏰ Overdue → task:list:overdue:0, 📝 Proposals → proposal:list:pending:0]`.
+
+**Files touched:** `src/telegram/task-surface.ts` (new), `src/telegram/bot.ts`, `src/telegram/command-palette.ts`.

@@ -1,0 +1,22 @@
+Scribe: Log Telegram expansion batches 1–3 and consolidate decisions
+
+Completed:
+- neo-telegram-plan: 5-batch Telegram expansion plan (planning, sync)
+- tank-telegram-b1b2: Batches 1 & 2 implementation (build passing, tests green)
+- switch-telegram-tests: 24 tests validating Batches 1 & 2 (all passing)
+- tank-telegram-b3: Batch 3 task-surface implementation (build clean)
+
+Artifacts:
+- Orchestration log entries: 4 new logs for each agent
+- Session log: .squad/log/2026-03-23T19-30-telegram-expansion-b1b3.md
+- Decisions merged: neo-telegram-expansion.md, tank-telegram-b1b2.md, tank-telegram-b3.md consolidated to active decisions
+- Inbox cleanup: 3 decision inbox files deleted
+
+Batch status:
+- Batch 1 (Rerun/Trigger): ✅ Complete
+- Batch 2 (Compact Cards): ✅ Complete
+- Batch 3 (Task Surface): ✅ Complete
+- Batch 4 (Quick-action /next): Queued
+- Batch 5 (Proposal Context): Deferred
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>

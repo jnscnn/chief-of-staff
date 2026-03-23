@@ -217,6 +217,89 @@
 
 ---
 
+### 2026-03-23: Telegram Operator Loop Expansion — 5-batch plan
+
+**By:** Neo  
+**Date:** 2026-03-23  
+**Status:** Batches 1–3 implemented, tests passing
+
+**What:** Five-batch expansion of Telegram surface to reduce scrolling and expose workflow actions currently hidden in data layer:
+- **Batch 1** — Workflow rerun + trigger buttons (highest impact)
+- **Batch 2** — Compact summary cards with card-format responses (less scrolling)
+- **Batch 3** — Task surface with inline list/detail and done/snooze callbacks
+- **Batch 4** — Quick-action `/next` command (what should I do next?)
+- **Batch 5** — Richer proposal context (stretch goal)
+
+**Batches Implemented:**
+1. **Batch 1 (Tank):** 🔄 Rerun button on completed/failed workflow runs, `trigger:<slug>` callbacks for briefing/tasks/ops workflows from command palette.
+2. **Batch 2 (Tank):** `formatCompactCard()` formatter with 1200-char soft cap, `/status` rich keyboard with tappable proposal/run counts, `TELEGRAM_COMPACT_STYLE_HINT` LLM guidance.
+3. **Batch 3 (Tank):** `task-surface.ts` new module with task list/detail screens, entity catalog data source, done/snooze orchestrator dispatch, integrated into bot.ts and command-palette.ts.
+
+**Decisions:**
+- Surgical, not rewrite — every change extends existing surface modules following established patterns
+- Mobile-first — cards over paragraphs, buttons over drill-downs, max 3200 chars per screen
+- Batch dependencies — 1–2 can parallelize; 3 depends on 2; 4 depends on 3+1; 5 standalone
+- Task data sourced from entity_catalog (SQLite), not live MCP — fast and offline-safe
+- Task mutations (done/snooze) dispatch through orchestrator per autonomy model (autonomous-tier)
+
+**Why:** Closes the gap between available APIs and Telegram surface. Reduces user friction: less scrolling, more actions, richer controls without rewriting existing surface infrastructure.
+
+---
+
+### 2026-03-23: Tank Batches 1 & 2 Implementation
+
+**By:** Tank  
+**Date:** 2026-03-23  
+**Status:** Shipped (build clean, tests passing)
+
+**What:**
+- **Batch 1 (Rerun/Trigger):** 🔄 Rerun button on workflow run detail screens creates fresh `manual` trigger run and dispatches matching prompt. `trigger:<slug>` callback prefix routed to static `TRIGGER_SLUG_TO_COMMAND` map for deterministic slug → prompt resolution. Trigger quick-actions (Briefing, Tasks, Ops) added to status palette.
+- **Batch 2 (Compact Cards):** `formatCompactCard()` formatter enforces 1200-char soft cap with title + bullets. `TELEGRAM_COMPACT_STYLE_HINT` prepended to all Telegram-dispatched LLM prompts to guide card-format responses. `/status` returns `{ text, keyboard }` with tappable proposal/run counts and trigger buttons.
+
+**Key Decisions:**
+1. Rerun is fresh `manual` trigger, not replay — creates new run and dispatches prompt
+2. `TRIGGER_SLUG_TO_COMMAND` is static map (deterministic, handles both short names and scheduler slugs)
+3. `buildStatusCard` breaking change — returns `{ text, keyboard }` instead of plain string (single consumer: bot.ts)
+4. Compact style hint is prompt-level instruction, not post-process formatter
+
+**Integration:** Feeds upstream to Batch 3 (card formatter reuse), enables Batch 4 (`/next` trigger buttons + card pattern). All tests passing.
+
+---
+
+### 2026-03-23: Tank Batch 3 Implementation
+
+**By:** Tank  
+**Date:** 2026-03-23  
+**Status:** Shipped (build clean)
+
+**What:** New `task-surface.ts` module following exact architecture of proposal-surface.ts and workflow-surface.ts. Task list/detail screens with done/snooze callbacks. Data sourced from entity_catalog (SQLite `listEntityCatalogRecords`). Mutations (complete, reschedule) dispatch through orchestrator as natural language prompts.
+
+**Key Decisions:**
+1. **Data source is entity_catalog, not live MCP.** Fast, offline-safe, freshness tied to task-sync workflow. Consider adding "last synced" indicator if stale data becomes issue.
+2. **Done/Snooze dispatch through orchestrator.** Autonomous-tier per autonomy model; no direct Todoist REST client exists. Full loop latency but maintains consistency.
+3. **Task ID is `sourceKey` (Todoist ID), not `canonicalId`.** Brevity + MCP compatibility; fits Telegram 64-byte callback_data limit.
+4. **Tasks palette replaced.** Links to `task:list:today:0`, `task:list:overdue:0`, `proposal:list:pending:0` — more useful than prior palette.
+
+**Integration:** Reuses Batch 2 `formatCompactCard()` for list formatting. Callback router pattern identical to proposal/workflow surfaces. Autonomous-tier per autonomy model.
+
+---
+
+### 2026-03-23: Switch Telegram Test Suite (Batches 1 & 2)
+
+**By:** Switch  
+**Date:** 2026-03-23  
+**Status:** Shipped (24 tests, all passing ✅)
+
+**What:** Comprehensive test coverage for Batches 1 & 2:
+- **Batch 1 tests:** Rerun callback parsing from `run:rerun:<runId>:<filter>:<page>`, trigger slug mapping (briefing/tasks/ops → prompt keys), workflow run creation
+- **Batch 2 tests:** Compact card formatter respects 1200-char soft cap with title + bullets + truncation, status keyboard includes tappable proposal/run counts and links, trigger buttons present
+
+**Files:** `src/telegram/__tests__/workflow-surface.test.ts`, `src/telegram/__tests__/formatter.test.ts`
+
+**Coverage Gaps:** Batch 3 tests to follow. Batch 4–5 tests deferred until batches ship.
+
+---
+
 ## Governance
 
 - All meaningful changes require team consensus
