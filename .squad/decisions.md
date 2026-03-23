@@ -330,6 +330,24 @@ Entity block in proposal detail now shows type-specific icons and quoted title p
 
 ---
 
+
+## Inbox Merge — 2026-03-23
+
+### 2026-03-23T20:10: User directive — frontier models required
+**By:** jcoenen (via Copilot)
+**What:** Use frontier state-of-the-art models for all agent spawns. claude-sonnet-4.5 is not acceptable — use claude-sonnet-4.6, claude-opus-4.6, gpt-5.3-codex, or equivalent latest-generation models.
+**Why:** User request — captured for team memory
+
+### 2025-07-24: Stakeholder memory & decision tracking implementation plan
+**By:** Neo
+**What:** Most decision-tracking infrastructure already exists. Remaining work is wiring workflow capture, meeting packets, Telegram /decisions, and lifecycle hardening.
+**Why:** The read/display side was done; implementation should focus on capture and surfacing.
+
+### 2026-03-23: Decision tracking batches 1 & 4
+**By:** Tank (Automation Engineer)
+**What:** Decision capture from meetings and proposal approvals is now wired, and overdue commitments are marked proactively before the morning brief. Recent decisions are included in the brief.
+**Why:** Keeps decision and commitment state current without adding new user-facing friction.
+
 ## Governance
 
 - All meaningful changes require team consensus

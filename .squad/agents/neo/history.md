@@ -10,6 +10,8 @@
 
 <!-- Append learnings below -->
 
+📌 Stakeholder memory & decision tracking plan produced (2025-07-24): Combined plan for `explicit-decision-tracking` and `stakeholder-memory-and-briefing-packets`. Key finding: dashboard wiring, API endpoints, store CRUD, copilot tools, morning brief commitment prompts, and completion-feedback fulfillment are ALL already built and functional. The real gap is the capture side — nothing systematically writes decisions/commitments from workflows. Plan: 4 batches — (1) add decision/commitment extraction to post-meeting prompt + decision recording on proposal approval, (2) meeting packet builder that bundles stakeholder briefings for attendees, (3) Telegram `/decisions` surface following existing pattern, (4) proactive overdue marking in scheduler. All autonomous tier. ~8h Tank work. Decision written to `.squad/decisions/inbox/neo-decisions-stakeholder-plan.md`.
+
 📌 Telegram expansion plan produced (2026-07-23): 5-batch prioritized implementation plan for operator loop expansion. Key architectural findings:
 - Workflow rerun APIs (`createWorkflowRun`, `startWorkflowRun`) already exist in `src/store/db.ts` — surface just doesn't expose them. Batch 1 is pure wiring.
 - Telegram surfaces follow a strict pattern: `*-surface.ts` module exports `build*Screen()` + `parse*CallbackData()` + callback action types. `bot.ts` routes callbacks. New surfaces (task, next) must follow this exactly.

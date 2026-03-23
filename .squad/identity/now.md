@@ -1,12 +1,11 @@
 ---
-updated_at: 2026-03-23T19:50:00.000Z
-focus_area: Decision tracking + stakeholder memory
+updated_at: 2026-03-23T20:10:00.000Z
+focus_area: Specialist orchestration deepening + reliability
 active_issues:
-  - expand-telegram-operator-loop complete (5 batches shipped, all tests passing)
-  - Daemon restarted with Batches 4 & 5 code deployed
-  - Next roadmap: explicit-decision-tracking (wire existing infrastructure), stakeholder-memory-and-briefing-packets
+  - ALL roadmap items from status.md complete
+  - Next focus: specialist orchestration deepening, ACP, end-to-end reliability, Phase 5 email send detection
 ---
 
 # What We're Focused On
 
-`expand-telegram-operator-loop` initiative complete — all 5 batches shipped, daemon live with new code. Pivoting to final roadmap items: **explicit-decision-tracking** (operationalize existing DB/API/tools infrastructure) and **stakeholder-memory-and-briefing-packets** (build role-based briefing aggregation).
+All roadmap items from `status.md` are complete. The next stretch is specialist orchestration deepening, ACP, end-to-end reliability, and Phase 5 email send detection.
