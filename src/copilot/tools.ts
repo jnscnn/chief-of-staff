@@ -95,6 +95,11 @@ import {
   prepareTodoistUpdateExecution,
 } from "../todoist/executor.js";
 import {
+  scanForPickupCandidates,
+  formatPickupScanSummary,
+} from "../todoist/pickup-scanner.js";
+import { triggerCompletionFeedback } from "../automation/execution.js";
+import {
   toolCreateMeetingNote,
   toolUpdatePersonLastContact,
   toolCreateWeeklyReviewDraft,
@@ -2253,6 +2258,9 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         }
 
         const updated = completeAutomationProposal(args.proposal_id, args.outcome, note);
+        if (updated && args.outcome === "applied") {
+          triggerCompletionFeedback(args.proposal_id);
+        }
         return updated
           ? `Automation proposal #${args.proposal_id} marked ${args.outcome}.`
           : `Automation proposal #${args.proposal_id} could not be marked ${args.outcome}. It may not exist or may not be approved yet.`;
@@ -2757,6 +2765,28 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         if (delta.highImportanceDelta > 0) parts.push(`⚠️ +${delta.highImportanceDelta} high-importance email(s)`);
         if (parts.length === 0) return "No material changes overnight — steady state.";
         return `What moved overnight:\n${parts.join("\n")}`;
+      },
+    }),
+
+    defineTool("scan_actionable_tasks", {
+      description:
+        "Scan managed Todoist tasks for work Max can autonomously pick up: " +
+        "drafting emails, creating notes, or enriching task descriptions. " +
+        "Returns classified candidates with execution hints. " +
+        "Use during task-sync and follow-through to find concrete work to do.",
+      parameters: z.object({
+        limit: z.number().optional().describe("Max candidates to return (default 20)"),
+        min_confidence: z.enum(["high", "medium", "low"]).optional().describe("Minimum confidence for inclusion (default medium)"),
+        actions: z.array(z.enum(["draft-email", "create-note", "enrich-context"])).optional()
+          .describe("Filter to specific action types"),
+      }),
+      handler: async (args) => {
+        const result = scanForPickupCandidates({
+          limit: args.limit,
+          minConfidence: args.min_confidence,
+          actions: args.actions,
+        });
+        return formatPickupScanSummary(result);
       },
     }),
   ];

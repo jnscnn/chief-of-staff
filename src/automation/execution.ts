@@ -34,6 +34,10 @@ import {
   parseTodoistWorkgraph,
   type TodoistTaskEntityMatch,
 } from "../todoist/dedup-linking.js";
+import {
+  analyzeCompletionFeedback,
+  stageCompletionFeedbackProposals,
+} from "./completion-feedback.js";
 
 export type ProposalExecutionDispatcher = (prompt: string) => Promise<void>;
 export type ProposalExecutionDispatcherResolver =
@@ -105,7 +109,8 @@ interface TodoistTaskUpdatePlan {
 type TodoistMutationPlan =
   | { operation: "create"; task: TodoistTaskPlan }
   | { operation: "update"; task: TodoistTaskUpdatePlan }
-  | { operation: "reschedule"; task: TodoistTaskUpdatePlan & { dueDate: string } };
+  | { operation: "reschedule"; task: TodoistTaskUpdatePlan & { dueDate: string } }
+  | { operation: "complete"; task: { taskId: string; content?: string } };
 
 export interface AppliedTodoistTaskResult {
   taskId: string;
@@ -123,10 +128,12 @@ export interface AppliedTodoistTaskResult {
 const TODOIST_CREATE_ACTIONS = new Set(["create", "create_followup_task", "create_task"]);
 const TODOIST_UPDATE_ACTIONS = new Set(["update", "update_task"]);
 const TODOIST_RESCHEDULE_ACTIONS = new Set(["reschedule", "reschedule_task"]);
+const TODOIST_COMPLETE_ACTIONS = new Set(["complete", "complete_task", "close", "close_task"]);
 const TODOIST_AUTO_ACTIONS = new Set([
   ...TODOIST_CREATE_ACTIONS,
   ...TODOIST_UPDATE_ACTIONS,
   ...TODOIST_RESCHEDULE_ACTIONS,
+  ...TODOIST_COMPLETE_ACTIONS,
 ]);
 const LOCAL_CREATE_ACTIONS = new Set(["create", "create_file", "create_note", "scaffold_note"]);
 const LOCAL_UPDATE_ACTIONS = new Set(["replace", "update", "update_file", "update_note"]);
@@ -277,11 +284,13 @@ function executeLocalNotesProposal(proposal: AutomationProposalRecord): void {
   const catalogWarning = outcome.ok
     ? syncAppliedLocalWriteEntity(proposal, "note", plan.value)
     : undefined;
+  const applied = outcome.ok;
   completeAutomationProposal(
     proposal.id,
-    outcome.ok ? "applied" : "failed",
-    outcome.ok ? appendCatalogWarning(outcome.value, catalogWarning) : outcome.note,
+    applied ? "applied" : "failed",
+    applied ? appendCatalogWarning(outcome.value, catalogWarning) : outcome.note,
   );
+  if (applied) triggerCompletionFeedback(proposal.id);
 }
 
 function executeLocalFilesProposal(proposal: AutomationProposalRecord): void {
@@ -301,11 +310,13 @@ function executeLocalFilesProposal(proposal: AutomationProposalRecord): void {
   const catalogWarning = outcome.ok
     ? syncAppliedLocalWriteEntity(proposal, "document", plan.value)
     : undefined;
+  const applied = outcome.ok;
   completeAutomationProposal(
     proposal.id,
-    outcome.ok ? "applied" : "failed",
-    outcome.ok ? appendCatalogWarning(outcome.value, catalogWarning) : outcome.note,
+    applied ? "applied" : "failed",
+    applied ? appendCatalogWarning(outcome.value, catalogWarning) : outcome.note,
   );
+  if (applied) triggerCompletionFeedback(proposal.id);
 }
 
 async function executeEmailDraftProposal(proposal: AutomationProposalRecord): Promise<void> {
@@ -333,6 +344,7 @@ async function executeEmailDraftProposal(proposal: AutomationProposalRecord): Pr
     const result = await createDraft(payload.to, payload.subject, payload.body, payload.threadId);
     recordProposalExecutionTrace(proposal.id, "email_draft_created", `Draft created in Outlook: id=${result.id}`);
     completeAutomationProposal(proposal.id, "applied", `Email draft created in Outlook Drafts (id: ${result.id}). Review and send from Outlook.`);
+    triggerCompletionFeedback(proposal.id);
   } catch (err) {
     recordProposalExecutionTrace(proposal.id, "email_draft_failed", `Draft creation failed: ${err instanceof Error ? err.message : String(err)}`);
     completeAutomationProposal(proposal.id, "failed", `Email draft failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -447,6 +459,29 @@ function recordProposalExecutionTrace(proposalId: number, eventKind: string, mes
     eventKind,
     message,
   });
+}
+
+/**
+ * After a proposal is successfully applied, analyze whether related Todoist
+ * tasks should be updated (description update, mark complete, link artifact).
+ * Stages follow-up proposals when feedback actions are detected.
+ */
+export function triggerCompletionFeedback(proposalId: number): number {
+  try {
+    const proposal = getAutomationProposal(proposalId);
+    if (!proposal || proposal.status !== "applied") return 0;
+
+    const feedback = analyzeCompletionFeedback(proposalId);
+    if (feedback.feedbackActions.length === 0) return 0;
+
+    return stageCompletionFeedbackProposals(
+      feedback,
+      proposal.sourceWorkflow ?? undefined,
+      proposal.workflowRunId ?? undefined,
+    );
+  } catch {
+    return 0;
+  }
 }
 
 function failTodoistProposalIfStillOpen(proposalId: number, note: string): void {
@@ -647,7 +682,7 @@ function normalizeTodoistMutationPlan(proposal: AutomationProposalRecord): Parse
   if (!TODOIST_AUTO_ACTIONS.has(normalizedAction)) {
     return {
       ok: false,
-      note: `Unsupported Todoist proposal #${proposal.id}: automatic execution currently supports only create, update, or reschedule Todoist actions.`,
+      note: `Unsupported Todoist proposal #${proposal.id}: automatic execution currently supports only create, update, reschedule, or complete Todoist actions.`,
     };
   }
 
@@ -659,6 +694,19 @@ function normalizeTodoistMutationPlan(proposal: AutomationProposalRecord): Parse
   if (TODOIST_CREATE_ACTIONS.has(normalizedAction)) {
     const createPlan = normalizeTodoistCreatePlan(proposal, payload.value);
     return createPlan.ok ? { ok: true, value: { operation: "create", task: createPlan.value } } : createPlan;
+  }
+
+  if (TODOIST_COMPLETE_ACTIONS.has(normalizedAction)) {
+    const task = firstRecord(payload.value.task) ?? payload.value;
+    const taskId = firstString(task, ["id", "taskId", "task_id"]);
+    if (!taskId) {
+      return {
+        ok: false,
+        note: `Unsupported Todoist proposal #${proposal.id}: complete execution requires a task id in payload_json.task.id.`,
+      };
+    }
+    const content = firstString(task, ["content", "title", "name"]);
+    return { ok: true, value: { operation: "complete", task: { taskId, content } } };
   }
 
   const mutation = firstRecord(payload.value.mutation);
@@ -1117,11 +1165,17 @@ function buildTodoistExecutionPrompt(
         "4. Verify the reschedule by reading the updated task back or by using a tool response that includes the mutated task identifier and resulting due date.",
         "5. If verification succeeds, call `complete_todoist_automation_proposal` with outcome `applied`, a short result note, and the verified Todoist task details (task ID required; include due/project/section fields when you actually verified them).",
       ]
-      : [
-        "3. Use Todoist MCP tools only. Call `todoist-update-tasks` with exactly the single-task batch from the normalized contract below.",
-        "4. Verify the update by reading the updated task back or by using a tool response that includes the mutated task identifier and resulting fields.",
-        "5. If verification succeeds, call `complete_todoist_automation_proposal` with outcome `applied`, a short result note, and the verified Todoist task details (task ID required; include due/project/section/priority fields when you actually verified them).",
-      ];
+      : plan.operation === "complete"
+        ? [
+          "3. Use Todoist MCP tools only. Close (complete) the task identified in the contract below.",
+          "4. Verify the task was closed by reading it back or confirming the close operation succeeded.",
+          "5. If verification succeeds, call `complete_todoist_automation_proposal` with outcome `applied`, a short result note, and the verified Todoist task details (task ID required).",
+        ]
+        : [
+          "3. Use Todoist MCP tools only. Call `todoist-update-tasks` with exactly the single-task batch from the normalized contract below.",
+          "4. Verify the update by reading the updated task back or by using a tool response that includes the mutated task identifier and resulting fields.",
+          "5. If verification succeeds, call `complete_todoist_automation_proposal` with outcome `applied`, a short result note, and the verified Todoist task details (task ID required; include due/project/section/priority fields when you actually verified them).",
+        ];
   return [
     `[Approved automation proposal #${proposalId}]`,
     "Execute this approved Todoist proposal automatically using the normalized contract below.",
@@ -1142,6 +1196,7 @@ function buildTodoistExecutionPrompt(
       taskPlan: plan.operation === "create" ? plan.task : undefined,
       updatePlan: plan.operation === "update" ? plan.task : undefined,
       reschedulePlan: plan.operation === "reschedule" ? plan.task : undefined,
+      completePlan: plan.operation === "complete" ? plan.task : undefined,
       workgraph: normalized.workgraph ?? null,
       linkedEntityRefs: normalized.entityRefs,
     }, null, 2),
@@ -1158,6 +1213,8 @@ function describeTodoistMutationTarget(plan: TodoistMutationPlan): string {
     case "update":
       return plan.task.content ?? plan.task.taskId;
     case "reschedule":
+      return plan.task.content ?? plan.task.taskId;
+    case "complete":
       return plan.task.content ?? plan.task.taskId;
   }
 }
@@ -1317,16 +1374,16 @@ export function linkAppliedTodoistTaskEntity(
     if (!plan.ok) {
       return `Task catalog sync skipped: ${plan.note}`;
     }
-    const taskPlan = plan.value.task;
+    const taskPlan = plan.value.task as Record<string, unknown>;
 
-    const title = normalizeDisplayText(task.content) ?? taskPlan.content;
-    const projectId = normalizeDisplayText(task.projectId) ?? taskPlan.projectId;
-    const projectName = normalizeDisplayText(task.projectName) ?? taskPlan.projectName;
-    const sectionId = normalizeDisplayText(task.sectionId) ?? taskPlan.sectionId;
-    const sectionName = normalizeDisplayText(task.sectionName) ?? taskPlan.sectionName;
-    const dueDate = normalizeDisplayText(task.dueDate) ?? taskPlan.dueDate;
-    const deadlineDate = normalizeDisplayText(task.deadlineDate) ?? taskPlan.deadlineDate;
-    const priority = task.priority ?? taskPlan.priority;
+    const title = normalizeDisplayText(task.content) ?? String(taskPlan.content ?? "");
+    const projectId = normalizeDisplayText(task.projectId) ?? (String(taskPlan.projectId ?? "") || undefined);
+    const projectName = normalizeDisplayText(task.projectName) ?? (String(taskPlan.projectName ?? "") || undefined);
+    const sectionId = normalizeDisplayText(task.sectionId) ?? (String(taskPlan.sectionId ?? "") || undefined);
+    const sectionName = normalizeDisplayText(task.sectionName) ?? (String(taskPlan.sectionName ?? "") || undefined);
+    const dueDate = normalizeDisplayText(task.dueDate) ?? (String(taskPlan.dueDate ?? "") || undefined);
+    const deadlineDate = normalizeDisplayText(task.deadlineDate) ?? (String(taskPlan.deadlineDate ?? "") || undefined);
+    const priority = task.priority ?? (typeof taskPlan.priority === "number" ? taskPlan.priority as (1 | 2 | 3 | 4) : undefined);
     const fingerprint = workgraph?.fingerprint
       ?? createEntityFingerprint(
         title,
