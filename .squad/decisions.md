@@ -348,6 +348,38 @@ Entity block in proposal detail now shows type-specific icons and quoted title p
 **What:** Decision capture from meetings and proposal approvals is now wired, and overdue commitments are marked proactively before the morning brief. Recent decisions are included in the brief.
 **Why:** Keeps decision and commitment state current without adding new user-facing friction.
 
+## Inbox Merge — 2026-07-24
+
+### 2026-07-24: Neo — R1.2 WorkIQ-to-Graph failover
+**By:** Neo  
+**What:** Deterministic inbox-delta failover now switches at dispatch time. `isWorkIqHealthy()` checks consent, MCP config, and a fresh successful prime; the scheduler regenerates the prompt with `graphFallback: true`; Graph mail cache becomes the fallback input; WorkIQ and `delegate_followup_email_review` stay out of the fallback path.
+**Why:** Silent code-level switching is safer than asking the LLM to notice infra failures, and it keeps the user-facing triage flow stable when WorkIQ is down.
+**Reference:** `.squad/decisions/inbox/neo-r1-specs.md`
+
+### 2026-07-24: Neo — R1.5 operational health scorecard
+**By:** Neo  
+**What:** Workflow health is computed from the existing `workflow_runs` table over a 24h rolling window, with healthy/degraded/failing thresholds surfaced in `/status`, Telegram, and the morning brief. No new table is required.
+**Why:** One source of truth for workflow reliability makes health visible without adding persistence or duplicated logic.
+**Reference:** `.squad/decisions/inbox/neo-r1-specs.md`
+
+### 2026-07-24: Tank — R1.1 self-healing and R1.3 stuck-state recovery
+**By:** Tank (Automation Engineer)  
+**What:** Workflow self-healing moved to the daemon scheduler dispatch path with exponential backoff and degraded-state tracking, scheduled runs stay open during retry loops, and the maintenance loop now reaps zombies, expires stale proposals after 7 days, flags long-lived proposal state in the morning brief, and restarts the orchestrator when needed.
+**Why:** Recovery has to be system-wide and consistent so transient failures do not turn into false terminal failures or stale queue state.
+**Reference:** `.squad/decisions/inbox/tank-r1-healing.md`
+
+### 2026-07-24: Tank — R1.4 silent credential refresh and R1.5 health scorecard
+**By:** Tank (Automation Engineer)  
+**What:** Graph auth now fails closed with non-interactive checks, outage alerting is latched to one Telegram message per window, MCP reconnects back off independently, and workflow health is surfaced directly from `workflow_runs` through `get_workflow_health_scorecard`.
+**Why:** Background auth should never block unrelated work or spam the operator, and the health view should come from the same runtime data that records workflow outcomes.
+**Reference:** `.squad/decisions/inbox/tank-r1-health.md`
+
+### 2026-07-24: Trinity — R1-R4 next roadmap
+**By:** Trinity  
+**What:** The next roadmap is locked as four milestones with 19 work items over roughly 7–10 weeks, starting with Bulletproof Background (R1) and then One System (R2), Smooth Operator (R3), and Max Initiates (R4).
+**Why:** The system has moved past core feature delivery; the next phase is cohesion, reliability, and the user experience of a system that feels integrated instead of stitched together.
+**Reference:** `.squad/decisions/inbox/trinity-next-roadmap.md`
+
 ## Governance
 
 - All meaningful changes require team consensus
