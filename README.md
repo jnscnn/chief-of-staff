@@ -75,6 +75,22 @@ If you're using Telegram, `/ops` runs the follow-through loop directly.
 
 The dashboard gives you a live chief-of-staff control tower for Max: executive pulse, decision queue, follow-through pressure, operating rhythm, chat, autopilot mode presets, one-click workflow runs, workflow toggles, proposal review, proposal/run drill-downs, worker visibility, MCP status, and recent run history.
 
+### Optional: set strategic priorities
+
+Create `~/.max/goals.yaml` (or point `CHIEF_OF_STAFF_GOALS_PATH` at an Obsidian note with equivalent YAML frontmatter) so Max can align morning briefs, inbox triage, and task sync with your current priorities:
+
+```yaml
+priorities:
+  - name: "Contoso EBC"
+    rank: 1
+    description: "Close the Contoso deal by Q3"
+    time_target: "30%"
+  - name: "Team development"
+    rank: 2
+    description: "Upskill team on Azure AI"
+    time_target: "20%"
+```
+
 ## Commands
 
 | Command | Description |

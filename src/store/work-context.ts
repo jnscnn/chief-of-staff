@@ -1,4 +1,5 @@
 import { getDb } from "./db.js";
+import { recordRecall } from "../memory/recall-tracker.js";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -101,13 +102,24 @@ export function getAccounts(opts?: {
   const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 1000);
   params.push(limit);
 
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT id, name, slug, owner, priority, status, metadata_json, created_at, updated_at
     FROM accounts
     ${where}
     ORDER BY priority, name
     LIMIT ?
   `).all(...params) as AccountRecord[];
+
+  const recallContext = [
+    "get_accounts",
+    opts?.status ? `status=${opts.status}` : undefined,
+    opts?.priority ? `priority=${opts.priority}` : undefined,
+  ].filter((value): value is string => Boolean(value)).join(":");
+  for (const row of rows) {
+    recordRecall("account", String(row.id), recallContext);
+  }
+
+  return rows;
 }
 
 // ─── Contacts ────────────────────────────────────────────────────────────────
@@ -189,13 +201,25 @@ export function getContacts(opts?: {
   const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 1000);
   params.push(limit);
 
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT id, name, email, account_id, role, relationship, priority, last_interaction, notes, metadata_json, created_at, updated_at
     FROM contacts
     ${where}
     ORDER BY priority, name
     LIMIT ?
   `).all(...params) as ContactRecord[];
+
+  const recallContext = [
+    "get_contacts",
+    opts?.query ? `query=${opts.query}` : undefined,
+    opts?.account_id != null ? `account_id=${opts.account_id}` : undefined,
+    opts?.role ? `role=${opts.role}` : undefined,
+  ].filter((value): value is string => Boolean(value)).join(":");
+  for (const row of rows) {
+    recordRecall("contact", String(row.id), recallContext);
+  }
+
+  return rows;
 }
 
 // ─── Workstreams ─────────────────────────────────────────────────────────────
@@ -246,13 +270,25 @@ export function getWorkstreams(opts?: {
   const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 1000);
   params.push(limit);
 
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT id, account_id, name, status, priority, deadline, health_score, metadata_json, created_at, updated_at
     FROM workstreams
     ${where}
     ORDER BY priority, name
     LIMIT ?
   `).all(...params) as WorkstreamRecord[];
+
+  const recallContext = [
+    "get_workstreams",
+    opts?.account_id != null ? `account_id=${opts.account_id}` : undefined,
+    opts?.status ? `status=${opts.status}` : undefined,
+    opts?.priority ? `priority=${opts.priority}` : undefined,
+  ].filter((value): value is string => Boolean(value)).join(":");
+  for (const row of rows) {
+    recordRecall("workstream", String(row.id), recallContext);
+  }
+
+  return rows;
 }
 
 // ─── Push Events ─────────────────────────────────────────────────────────────

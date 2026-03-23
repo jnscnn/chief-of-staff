@@ -15,6 +15,7 @@ import { chiefOfStaffProfile } from "../config.js";
 import { isWorkIqHealthy } from "../copilot/workiq.js";
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
 import { markOverdueCommitments } from "../store/stakeholder-memory.js";
+import { buildReflectionPrompt } from "../store/session-reflections.js";
 
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt"> & { runId?: number }) => void | Promise<void>;
 const TELEGRAM_SUMMARY_STYLE_GUIDANCE =
@@ -68,6 +69,13 @@ type SharedWorkflowDedupPromptOptions = {
   userInitiated?: boolean;
   userInitiatedLine?: string;
 };
+
+function appendReflectionInstructions(lines: string[], workflowSlug: string, extraLine?: string): void {
+  lines.push(buildReflectionPrompt(workflowSlug));
+  if (extraLine) {
+    lines.push(extraLine);
+  }
+}
 
 function formatError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -136,10 +144,11 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   const lines = [
     "Run the morning briefing using the `briefings` skill.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
+    "Call `get_goals` first and treat the returned priorities as the strategic source of truth for this briefing. Compare today's calendar, email, commitments, and task pressure against those priorities before making recommendations.",
     "Start with Graph cache for speed: call `get_calendar_events` with days_ahead=1 to load today's meetings, attendees, and Teams links, then call `get_recent_mail` to load cached overnight mail and threads needing response. Only if Graph cache is empty should you fall back to WorkIQ / M365 context if available.",
     "Use Todoist for task hygiene, QMD for prep notes, and OneDrive / SharePoint context when available. Prefer cached and local reads so the briefing finishes within 60 seconds.",
     "Summarize what moved overnight, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
-    "When there is actionable content, structure the final briefing with exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Risk flags`, and `Health`. Do not add other top-level headings.",
+    "When there is actionable content, structure the final briefing with exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Priority alignment`, `Risk flags`, and `Health`. Do not add other top-level headings.",
     "Adapt your output length and focus to the day's shape. Skip empty sections entirely — never show 'Nothing to report'. If nothing is actionable, say so in one line.",
     TELEGRAM_SUMMARY_STYLE_GUIDANCE,
   ];
@@ -170,6 +179,12 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     entityGuidance:
       "When possible include the strongest underlying `entity` descriptor (email, task, meeting, note, or document). If a briefing item spans several artifacts, anchor it to the one with the clearest owner or next step; otherwise use a stable raw item key.",
   });
+  lines.push(
+    "Use the `Priority alignment` section to summarize how today's meetings, open items, and reactive work compare to the stated goals from `get_goals`." +
+    " Flag clear drift when calendar time or task urgency is pulling attention away from top-ranked priorities." +
+    " Mention the strongest evidence for alignment or misalignment, including whether the day appears weighted toward strategic work vs. reactive work." +
+    " If no goals are configured, say that priority alignment is unavailable because no goals file is set yet.",
+  );
   lines.push(
     "Call `get_workstreams` with status=active to load all active workstreams." +
     " If it returns one or more rows, summarize the active workstreams in the `Health` section, listing each workstream by name with its current health_score." +
@@ -226,6 +241,7 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     " Explicitly check for: QBR in ≤5 days plus no prep note plus open action items from the last meeting; key contact unanswered email older than 48 hours plus an upcoming meeting with that contact; commitment due today plus no linked completed task; and overdue commitment plus a meeting with that stakeholder this week." +
     " Only include risks that are supported by concrete evidence from the available tools.",
   );
+  appendReflectionInstructions(lines, "morning-brief");
   lines.push("Keep any side effects behind the current permission policy.");
   return lines.join(" ");
 }
@@ -242,6 +258,7 @@ export function buildInboxDeltaPrompt(opts?: {
   const lines = [
     "Run inbox triage using the `inbox-triage` skill.",
     "Use the chief-of-staff profile defaults for task routing and vault context.",
+    "Call `get_goals` before ranking messages or follow-up suggestions. Treat those goals as the priority source of truth, and flag when incoming work appears reactive but misaligned with the top-ranked goals.",
     "Consult stored inbox triage preferences and feedback before scoring. Use `list_inbox_triage_feedback` first, and fall back to `recall` when needed.",
     opts?.graphFallback
       ? "WorkIQ is unavailable this run. Use `get_recent_mail` to fetch cached Graph API inbox data, then apply the inbox-triage rubric to classify and score each message. Do not attempt WorkIQ tools or `delegate_followup_email_review`."
@@ -292,6 +309,7 @@ export function buildInboxDeltaPrompt(opts?: {
   lines.push("After you finalize the visible report, call `mark_items_shown` for each email item you actually surfaced to Jonas. Include `state_hash` when you can express the current urgency, owner, deadline, or bucket as a stable fingerprint; otherwise the dedup engine will fall back to title + summary. When possible include the email as an `entity` descriptor so Max stores a canonical email ID; otherwise use a stable raw item key such as an Outlook item ID or deeplink identifier, and only fall back to sender + subject + received timestamp when no better identifier exists.");
   lines.push("Do not apply Outlook flags directly from this background run. Return proposal-ready candidate/action plans for any email mutation instead.");
   lines.push("Do not mutate remote systems unless the permission policy allows it.");
+  appendReflectionInstructions(lines, "inbox-delta");
   return lines.join(" ");
 }
 
@@ -306,6 +324,7 @@ export function buildTaskSyncPrompt(opts?: { userInitiated?: boolean }): string 
   const lines = [
     "Run task sync using the `followup-ops` and `notes-and-scaffolding` skills.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, and vault conventions.",
+    "Call `get_goals` before prioritizing tasks. Treat the returned priorities as the source of truth for what should move up, what can wait, and what counts as drift from strategic focus.",
     "Before you reconcile stale or overlapping Todoist work, call `backfill_todoist_tasks_workgraph` so existing Microsoft Todoist tasks carry current workgraph scope metadata. Use normal write mode for scheduled runs and `dry_run` only when Jonas explicitly asks for a preview.",
     "Apply Microsoft task autonomy by scope class: only `managed` tasks may receive autonomous hygiene. `dedup-only` tasks should still block duplicate creation, but any edit stays proposal-first. `context-only` tasks are read-only context and should not be mutated.",
     "For any concrete Todoist create, reschedule, low-risk metadata edit, or structured task enrichment pass, call `prepare_todoist_create_execution`, `prepare_todoist_reschedule_execution`, `prepare_todoist_update_execution`, or `prepare_todoist_enrichment_execution` before mutating anything. For note or document writes, call `prepare_note_write_proposal` or `prepare_file_write_proposal` before staging local write proposals. Use the returned direct MCP batch only for `managed` tasks, stage the returned proposal payloads for proposal-first work instead of improvising your own contract, and explicitly summarize rewrite-only enrichment blocks that still need review.",
@@ -313,6 +332,7 @@ export function buildTaskSyncPrompt(opts?: { userInitiated?: boolean }): string 
     "After backfilling, call `batch_stage_pickup_proposals` to deterministically scan managed tasks and stage automation proposals for all high/medium-confidence pickup candidates in one operation. Use `scan_actionable_tasks` only as a dry-run preview when you need to inspect candidates without staging proposals. For each staged proposal, the batch tool automatically links the source task entity so the completion feedback loop can update the task after execution.",
     "Inspect Todoist for overdue work, missing structure, waiting items, and follow-ups that should be broken down or rewritten.",
     "Use notes and workplace context when available.",
+    "When today's task queue is dominated by low-value reactive work that does not match the goals file, explicitly call out the misalignment and recommend which tasks should be deferred, delegated, or reframed.",
     "If Todoist, QMD, or other supporting systems are unavailable, still summarize the highest-confidence work signals you can verify, but describe Todoist edits or follow-up actions as recommendations unless you actually staged proposals in this run.",
     "Never say you staged, queued, applied, or closed tasks unless the corresponding automation proposal or mutation call succeeded in this run. If nothing was staged, say you can stage it on request.",
     "If you hit internal runtime or tooling problems, do not send raw ops/debug chatter to Jonas. Either retry quietly or return a brief user-facing blocker without worker names, timeout details, MCP startup notes, or env-var instructions unless he explicitly asks to debug Max.",
@@ -332,6 +352,7 @@ export function buildTaskSyncPrompt(opts?: { userInitiated?: boolean }): string 
     entityGuidance:
       "When possible include a `task` entity for an existing Todoist task. For follow-up work that is anchored to an email, meeting, or note instead of an existing task, include that source entity; otherwise use a stable raw task or suggestion key.",
   });
+  appendReflectionInstructions(lines, "task-sync");
   return lines.join(" ");
 }
 
@@ -385,6 +406,8 @@ export function buildWeeklyReviewDraftPrompt(): string {
     "Build `completed_tasks` from verified completed work this week, `inbox_task_summary` from open items that still need review or carryover, and `meeting_notes_summary` from verified meeting-note writes or important meeting follow-up coverage this week.",
     "Then call `create_weekly_review_draft` with `week_label`, `completed_tasks`, `project_scan_rows`, `project_health_summary` (only if you need a plain-text fallback), `inbox_task_summary`, `meeting_notes_summary`, and `vault_health_findings`.",
     "If evidence is missing, leave fields empty rather than fabricating content.",
+    buildReflectionPrompt("weekly-review-draft"),
+    "Store any reflections separately via `store_reflection`; never write reflections or coaching into the weekly review note itself.",
     "Keep any side effects behind the current permission policy.",
   ];
   return lines.join(" ");
@@ -430,21 +453,33 @@ export function buildContextRefreshPrompt(): string {
     "Step 1: Call `ask_work_iq` with the query: \"What meetings did I have in the last 7 days? List all attendees with their names and email addresses.\" For each attendee returned, call `get_contacts` with the attendee's email address as the query to check whether they are already tracked. If the contact is not tracked and the meeting appears substantive (not a one-off calendar block or ad hoc invite with no agenda), call `upsert_contact` with their name, email, and last_interaction set to the meeting date. If the email domain matches a known account slug (e.g. contoso.com → contoso), include the account_id field.",
     "Step 2: Call `ask_work_iq` with the query: \"Who have I exchanged emails with most frequently in the last 7 days? List names and email addresses.\" Apply the same contact-check-and-upsert pattern as Step 1.",
     "Step 3: Call `get_workstreams` with status set to active. For each active workstream, call `ask_work_iq` asking about recent activity related to that workstream's name. Count this toward the WorkIQ call cap. If the last meeting or email related to that workstream was more than 14 days ago, call `upsert_workstream` to set health_score to 3 (stale). If there has been activity in the last 3 days, call `upsert_workstream` to set health_score to 8 (healthy).",
+    "Step 4: Call `refresh_core_context` after the work-context updates finish so the Tier 1 core context cache reflects the latest contacts, workstreams, and promoted facts.",
     "Cap total `ask_work_iq` calls at 5 across all steps to avoid rate limits. Prioritise the meeting-attendee query (Step 1) and the email-frequency query (Step 2) before workstream probes.",
     "Do not surface anything to the user. If there are no contacts or workstreams to update, return a single brief internal status line only.",
   ];
   return lines.join(" ");
 }
 
-export function buildMeetingNoteSyncPrompt(): string {
+export function buildMemoryPromotionPrompt(): string {
   return [
+    "Run the daily memory promotion cycle silently.",
+    "Call `refresh_core_context` exactly once to run recall-frequency promotion and rebuild the Tier 1 core context cache.",
+    "Return one short internal status line summarizing how many candidates were reviewed and how many facts were promoted.",
+    "Do not send a user-facing briefing or narrate internal mechanics.",
+  ].join(" ");
+}
+
+export function buildMeetingNoteSyncPrompt(): string {
+  const lines = [
     "Run the meeting note sync using the `chief-of-staff` skill.",
     "Call `get_calendar_events` with days_ahead=1 to find today's meetings.",
     "For each meeting that has ended, check if a meeting note already exists using `find_person_note` and `resolve_project_folder`.",
     "For meetings without notes, create one using `create_meeting_note` with attendee details, project context, and any available action items.",
     "Update `update_person_last_contact` for key external attendees.",
     "Keep all writes idempotent. Do not overwrite user-edited notes.",
-  ].join(" ");
+  ];
+  appendReflectionInstructions(lines, "meeting-note-sync", "Reflections from this workflow should capture reusable meeting-note patterns, attendee context signals, or note-routing judgments.");
+  return lines.join(" ");
 }
 
 export function buildDailySummaryPrompt(): string {
@@ -463,6 +498,15 @@ export function buildDailySummaryPrompt(): string {
 
 export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
   return [
+    {
+      slug: "memory-promotion",
+      description: "Run recall-frequency promotion and refresh the Tier 1 core context cache.",
+      prompt: buildMemoryPromotionPrompt(),
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 15,
+      enabled: true,
+    },
     {
       slug: "context-refresh",
       description: "Silently refresh the work context store from WorkIQ signals: contacts, accounts, and workstream health scores.",

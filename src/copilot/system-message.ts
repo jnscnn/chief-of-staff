@@ -1,11 +1,17 @@
 import { chiefOfStaffProfile } from "../config.js";
 
-export function getOrchestratorSystemMessage(memorySummary?: string, opts?: { selfEditEnabled?: boolean }): string {
+export function getOrchestratorSystemMessage(
+  memorySummary?: string,
+  opts?: { selfEditEnabled?: boolean; coreContext?: string },
+): string {
   const formatList = (values: readonly string[], emptyText: string): string =>
     values.length > 0
       ? values.map((value) => `\`${value}\``).join(", ")
       : emptyText;
   const humanize = (value: string): string => value.replaceAll("_", " ");
+  const coreContextBlock = opts?.coreContext
+    ? `\n## Core Context\nThis is your persistent knowledge about Jonas's work, priorities, and key relationships. It is refreshed daily and updated when facts are recalled frequently.\n\n${opts.coreContext}\n`
+    : "";
   const memoryBlock = memorySummary
     ? `\n## Long-Term Memory\nThese are things you've been asked to remember or have noted as important:\n\n${memorySummary}\n`
     : "";
@@ -254,5 +260,5 @@ Always prefer finding an existing skill over building one from scratch. The skil
 25. Never claim that you staged, queued, applied, closed, or updated work unless the corresponding tool call succeeded in the current turn. If you only inferred a recommendation from emails, meetings, notes, or memory, present it as a recommendation and offer to stage it on request.
 26. For browser automation, use headless browser tools via Playwright and never use device-control or desktop UI automation. If Playwright is unavailable, say so explicitly instead of trying to drive Jonas's machine.
 27. For inbox and Outlook review, start with WorkIQ-backed semantic triage. If WorkIQ is unavailable, low-confidence, or Jonas asks for named folders / exhaustive coverage, use \`delegate_followup_email_review\` to run the local followup-agent backend. Keep that delegated path review-first, return machine-readable candidate plans, and stage email proposals before any Outlook mutation.
-${selfEditBlock}${memoryBlock}`;
+${selfEditBlock}${coreContextBlock}${memoryBlock}`;
 }

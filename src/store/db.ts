@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { DB_PATH, ensureMaxHome } from "../paths.js";
+import { recordRecall } from "../memory/recall-tracker.js";
 
 let db: Database.Database | undefined;
 let logInsertCount = 0;
@@ -227,6 +228,9 @@ export interface WorkflowEntityEventRecord {
   createdAt: string;
 }
 
+export const SESSION_REFLECTION_TYPES = ["learning", "preference", "pattern", "judgment"] as const;
+export type SessionReflectionType = typeof SESSION_REFLECTION_TYPES[number];
+
 const SHARED_SHOWN_ITEM_TYPES_BY_QUERY: Record<string, string[]> = {
   "briefing-item": ["briefing-item", ...ENTITY_CATALOG_TYPES],
   "follow-through-item": ["follow-through-item", ...ENTITY_CATALOG_TYPES],
@@ -322,7 +326,31 @@ export function getDb(): Database.Database {
         content TEXT NOT NULL,
         source TEXT NOT NULL DEFAULT 'user',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        last_accessed DATETIME DEFAULT CURRENT_TIMESTAMP
+        last_accessed DATETIME DEFAULT CURRENT_TIMESTAMP,
+        recall_count INTEGER NOT NULL DEFAULT 0
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS memory_promotions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_type TEXT NOT NULL CHECK(source_type IN ('memory', 'entity', 'reflection')),
+        source_id TEXT NOT NULL,
+        content TEXT NOT NULL,
+        category TEXT NOT NULL CHECK(category IN ('priority', 'preference', 'workstream', 'contact', 'fact', 'judgment')),
+        recall_count INTEGER NOT NULL DEFAULT 0,
+        promoted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_used_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        demoted_at DATETIME,
+        UNIQUE(source_type, source_id)
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS entity_recall_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_type TEXT NOT NULL CHECK(entity_type IN ('memory', 'entity', 'contact', 'workstream', 'account')),
+        entity_id TEXT NOT NULL,
+        recall_context TEXT,
+        recalled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     `);
     db.exec(`
@@ -484,6 +512,19 @@ export function getDb(): Database.Database {
       )
     `);
     db.exec(`
+      CREATE TABLE IF NOT EXISTS session_reflections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workflow_slug TEXT,
+        workflow_run_id INTEGER,
+        reflection_type TEXT NOT NULL CHECK(reflection_type IN ('learning', 'preference', 'pattern', 'judgment')),
+        content TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 0.8 CHECK(confidence BETWEEN 0 AND 1),
+        entity_ids_json TEXT,
+        promoted INTEGER NOT NULL DEFAULT 0 CHECK(promoted IN (0, 1)),
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
       CREATE INDEX IF NOT EXISTS idx_permission_events_created_at
       ON permission_events (created_at DESC)
     `);
@@ -559,6 +600,27 @@ export function getDb(): Database.Database {
       CREATE INDEX IF NOT EXISTS idx_shown_items_last_shown_at
       ON shown_items (last_shown_at DESC)
     `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_session_reflections_type
+      ON session_reflections (reflection_type, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_session_reflections_workflow
+      ON session_reflections (workflow_slug, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_memory_promotions_active
+      ON memory_promotions (demoted_at, category, last_used_at DESC)
+      WHERE demoted_at IS NULL
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_entity_recall_log_entity
+      ON entity_recall_log (entity_type, entity_id, recalled_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_entity_recall_log_recent
+      ON entity_recall_log (recalled_at DESC)
+    `);
     try {
       db.prepare(`INSERT INTO conversation_log (role, content, source) VALUES ('system', '__migration_test__', 'test')`).run();
       db.prepare(`DELETE FROM conversation_log WHERE content = '__migration_test__'`).run();
@@ -578,6 +640,11 @@ export function getDb(): Database.Database {
     }
     try {
       db.exec(`ALTER TABLE automation_proposals ADD COLUMN execution_started_at DATETIME`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE memories ADD COLUMN recall_count INTEGER NOT NULL DEFAULT 0`);
     } catch {
       // Column already exists on upgraded databases.
     }
@@ -996,7 +1063,8 @@ export function addMemory(
 export function searchMemories(
   keyword?: string,
   category?: string,
-  limit = 20
+  limit = 20,
+  context?: string,
 ): { id: number; category: string; content: string; source: string; created_at: string }[] {
   const db = getDb();
   const conditions: string[] = [];
@@ -1020,7 +1088,20 @@ export function searchMemories(
 
   if (rows.length > 0) {
     const placeholders = rows.map(() => "?").join(",");
-    db.prepare(`UPDATE memories SET last_accessed = CURRENT_TIMESTAMP WHERE id IN (${placeholders})`).run(...rows.map((r) => r.id));
+    db.prepare(`
+      UPDATE memories
+      SET last_accessed = CURRENT_TIMESTAMP,
+          recall_count = recall_count + 1
+      WHERE id IN (${placeholders})
+    `).run(...rows.map((r) => r.id));
+    const recallContext = context ?? [
+      "search",
+      keyword ? `keyword=${keyword}` : undefined,
+      category ? `category=${category}` : undefined,
+    ].filter((value): value is string => Boolean(value)).join(":");
+    for (const row of rows) {
+      recordRecall("memory", String(row.id), recallContext);
+    }
   }
 
   return rows;
@@ -2079,7 +2160,7 @@ export function upsertEntityCatalogRecord(entity: {
   title?: string;
   summary?: string;
   fingerprint?: string;
-  metadataJson?: string;
+  metadataJson?: string | null;
 }): EntityCatalogRecord {
   const db = getDb();
   db.prepare(`

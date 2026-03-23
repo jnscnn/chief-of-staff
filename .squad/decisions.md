@@ -2,6 +2,17 @@
 
 ## Active Decisions
 
+### 2026-07-25: Neo — M1 Remembering Machine architecture locked
+
+**By:** Neo  
+**Date:** 2026-07-25  
+**Status:** Finalized for implementation  
+**What:** M1 is locked as a tiered-memory system: Tier 1 core context is assembled dynamically from SQLite at session creation and daily refresh; recall frequency uses `memory_promotions`, `entity_recall_log`, and `memories.recall_count`; session reflections run as a post-workflow hook; core context refreshes on both daily schedule and session startup.  
+**Reference:** `.squad/decisions/inbox/neo-m1-architecture.md`  
+**Why:** Keeps memory promotion, reflection capture, and prompt injection decoupled and testable so M1 stays fresh and M2 Relationship Intelligence can build on a stable memory layer.
+
+---
+
 ### 2026-07-22: Max scope is work-only
 
 **By:** User (via session)  

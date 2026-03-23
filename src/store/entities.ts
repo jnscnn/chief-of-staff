@@ -21,6 +21,7 @@ import {
   updateAutomationProposalDedupFields,
   upsertEntityCatalogRecord,
 } from "./db.js";
+import { recordRecall } from "../memory/recall-tracker.js";
 
 export type EntityMetadataValue = string | number | boolean | null;
 export type EntityMetadata = Record<string, EntityMetadataValue>;
@@ -521,6 +522,8 @@ export function getEntityTimeline(canonicalId: string): EntityTimelineEntry[] {
   if (!normalizedCanonicalId || !getEntityCatalogRecord(normalizedCanonicalId)) {
     return [];
   }
+
+  recordRecall("entity", normalizedCanonicalId, "entity-timeline");
 
   const entries = new Map<string, EntityTimelineEntry>();
   const directRelationships = [

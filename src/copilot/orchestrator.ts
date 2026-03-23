@@ -21,6 +21,7 @@ import { resolveModel, type Tier, type RouteResult } from "./router.js";
 import { createPermissionHandler } from "../permissions/policy.js";
 import { primeAcceptedWorkIqSession } from "./workiq.js";
 import { humanizeBackgroundNotification } from "../humanize.js";
+import { getCachedCoreContext } from "../memory/core-context.js";
 import {
   isWorkflowRetryableError,
 } from "../workflow-runs/retries.js";
@@ -384,6 +385,7 @@ async function createOrResumeSession(): Promise<CopilotSession> {
   const client = await ensureClient();
   const { tools, mcpServers, mcpSnapshot, skillDirectories } = getSessionConfig();
   const memorySummary = getMemorySummary();
+  const coreContext = getCachedCoreContext();
 
   const infiniteSessions = {
     enabled: true,
@@ -401,7 +403,10 @@ async function createOrResumeSession(): Promise<CopilotSession> {
         configDir: SESSIONS_DIR,
         streaming: true,
         systemMessage: {
-          content: getOrchestratorSystemMessage(memorySummary || undefined, { selfEditEnabled: config.selfEditEnabled }),
+          content: getOrchestratorSystemMessage(memorySummary || undefined, {
+            selfEditEnabled: config.selfEditEnabled,
+            coreContext,
+          }),
         },
         tools,
         mcpServers,
@@ -426,7 +431,10 @@ async function createOrResumeSession(): Promise<CopilotSession> {
     configDir: SESSIONS_DIR,
     streaming: true,
     systemMessage: {
-      content: getOrchestratorSystemMessage(memorySummary || undefined, { selfEditEnabled: config.selfEditEnabled }),
+      content: getOrchestratorSystemMessage(memorySummary || undefined, {
+        selfEditEnabled: config.selfEditEnabled,
+        coreContext,
+      }),
     },
       tools,
       mcpServers,

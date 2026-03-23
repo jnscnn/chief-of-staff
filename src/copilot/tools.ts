@@ -6,6 +6,7 @@ import {
   ENTITY_CATALOG_TYPES,
   PERMISSION_KINDS,
   PERMISSION_RULE_MODES,
+  SESSION_REFLECTION_TYPES,
   addMemory,
   claimAutomationProposalExecution,
   completeAutomationProposal,
@@ -39,6 +40,7 @@ import { extname, isAbsolute, join, sep, resolve } from "path";
 import { homedir } from "os";
 import { listSkills, createSkill, removeSkill } from "./skills.js";
 import { chiefOfStaffProfile, config, persistModel } from "../config.js";
+import { getGoals } from "../goals.js";
 import { SESSIONS_DIR } from "../paths.js";
 import {
   MAX_COPILOT_SESSION_TOOLS,
@@ -104,6 +106,8 @@ import {
   generateStakeholderBriefing,
   formatStakeholderBriefing,
 } from "../store/stakeholder-memory.js";
+import { getRecentReflections, storeReflection } from "../store/session-reflections.js";
+import { getCachedCoreContext, refreshCoreContext, runPromotionCycle, searchAllMemoryTiers } from "../memory/index.js";
 import { buildMeetingPacket, formatMeetingPacket } from "../proactive/meeting-packet.js";
 import {
   prepareTodoistCreateExecution,
@@ -643,13 +647,19 @@ const CORE_ORCHESTRATOR_TOOL_NAMES = new Set([
   "complete_automation_proposal",
   "complete_todoist_automation_proposal",
   "remember",
+  "store_reflection",
+  "get_recent_reflections",
   "record_inbox_triage_feedback",
   "list_inbox_triage_feedback",
   "recall",
+  "search_memory",
+  "get_core_context",
+  "refresh_core_context",
   "forget",
   "get_accounts",
   "get_contacts",
   "get_workstreams",
+  "get_goals",
   "get_workflow_health_scorecard",
   "get_daily_summary_snapshot",
   "upsert_account",
@@ -2505,6 +2515,33 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       },
     }),
 
+    defineTool("store_reflection", {
+      description:
+        "Store a structured reflection from the current session or workflow run. " +
+        "Use after completing key workflows to capture durable learnings, preferences, patterns, or judgment calls.",
+      parameters: z.object({
+        reflection_type: z.enum(SESSION_REFLECTION_TYPES)
+          .describe("Type of reflection: learning, preference, pattern, or judgment"),
+        content: z.string().trim().min(1).describe("The reflection itself in 1-2 crisp sentences"),
+        confidence: z.number().min(0).max(1).optional().describe("Optional confidence score from 0.0 to 1.0"),
+        entity_ids: z.array(z.string().trim().min(1)).max(12).optional()
+          .describe("Optional related canonical entity IDs or stable labels"),
+        workflow_slug: z.string().trim().min(1).optional()
+          .describe("Optional workflow slug override when storing outside the active workflow context"),
+      }),
+      handler: async (args) => {
+        const reflection = storeReflection({
+          workflowSlug: args.workflow_slug,
+          workflowRunId: deps.getCurrentMessageContext?.()?.workflowRunId,
+          reflectionType: args.reflection_type,
+          content: args.content,
+          confidence: args.confidence,
+          entityIds: args.entity_ids,
+        });
+        return `Reflection #${reflection.id} stored for ${reflection.workflowSlug ?? "interactive-session"}: ${reflection.content}`;
+      },
+    }),
+
     defineTool("record_inbox_triage_feedback", {
       description:
         "Persist a correction or durable preference for inbox triage. " +
@@ -2568,6 +2605,81 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           (m) => `• #${m.id} [${m.category}] ${m.content} (${m.source}, ${m.created_at})`
         );
         return `Found ${results.length} memory/memories:\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("search_memory", {
+      description:
+        "Search across all memory tiers: promoted core facts, long-term memories, session reflections, and the entity catalog.",
+      parameters: z.object({
+        query: z.string().trim().min(1).describe("Search term"),
+        tier: z.enum(["core", "memory", "reflection", "entity", "all"]).optional()
+          .describe("Optional tier filter (default: all)"),
+        limit: z.number().int().min(1).max(20).optional().describe("Max results to return (default 10)"),
+      }),
+      handler: async (args) => {
+        const results = searchAllMemoryTiers({
+          query: args.query,
+          tier: args.tier,
+          limit: args.limit,
+        });
+        if (results.length === 0) {
+          return "No matching memory results found.";
+        }
+
+        const lines = results.map((result) =>
+          `• [${result.tier}] ${result.title} | ${result.content} | ${result.id}`
+        );
+        return `Memory search results:\n${lines.join("\n")}`;
+      },
+    }),
+
+    defineTool("get_core_context", {
+      description:
+        "View the cached Tier 1 core context block that is injected into every orchestrator session.",
+      parameters: z.object({}),
+      handler: async () => {
+        const block = getCachedCoreContext();
+        return block || "The core context cache is empty.";
+      },
+    }),
+
+    defineTool("refresh_core_context", {
+      description:
+        "Refresh the Tier 1 core context cache and run the recall-frequency promotion cycle before rebuilding it.",
+      parameters: z.object({}),
+      handler: async () => {
+        const cycle = runPromotionCycle();
+        refreshCoreContext();
+        return `Core context refreshed. Promotion candidates: ${cycle.candidates}. Newly promoted: ${cycle.promoted}.`;
+      },
+    }),
+
+    defineTool("get_recent_reflections", {
+      description:
+        "List recent stored reflections. Use to inspect what Max has learned from recent workflows " +
+        "or to review learnings for a specific workflow lane.",
+      parameters: z.object({
+        workflow_slug: z.string().trim().min(1).optional().describe("Optional workflow slug filter"),
+        reflection_type: z.enum(SESSION_REFLECTION_TYPES).optional().describe("Optional reflection type filter"),
+        days: z.number().int().min(1).max(90).optional().describe("Only include reflections from the last N days"),
+        limit: z.number().int().min(1).max(25).optional().describe("Max reflections to return (default 10)"),
+      }),
+      handler: async (args) => {
+        const reflections = getRecentReflections({
+          workflowSlug: args.workflow_slug,
+          type: args.reflection_type,
+          days: args.days,
+          limit: args.limit,
+        });
+        if (reflections.length === 0) {
+          return "No recent reflections found.";
+        }
+        const lines = reflections.map((reflection) => {
+          const entities = reflection.entityIds.length > 0 ? ` | entities: ${reflection.entityIds.join(", ")}` : "";
+          return `• #${reflection.id} [${reflection.reflectionType}] ${reflection.workflowSlug ?? "interactive"} | ${reflection.content} | confidence ${reflection.confidence.toFixed(2)}${entities}`;
+        });
+        return `Recent reflections:\n${lines.join("\n")}`;
       },
     }),
 
@@ -2671,6 +2783,29 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
             `${w.account_id ? ` | account_id: ${w.account_id}` : ""}`,
         );
         return `${rows.length} workstream(s):\n${lines.join("\n")}`;
+      },
+    }),    defineTool("get_goals", {
+      description:
+        "Read the current strategic priorities from the user-managed goals file. " +
+        "Use before triage, scheduling, morning briefing, or task prioritization so Max can align recommendations to stated goals.",
+      parameters: z.object({}),
+      handler: async () => {
+        try {
+          const goals = getGoals();
+          if (!goals.exists) {
+            return JSON.stringify({
+              sourcePath: goals.sourcePath,
+              sourceType: goals.sourceType,
+              exists: false,
+              priorities: [],
+              guidance:
+                "No goals file exists yet. Create this file with a top-level `priorities` array containing `name`, `rank`, `description`, and `time_target`.",
+            }, null, 2);
+          }
+          return JSON.stringify(goals, null, 2);
+        } catch (err) {
+          return `Could not read goals from ${chiefOfStaffProfile.goalsPath}: ${describeError(err)}`;
+        }
       },
     }),    defineTool("get_workflow_health_scorecard", {
       description:

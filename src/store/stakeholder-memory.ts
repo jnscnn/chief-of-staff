@@ -1,5 +1,6 @@
 import { getDb } from "./db.js";
 import { getContacts, getWorkstreams } from "./work-context.js";
+import { recordRecall } from "../memory/recall-tracker.js";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -324,6 +325,13 @@ export function generateStakeholderBriefing(opts: {
   account_id?: number;
 }): StakeholderBriefing | null {
   const db = getDb();
+
+  if (opts.contact_id != null) {
+    recordRecall("contact", String(opts.contact_id), "stakeholder-briefing");
+  }
+  if (opts.account_id != null) {
+    recordRecall("account", String(opts.account_id), "stakeholder-briefing");
+  }
 
   // Resolve stakeholder identity
   let stakeholder: StakeholderBriefing["stakeholder"] | null = null;

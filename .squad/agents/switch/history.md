@@ -10,6 +10,16 @@
 
 <!-- Append learnings below -->
 
+📌 M1 "Remembering Machine" proactive test coverage (2026-07-24):
+- **3 new test files** written spec-first (before implementation): `tiered-memory.test.ts` (24 tests), `session-reflections.test.ts` (16 tests), `goals.test.ts` (18 tests).
+- **All fail with ERR_MODULE_NOT_FOUND** — clean syntax, waiting on implementation of `tiered-memory.ts`, `session-reflections.ts`, `goals.ts` in `src/store/`.
+- **M1.1 coverage:** `buildCoreContextBlock` (sections: userProfile, activeWorkstreams, criticalContacts), 2000-token limit enforcement, `compactWorkingMemory` (preserves recent messages, stays under limit), `searchLongTermMemory` (keyword + summary match, case-insensitive).
+- **M1.2 coverage:** `recordEntityRecall` (increments recall_count), `getEntityRecallCount`, `getEntitiesAboveRecallThreshold` (threshold=3, exact match, below stays long-term only).
+- **M1.3 coverage:** `extractSessionLearnings` (types: preference, fact, workflow-insight), `upsertSessionLearnings` (persists to entity_catalog with `source_system='session-reflection'`, idempotent upsert), `deduplicateLearnings` (fingerprint-based, preserves first occurrence).
+- **M1.4 coverage:** `loadGoals` (YAML parse, optional fields, explicit path), missing file → [], invalid YAML → [], empty file → [], non-array YAML → []. `getGoalPriorities` (buckets by priority, no duplicates, loads from disk when called with no argument).
+- **Pattern note:** trinity-unified-roadmap.md did not exist at time of writing; spec was inferred from task brief. M1 = "The Remembering Machine", distinct from os-layer-roadmap M1 "Foundation".
+- **API assumptions:** Implementation must expose the function signatures defined in each test file's header comment. Adjust tests after implementation finalizes API surface.
+
 📌 Telegram expansion Batch 1+2 test coverage (2026-07-23):
 - **24 new tests** added across `formatter.test.ts` (6 tests) and `workflow-surface.test.ts` (18 tests). All pass.
 - **Batch 1 coverage:** Rerun callback parsing (4 tests: valid, edge cases, invalid runId, missing parts), rerun button presence on completed/failed runs (2 tests), rerun button absence on pending/running runs (2 tests), trigger callback parsing (4 tests: valid slugs, empty slug, extra parts).

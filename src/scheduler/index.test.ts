@@ -87,6 +87,7 @@ test("background recurring workflow prompts include shared dedup instructions", 
 
 test("task sync prompt bootstraps Todoist task workgraph backfill before reconciliation", () => {
   const prompt = buildTaskSyncPrompt();
+  assert.match(prompt, /call `get_goals` before prioritizing tasks/i);
   assert.match(prompt, /call `backfill_todoist_tasks_workgraph`/);
   assert.match(
     prompt,
@@ -115,14 +116,21 @@ test("morning brief prompt mentions workflow health scorecard for degraded autom
 
 test("morning brief prompt prioritizes Graph cache and fixed section order", () => {
   const prompt = buildMorningBriefPrompt();
+  assert.match(prompt, /call `get_goals` first/i);
   assert.match(prompt, /Start with Graph cache for speed/i);
   assert.match(prompt, /call `get_calendar_events` with days_ahead=1/i);
   assert.match(prompt, /call `get_recent_mail`/i);
   assert.match(
     prompt,
-    /exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Risk flags`, and `Health`/i,
+    /exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Priority alignment`, `Risk flags`, and `Health`/i,
   );
   assert.match(prompt, /meetings with no prep, back-to-back meetings with no buffer, and unanswered email from key contacts older than 24 hours/i);
+});
+
+test("morning brief prompt includes priority alignment guidance", () => {
+  const prompt = buildMorningBriefPrompt();
+  assert.match(prompt, /Use the `Priority alignment` section/i);
+  assert.match(prompt, /strategic work vs\. reactive work/i);
 });
 
 test("morning brief prompt appends compound risk heads-up guidance", () => {
@@ -179,6 +187,7 @@ test("follow-through loop prompt packages work into the four operating lanes", (
 
 test("inbox delta prompt stages follow-up suggestions through the structured Todoist create executor", () => {
   const prompt = buildInboxDeltaPrompt();
+  assert.match(prompt, /call `get_goals` before ranking messages/i);
   assert.match(prompt, /call `prepare_todoist_create_execution` before staging anything/i);
   assert.match(prompt, /If it reports an existing Todoist task match, reuse that context instead of staging a duplicate create/i);
   assert.match(prompt, /stage that exact `todoist` payload/i);
@@ -220,6 +229,7 @@ test("morning brief prompt calls out stale pending proposals", () => {
 
 test("default workflow seeds match the core cadence plus optional follow-through lanes", () => {
   const workflows = buildDefaultWorkflows();
+  const memoryPromotion = workflows.find((workflow) => workflow.slug === "memory-promotion");
   const inboxDelta = workflows.find((workflow) => workflow.slug === "inbox-delta");
   const taskSync = workflows.find((workflow) => workflow.slug === "task-sync");
   const dailySummary = workflows.find((workflow) => workflow.slug === "daily-summary");
@@ -227,6 +237,20 @@ test("default workflow seeds match the core cadence plus optional follow-through
   const meetingPrep = workflows.find((workflow) => workflow.slug === "meeting-prep-scan");
   const weeklyReview = workflows.find((workflow) => workflow.slug === "weekly-review-draft");
 
+  assert.deepEqual(
+    memoryPromotion && {
+      scheduleKind: memoryPromotion.scheduleKind,
+      hour: memoryPromotion.hour,
+      minute: memoryPromotion.minute,
+      enabled: memoryPromotion.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 15,
+      enabled: true,
+    },
+  );
   assert.deepEqual(
     inboxDelta && {
       scheduleKind: inboxDelta.scheduleKind,

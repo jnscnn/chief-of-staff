@@ -3,7 +3,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { z } from "zod";
 import { readFileSync, writeFileSync } from "fs";
-import { ENV_PATH, ensureMaxHome } from "./paths.js";
+import { ENV_PATH, MAX_HOME, ensureMaxHome } from "./paths.js";
 
 // Load from ~/.max/.env, fall back to cwd .env for dev
 loadEnv({ path: ENV_PATH });
@@ -32,6 +32,7 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_DESTRUCTIVE_ACTION_SCOPES: z.string().optional(),
   CHIEF_OF_STAFF_ACTIVE_HOURS_START: z.string().optional(),
   CHIEF_OF_STAFF_ACTIVE_HOURS_END: z.string().optional(),
+  CHIEF_OF_STAFF_GOALS_PATH: z.string().optional(),
   GRAPH_CLIENT_ID: z.string().min(1).optional(),
   GRAPH_TENANT_ID: z.string().optional(),
 });
@@ -136,6 +137,7 @@ export const chiefOfStaffProfile = {
   vaultHint: raw.CHIEF_OF_STAFF_VAULT_HINT || "G:\\My Drive\\2 Work\\Obsidian\\jc-microsoft",
   inboxAutoFlagEnabled: parsedInboxAutoFlag,
   followupAgentRoot: raw.CHIEF_OF_STAFF_FOLLOWUP_AGENT_ROOT || join(homedir(), "followup-agent"),
+  goalsPath: raw.CHIEF_OF_STAFF_GOALS_PATH || join(MAX_HOME, "goals.yaml"),
   autonomy: {
     todoist: {
       autonomousScopes: parseList(raw.CHIEF_OF_STAFF_TODOIST_AUTONOMOUS_SCOPES, DEFAULT_TODOIST_AUTONOMOUS_SCOPES),
