@@ -3,6 +3,7 @@ import {
   listAutomationProposalEntities,
   createAutomationProposal,
   appendExecutionTrace,
+  decideAutomationProposal,
   type AutomationProposalRecord,
   type AutomationProposalEntityRecord,
   type EntityCatalogRecord,
@@ -20,6 +21,7 @@ export interface CompletionFeedbackAction {
   targetTaskTitle: string;
   artifactSummary: string;
   proposalId?: number;
+  scopeClass?: string;
 }
 
 export interface CompletionFeedbackOptions {
@@ -56,12 +58,15 @@ export function analyzeCompletionFeedback(
   const artifactSummary = buildArtifactSummary(proposal);
 
   for (const sourceTask of sourceTasks) {
+    const taskMetadata = parseTaskMetadata(sourceTask);
+
     // Link artifact back to source task
     feedbackActions.push({
       kind: "link-artifact",
       targetTaskId: extractSourceId(sourceTask),
       targetTaskTitle: sourceTask.title ?? sourceTask.canonicalId,
       artifactSummary,
+      scopeClass: taskMetadata?.scopeClass,
     });
 
     // If this was an email draft for a follow-up task, update the task description
@@ -71,6 +76,7 @@ export function analyzeCompletionFeedback(
         targetTaskId: extractSourceId(sourceTask),
         targetTaskTitle: sourceTask.title ?? sourceTask.canonicalId,
         artifactSummary: `Email draft created: ${proposal.title}`,
+        scopeClass: taskMetadata?.scopeClass,
       });
     }
 
@@ -81,6 +87,7 @@ export function analyzeCompletionFeedback(
         targetTaskId: extractSourceId(sourceTask),
         targetTaskTitle: sourceTask.title ?? sourceTask.canonicalId,
         artifactSummary: `Note created: ${proposal.title}`,
+        scopeClass: taskMetadata?.scopeClass,
       });
     }
 
@@ -91,6 +98,7 @@ export function analyzeCompletionFeedback(
         targetTaskId: extractSourceId(sourceTask),
         targetTaskTitle: sourceTask.title ?? sourceTask.canonicalId,
         artifactSummary: `All deliverables completed via proposal #${proposalId}.`,
+        scopeClass: taskMetadata?.scopeClass,
       });
     }
   }
@@ -145,10 +153,13 @@ export function stageCompletionFeedbackProposals(
     });
 
     if (proposalId) {
+      if (update.scopeClass === "managed") {
+        decideAutomationProposal(proposalId, "approved", "Auto-approved: source task is managed.");
+      }
       appendExecutionTrace({
         proposalId: feedback.proposalId,
         eventKind: "completion_feedback_staged",
-        message: `Staged task description update proposal #${proposalId} for task '${update.targetTaskTitle}'.`,
+        message: `Staged task description update proposal #${proposalId} for task '${update.targetTaskTitle}'${update.scopeClass === "managed" ? " (auto-approved)" : ""}.`,
       });
       stagedCount++;
     }
@@ -172,10 +183,13 @@ export function stageCompletionFeedbackProposals(
     });
 
     if (proposalId) {
+      if (completion.scopeClass === "managed") {
+        decideAutomationProposal(proposalId, "approved", "Auto-approved: source task is managed.");
+      }
       appendExecutionTrace({
         proposalId: feedback.proposalId,
         eventKind: "completion_feedback_staged",
-        message: `Staged task completion proposal #${proposalId} for task '${completion.targetTaskTitle}'.`,
+        message: `Staged task completion proposal #${proposalId} for task '${completion.targetTaskTitle}'${completion.scopeClass === "managed" ? " (auto-approved)" : ""}.`,
       });
       stagedCount++;
     }

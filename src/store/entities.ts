@@ -133,6 +133,27 @@ export function upsertCanonicalEntity(entity: CanonicalEntityDescriptor): Entity
   });
 }
 
+export function updateEntityCatalogMetadata(canonicalId: string, patch: Record<string, unknown>): void {
+  const existing = getEntityCatalogRecord(canonicalId);
+  if (!existing) return;
+
+  const currentMetadata: Record<string, unknown> = existing.metadataJson
+    ? JSON.parse(existing.metadataJson) as Record<string, unknown>
+    : {};
+  const merged = { ...currentMetadata, ...patch };
+
+  upsertEntityCatalogRecord({
+    canonicalId: existing.canonicalId,
+    entityType: existing.entityType,
+    sourceSystem: existing.sourceSystem,
+    sourceKey: existing.sourceKey,
+    title: existing.title ?? undefined,
+    summary: existing.summary ?? undefined,
+    fingerprint: existing.fingerprint ?? undefined,
+    metadataJson: JSON.stringify(merged),
+  });
+}
+
 export function linkAutomationProposalEntities(
   proposalId: number,
   entities: CanonicalEntityDescriptor[],
@@ -298,6 +319,32 @@ export function recordTaskTargetAutolinkEvents(
       linkedTargetEntityRole: "target",
     },
   })));
+}
+
+export function recordCreatedFromProposalRelationships(
+  createdEntityId: string,
+  proposalId: number,
+  sourceEntities: Array<{ canonicalId: string }>,
+  options: { workflowRunId?: number | null } = {},
+): number {
+  if (sourceEntities.length === 0) return 0;
+
+  const relationships: EntityRelationshipWrite[] = sourceEntities.map((source) => ({
+    relationKey: buildEntityRelationshipKey({
+      fromEntityId: createdEntityId,
+      relationshipType: "created-from-proposal",
+      toEntityId: source.canonicalId,
+      proposalId,
+    }),
+    fromEntityId: createdEntityId,
+    relationshipType: "created-from-proposal" as const,
+    toEntityId: source.canonicalId,
+    proposalId,
+    workflowRunId: options.workflowRunId,
+    createdBy: "mutation" as const,
+  }));
+
+  return recordEntityRelationships(relationships);
 }
 
 function buildAutomationProposalEntityRelationships(

@@ -92,6 +92,8 @@ export interface TodoistTaskEnrichment {
   suggestedDescription?: string;
   linkedEntityIds: string[];
   reasons: string[];
+  enrichedAt?: string;
+  enrichmentVersion?: number;
 }
 
 export interface TodoistPreparedEnrichmentExecution extends TodoistPreparedExecution<TodoistUpdateRequest> {
@@ -262,6 +264,33 @@ export function prepareTodoistEnrichmentExecution(
           `Todoist task '${parsed.taskId}' is not classified yet. Run backfill_todoist_tasks_workgraph before structured enrichment.`,
       });
       continue;
+    }
+
+    const enrichmentCooldownDays = 7;
+    if (parsed.record.metadataJson) {
+      try {
+        const meta = JSON.parse(parsed.record.metadataJson) as Record<string, unknown>;
+        if (typeof meta.enrichedAt === "string") {
+          const enrichedDate = new Date(meta.enrichedAt);
+          const cooldownMs = enrichmentCooldownDays * 24 * 60 * 60 * 1000;
+          const elapsedMs = Date.now() - enrichedDate.getTime();
+          if (elapsedMs < cooldownMs) {
+            const elapsedDays = Math.floor(elapsedMs / (24 * 60 * 60 * 1000));
+            tasks.push({
+              taskId: parsed.taskId,
+              canonicalId: parsed.record.canonicalId,
+              title: parsed.record.title ?? undefined,
+              scopeClass: parsed.metadata.scopeClass,
+              managedBy: parsed.metadata.managedBy,
+              path: "blocked",
+              reason: `Todoist task '${parsed.taskId}' was enriched ${elapsedDays}d ago (cooldown: ${enrichmentCooldownDays}d).`,
+            });
+            continue;
+          }
+        }
+      } catch {
+        // Ignore metadata parse errors
+      }
     }
 
     const enrichment = buildTaskEnrichment(parsed, entityByCanonicalId);

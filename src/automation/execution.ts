@@ -9,8 +9,10 @@ import {
   claimAutomationProposalExecution,
   completeAutomationProposal,
   getAutomationProposal,
+  getEntityCatalogRecord,
   listStuckAutomationProposals,
   listEntityCatalogRecords,
+  listAutomationProposalEntities,
   type AutomationProposalRecord,
   type EntityCatalogRecord,
 } from "../store/db.js";
@@ -19,6 +21,9 @@ import {
   linkAutomationProposalEntities,
   recordAutomationProposalAutolinkEvents,
   recordAutomationProposalEntityRelationships,
+  recordCreatedFromProposalRelationships,
+  updateEntityCatalogMetadata,
+  upsertCanonicalEntity,
 } from "../store/entities.js";
 import {
   formatWorkflowRetryLine,
@@ -285,6 +290,9 @@ function executeLocalNotesProposal(proposal: AutomationProposalRecord): void {
     ? syncAppliedLocalWriteEntity(proposal, "note", plan.value)
     : undefined;
   const applied = outcome.ok;
+  if (applied) {
+    recordCreatedFromProposalForAppliedProposal(proposal);
+  }
   completeAutomationProposal(
     proposal.id,
     applied ? "applied" : "failed",
@@ -343,6 +351,29 @@ async function executeEmailDraftProposal(proposal: AutomationProposalRecord): Pr
     const { createDraft } = await import("../graph/mail.js");
     const result = await createDraft(payload.to, payload.subject, payload.body, payload.threadId);
     recordProposalExecutionTrace(proposal.id, "email_draft_created", `Draft created in Outlook: id=${result.id}`);
+
+    try {
+      const emailEntity = upsertCanonicalEntity({
+        type: "email",
+        provider: "outlook",
+        sourceId: result.id,
+        title: payload.subject,
+        summary: proposal.summary,
+        role: "target",
+      });
+      linkAutomationProposalEntities(proposal.id, [{
+        type: "email",
+        canonicalId: emailEntity.canonicalId,
+        role: "target",
+      }], {
+        workflowRunId: proposal.workflowRunId ?? undefined,
+        workflowEntityEventKind: "proposal_applied",
+      });
+      recordCreatedFromProposalForAppliedProposal(proposal, emailEntity.canonicalId);
+    } catch {
+      // Entity tracking is non-blocking
+    }
+
     completeAutomationProposal(proposal.id, "applied", `Email draft created in Outlook Drafts (id: ${result.id}). Review and send from Outlook.`);
     triggerCompletionFeedback(proposal.id);
   } catch (err) {
@@ -470,6 +501,9 @@ export function triggerCompletionFeedback(proposalId: number): number {
   try {
     const proposal = getAutomationProposal(proposalId);
     if (!proposal || proposal.status !== "applied") return 0;
+
+    // Guard: prevent recursive feedback loops from completion-feedback proposals
+    if (proposal.sourceWorkflow === "completion-feedback") return 0;
 
     const feedback = analyzeCompletionFeedback(proposalId);
     if (feedback.feedbackActions.length === 0) return 0;
@@ -1344,6 +1378,40 @@ function recordAppliedProposalAutolinks(
   }
 }
 
+function recordCreatedFromProposalForAppliedProposal(
+  proposal: AutomationProposalRecord,
+  createdEntityId?: string,
+): void {
+  try {
+    const entities = listAutomationProposalEntities(proposal.id);
+    const targetId = createdEntityId
+      ?? entities.find((e) => e.entityRole === "target")?.canonicalId;
+    if (!targetId) return;
+
+    const sourceEntities = entities.filter(
+      (e) => e.entityType === "task"
+        && e.sourceSystem === "todoist"
+        && (e.entityRole === "source" || e.entityRole === "context"),
+    );
+    recordCreatedFromProposalRelationships(targetId, proposal.id, sourceEntities, {
+      workflowRunId: proposal.workflowRunId,
+    });
+  } catch {
+    // Entity relationship tracking is non-blocking
+  }
+}
+
+function parseEnrichmentVersion(canonicalId: string): number {
+  try {
+    const record = getEntityCatalogRecord(canonicalId);
+    if (!record?.metadataJson) return 0;
+    const meta = JSON.parse(record.metadataJson) as Record<string, unknown>;
+    return typeof meta.enrichmentVersion === "number" ? meta.enrichmentVersion : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function linkAppliedTodoistTaskEntity(
   proposalId: number,
   task: AppliedTodoistTaskResult,
@@ -1440,6 +1508,24 @@ export function linkAppliedTodoistTaskEntity(
       sourceWorkflow: proposal.sourceWorkflow,
       todoistTaskId: taskId,
     });
+
+    // Phase 2: Record created-from-proposal relationships from this task to source entities
+    const taskEntityId = linkedEntities.find((e) => e.entityRole === "target")?.canonicalId;
+    if (taskEntityId) {
+      recordCreatedFromProposalForAppliedProposal(proposal, taskEntityId);
+
+      // Phase 1: Track enrichment state if this was an enrichment-type update
+      const hasFeedbackSource = payload.value.feedbackSource !== undefined
+        && payload.value.feedbackSource !== null;
+      if (proposal.action === "update_task" && !hasFeedbackSource) {
+        const prevVersion = parseEnrichmentVersion(taskEntityId);
+        updateEntityCatalogMetadata(taskEntityId, {
+          enrichedAt: new Date().toISOString(),
+          enrichmentVersion: prevVersion + 1,
+        });
+      }
+    }
+
     return undefined;
   } catch (err) {
     return `Task catalog sync failed for automation proposal #${proposalId}: ${formatError(err)}`;
