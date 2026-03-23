@@ -45,18 +45,18 @@ const FABRIC_WORKER_SERVER_HINTS = [/\bfabric\b/iu, /\bpower\s*bi\b/iu, /\bdax\b
  * the hard 128-tool API limit.
  */
 const MCP_SERVER_TOOL_BUDGETS: Record<string, number> = {
-  qmd: 24,
-  todoist: 20,
-  workiq: 22,
-  context7: 12,
-  "microsoft-learn": 12,
-  playwright: 18,
-  "excel-mcp": 12,
-  powerpoint: 12,
-  "ppt-mcp": 12,
-  fabric: 12,
+  qmd: 8,
+  todoist: 10,
+  workiq: 12,
+  context7: 8,
+  "microsoft-learn": 8,
+  playwright: 12,
+  "excel-mcp": 8,
+  powerpoint: 8,
+  "ppt-mcp": 8,
+  fabric: 8,
 };
-const DEFAULT_MCP_SERVER_TOOL_BUDGET = 16;
+const DEFAULT_MCP_SERVER_TOOL_BUDGET = 10;
 /**
  * Orchestrator only needs workflow-essential servers; reference/browser servers
  * are delegated to workers. Keeps the orchestrator tool count under the API
