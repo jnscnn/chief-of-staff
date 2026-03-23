@@ -4,13 +4,11 @@ import { sendToOrchestrator, cancelCurrentMessage, getWorkers, getLastRouteResul
 import {
   decideAutomationProposal,
   getAutomationProposal,
-  getWorkflowRun,
   listAutomationProposalEntities,
+  listAutomationProposals,
   listExecutionTraces,
   listWorkflowRuns,
   searchMemories,
-  type ExecutionTraceRecord,
-  type WorkflowRunRecord,
 } from "../store/db.js";
 import { listSkills } from "../copilot/skills.js";
 import {
@@ -31,17 +29,24 @@ import {
   type ProposalListFilter,
   type TelegramInlineScreen,
 } from "./proposal-surface.js";
+import {
+  buildRunDetailScreen,
+  buildRunListScreen,
+  buildRunNotFoundScreen,
+  buildRunQuickActionKeyboard,
+  parseRunCallbackData,
+} from "./workflow-surface.js";
+import {
+  buildCommandPalette,
+  buildStatusCard,
+  parseCommandCallbackData,
+} from "./command-palette.js";
 import { queueApprovedProposalExecution as scheduleApprovedProposalExecution } from "../automation/execution.js";
 import { formatHumanizedTelegramMessage } from "../humanize.js";
 import {
-  describeWorkflowRunList,
-  formatWorkflowRunListTimestamp,
-  formatWorkflowRunStatusText,
-  getWorkflowRunOutcomePreview,
   parseWorkflowRunCommand,
-  summarizeWorkflowRunText,
-  type WorkflowRunCommand,
 } from "../workflow-runs/observability.js";
+import { toTelegramHtml, toTelegramText } from "./formatter.js";
 
 let bot: Bot | undefined;
 const TELEGRAM_REPLY_STYLE_GUIDANCE =
@@ -239,148 +244,53 @@ async function showProposalDetail(
   await replyWithInlineScreen(ctx, screen, replyParams);
 }
 
-function formatTraceLines(traces: readonly ExecutionTraceRecord[]): string | undefined {
-  if (traces.length === 0) {
+async function showRunList(
+  ctx: Context,
+  filter: "recent" | "running" | "completed" | "failed" | "pending",
+  page: number,
+  mode: "reply" | "edit" = "reply",
+): Promise<void> {
+  const screen = buildRunListScreen(filter, page);
+  if (mode === "edit") {
+    await editOrReplyWithInlineScreen(ctx, screen);
+    return;
+  }
+  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+  await replyWithInlineScreen(ctx, screen, replyParams);
+}
+
+async function showRunDetail(
+  ctx: Context,
+  runId: number,
+  navigation: { filter: "recent" | "running" | "completed" | "failed" | "pending"; page: number },
+  mode: "reply" | "edit" = "reply",
+): Promise<void> {
+  const run = listWorkflowRuns({ limit: 100 }).find((r) => r.id === runId);
+  const screen = run
+    ? buildRunDetailScreen(run, navigation)
+    : buildRunNotFoundScreen(runId, navigation);
+  if (mode === "edit") {
+    await editOrReplyWithInlineScreen(ctx, screen);
+    return;
+  }
+  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+  await replyWithInlineScreen(ctx, screen, replyParams);
+}
+
+function mergeQuickActionKeyboards(text: string): InlineKeyboard | undefined {
+  const proposalKb = buildProposalQuickActionKeyboard(text);
+  const runKb = buildRunQuickActionKeyboard(text);
+  if (!proposalKb && !runKb) {
     return undefined;
   }
-  return traces.map((trace) => `${trace.createdAt} · ${trace.message}`).join("\n");
+  return proposalKb ?? runKb;
 }
 
-function formatWorkflowRunTelegramStatus(status: WorkflowRunRecord["status"]): string {
-  const label = formatWorkflowRunStatusText(status);
-  switch (status) {
-    case "pending":
-      return `⏳ ${label}`;
-    case "running":
-      return `🏃 ${label}`;
-    case "completed":
-      return `✅ ${label}`;
-    case "failed":
-      return `⚠️ ${label}`;
-  }
-}
-
-function buildWorkflowRunListText(
-  command: Extract<WorkflowRunCommand, { kind: "list" }>,
-  runs: WorkflowRunRecord[],
-): string {
-  if (runs.length === 0) {
-    const emptyText = command.filters.workflowSlug
-      ? `No runs yet for ${command.filters.workflowSlug}.`
-      : command.filters.status
-        ? `No ${command.filters.status} runs right now.`
-        : "No recent runs yet.";
-    return `${describeWorkflowRunList(command.filters)}\n\n${emptyText}`;
-  }
-
-  const blocks = [
-    describeWorkflowRunList(command.filters),
-    ...runs.map((run) => {
-      const preview = getWorkflowRunOutcomePreview(run, {
-        maxLength: 160,
-        singleLine: true,
-      });
-      const lines = [
-        `• #${run.id} ${formatWorkflowRunTelegramStatus(run.status)} — ${run.workflowSlug}`,
-        `  ${run.triggerKind} · ${formatWorkflowRunListTimestamp(run)}`,
-      ];
-      if (preview) {
-        lines.push(`  ${preview.label}: ${preview.text}`);
-      }
-      return lines.join("\n");
-    }),
-    "Use /runs show <id> for details.",
-  ];
-
-  return blocks.join("\n\n");
-}
-
-function buildWorkflowRunDetailText(run: WorkflowRunRecord): string {
-  const header = [
-    `Workflow run #${run.id}`,
-    `${formatWorkflowRunTelegramStatus(run.status)} · ${run.workflowSlug}`,
-    `Trigger: ${run.triggerKind}`,
-    `Created: ${run.createdAt}`,
-  ];
-  if (run.scheduledFor) {
-    header.push(`Scheduled: ${run.scheduledFor}`);
-  }
-  if (run.startedAt) {
-    header.push(`Started: ${run.startedAt}`);
-  }
-  if (run.completedAt) {
-    header.push(`Completed: ${run.completedAt}`);
-  }
-  header.push(`Updated: ${run.updatedAt}`);
-
-  const blocks = [header.join("\n")];
-  if (run.status === "completed") {
-    const result = summarizeWorkflowRunText(run.resultSummary, {
-      kind: "result",
-      workflowSlug: run.workflowSlug,
-      maxLength: 1_000,
-      maxLines: 6,
-      singleLine: false,
-    });
-    if (result) {
-      blocks.push(`Result\n${result}`);
-    }
-  } else if (run.status === "failed") {
-    const error = summarizeWorkflowRunText(run.errorMessage, {
-      kind: "error",
-      workflowSlug: run.workflowSlug,
-      maxLength: 1_000,
-      maxLines: 6,
-      singleLine: false,
-    });
-    if (error) {
-      blocks.push(`Error\n${error}`);
-    }
-  } else {
-    const preview = getWorkflowRunOutcomePreview(run, {
-      maxLength: 320,
-      singleLine: false,
-    });
-    if (preview) {
-      blocks.push(`${preview.label}\n${preview.text}`);
-    }
-  }
-
-  const traceText = formatTraceLines(listExecutionTraces({ workflowRunId: run.id, limit: 8 }));
-  if (traceText) {
-    blocks.push(`Trace\n${traceText}`);
-  }
-
-  return blocks.join("\n\n");
-}
-
-async function replyWithWorkflowRunText(ctx: Context, text: string): Promise<void> {
-  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
-  if (replyParams) {
-    await ctx.reply(text, { reply_parameters: replyParams });
-    return;
-  }
-  await ctx.reply(text);
-}
-
-async function showWorkflowRunList(
+async function dispatchTelegramPrompt(
   ctx: Context,
-  command: Extract<WorkflowRunCommand, { kind: "list" }>,
+  prompt: string,
+  commandName?: string,
 ): Promise<void> {
-  const runs = listWorkflowRuns(command.filters);
-  await replyWithWorkflowRunText(ctx, buildWorkflowRunListText(command, runs));
-}
-
-async function showWorkflowRunDetail(ctx: Context, runId: number): Promise<void> {
-  const run = getWorkflowRun(runId);
-  if (!run) {
-    await replyWithWorkflowRunText(ctx, `Workflow run #${runId} not found.`);
-    return;
-  }
-  await replyWithWorkflowRunText(ctx, buildWorkflowRunDetailText(run));
-}
-
-async function dispatchTelegramPrompt(ctx: Context, prompt: string): Promise<void> {
   if (!ctx.chat || !ctx.message) {
     await ctx.reply("This command is only available from a chat message.");
     return;
@@ -413,7 +323,10 @@ async function dispatchTelegramPrompt(ctx: Context, prompt: string): Promise<voi
       if (done) {
         delivered = true;
         stopTyping();
-        void replyWithFormattedMessage(ctx, text, replyParams, buildProposalQuickActionKeyboard(text));
+        const quickActions = mergeQuickActionKeyboards(text);
+        const palette = commandName ? buildCommandPalette(commandName) : undefined;
+        const keyboard = quickActions ?? palette?.keyboard;
+        void replyWithFormattedMessage(ctx, text, replyParams, keyboard);
       }
     },
   ).catch((error) => {
@@ -422,6 +335,62 @@ async function dispatchTelegramPrompt(ctx: Context, prompt: string): Promise<voi
       return replyWithDispatchError(ctx, replyParams);
     }
     return undefined;
+  }).finally(() => {
+    stopTyping();
+  });
+}
+
+const COMMAND_PROMPTS: Record<string, (scope?: string) => string> = {
+  inbox: (scope) => buildTelegramCommandPrompt("inbox", buildInboxDeltaPrompt({ userInitiated: true, forceReviewOnly: true }), scope),
+  tasks: (scope) => buildTelegramCommandPrompt("tasks", buildTaskSyncPrompt({ userInitiated: true }), scope),
+  briefing: (scope) => buildTelegramCommandPrompt("briefing", buildMorningBriefPrompt({ userInitiated: true }), scope),
+  prep: (scope) => buildTelegramCommandPrompt("prep", buildMeetingPrepScanPrompt({ userInitiated: true }), scope),
+  ops: (scope) => buildTelegramCommandPrompt("ops", buildFollowThroughLoopPrompt({ userInitiated: true }), scope),
+};
+
+async function handleCommandFromCallback(ctx: Context, command: string): Promise<void> {
+  const promptBuilder = COMMAND_PROMPTS[command];
+  if (!promptBuilder || !bot || !ctx.chat) {
+    return;
+  }
+  const chatId = ctx.chat.id;
+  let typingInterval: ReturnType<typeof setInterval> | undefined;
+  const startTyping = () => {
+    void ctx.api.sendChatAction(chatId, "typing").catch(() => {});
+    typingInterval = setInterval(() => {
+      void ctx.api.sendChatAction(chatId, "typing").catch(() => {});
+    }, 4000);
+  };
+  const stopTyping = () => {
+    if (typingInterval) {
+      clearInterval(typingInterval);
+      typingInterval = undefined;
+    }
+  };
+
+  startTyping();
+  void sendToOrchestrator(
+    promptBuilder(),
+    { type: "telegram", chatId, messageId: 0 },
+    (text: string, done: boolean) => {
+      if (done) {
+        stopTyping();
+        const quickActions = mergeQuickActionKeyboards(text);
+        const palette = buildCommandPalette(command);
+        const keyboard = quickActions ?? palette?.keyboard;
+        void ctx.reply(toTelegramHtml(text), {
+          parse_mode: "HTML",
+          ...(keyboard ? { reply_markup: keyboard } : {}),
+        }).catch(() =>
+          ctx.reply(toTelegramText(text), {
+            ...(keyboard ? { reply_markup: keyboard } : {}),
+          }).catch(() => {})
+        );
+      }
+    },
+  ).catch((error) => {
+    console.error("[max] Telegram command callback dispatch failed:", error);
+    stopTyping();
   }).finally(() => {
     stopTyping();
   });
@@ -446,27 +415,47 @@ export function createBot(): Bot {
 
   // /start and /help
   bot.command("start", (ctx) => ctx.reply("Max is online. Send me anything."));
-  bot.command("help", (ctx) =>
-    ctx.reply(
-      "I'm Max, your AI daemon.\n\n" +
-        "Just send me a message and I'll handle it.\n\n" +
-        "Commands:\n" +
-        "/cancel — Cancel the current message\n" +
-        "/model — Show current model\n" +
-        "/model <name> — Switch model\n" +
-        "/inbox — Run inbox triage now\n" +
-        "/prep — Prep the next meeting\n" +
-        "/tasks — Review task hygiene\n" +
-        "/briefing — Run a full briefing now\n" +
-        "/memory — Show stored memories\n" +
-        "/proposals — Review automation proposals\n" +
-        "/runs — Inspect recent or failed workflow runs\n" +
-        "/skills — List installed skills\n" +
-        "/workers — List active worker sessions\n" +
-        "/restart — Restart Max\n" +
-        "/help — Show this help"
-    )
-  );
+  bot.command("help", async (ctx) => {
+    const text = [
+      "# Max",
+      "",
+      "Send a message and I'll handle it.",
+      "",
+      "**Workflows**",
+      "• /briefing — Full briefing",
+      "• /inbox — Inbox triage",
+      "• /tasks — Task hygiene",
+      "• /prep — Meeting prep",
+      "• /ops — Follow-through loop",
+      "",
+      "**Control**",
+      "• /status — Quick dashboard",
+      "• /proposals — Automation proposals",
+      "• /runs — Workflow runs",
+      "• /workers — Active workers",
+      "• /skills — Installed skills",
+      "• /memory — Stored memories",
+      "",
+      "**System**",
+      "• /model — Show or switch model",
+      "• /cancel — Cancel current message",
+      "• /restart — Restart Max",
+    ].join("\n");
+    const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+    const palette = buildCommandPalette("status");
+    try {
+      await ctx.reply(toTelegramHtml(text), {
+        parse_mode: "HTML",
+        ...(replyParams ? { reply_parameters: replyParams } : {}),
+        ...(palette ? { reply_markup: palette.keyboard } : {}),
+      });
+    } catch {
+      await ctx.reply(toTelegramText(text), {
+        ...(replyParams ? { reply_parameters: replyParams } : {}),
+        ...(palette ? { reply_markup: palette.keyboard } : {}),
+      });
+    }
+  });
   bot.command("cancel", async (ctx) => {
     const cancelled = await cancelCurrentMessage();
     await ctx.reply(cancelled ? "⛔ Cancelled." : "Nothing to cancel.");
@@ -507,30 +496,35 @@ export function createBot(): Bot {
         buildInboxDeltaPrompt({ userInitiated: true, forceReviewOnly: true }),
         ctx.match?.trim(),
       ),
+      "inbox",
     );
   });
   bot.command("prep", async (ctx) => {
     await dispatchTelegramPrompt(
       ctx,
       buildTelegramCommandPrompt("prep", buildMeetingPrepScanPrompt({ userInitiated: true }), ctx.match?.trim()),
+      "prep",
     );
   });
   bot.command("tasks", async (ctx) => {
     await dispatchTelegramPrompt(
       ctx,
       buildTelegramCommandPrompt("tasks", buildTaskSyncPrompt({ userInitiated: true }), ctx.match?.trim()),
+      "tasks",
     );
   });
   bot.command("ops", async (ctx) => {
     await dispatchTelegramPrompt(
       ctx,
       buildTelegramCommandPrompt("ops", buildFollowThroughLoopPrompt({ userInitiated: true }), ctx.match?.trim()),
+      "ops",
     );
   });
   bot.command("briefing", async (ctx) => {
     await dispatchTelegramPrompt(
       ctx,
       buildTelegramCommandPrompt("briefing", buildMorningBriefPrompt({ userInitiated: true }), ctx.match?.trim()),
+      "briefing",
     );
   });
   bot.command("memory", async (ctx) => {
@@ -559,33 +553,95 @@ export function createBot(): Bot {
   bot.command("runs", async (ctx) => {
     const command = parseWorkflowRunCommand(ctx.match, { defaultLimit: 6 });
     if (!command) {
-      await ctx.reply("Usage: /runs [recent|failed|workflow <slug>|show <id>]");
+      await ctx.reply("Usage: /runs [recent|failed|show <id>]");
       return;
     }
 
     if (command.kind === "detail") {
-      await showWorkflowRunDetail(ctx, command.runId);
+      await showRunDetail(ctx, command.runId, { filter: "recent", page: 0 });
       return;
     }
 
-    await showWorkflowRunList(ctx, command);
+    const filter = command.filters.status ?? "recent";
+    await showRunList(ctx, filter as "recent" | "running" | "completed" | "failed" | "pending", 0);
+  });
+  bot.command("status", async (ctx) => {
+    const workers = Array.from(getWorkers().values());
+    const recentRuns = listWorkflowRuns({ limit: 20 });
+    const failedRuns = listWorkflowRuns({ status: "failed", limit: 20 });
+    const pendingProposals = listAutomationProposals("pending", 100);
+
+    const text = buildStatusCard(
+      { model: config.copilotModel },
+      { total: workers.length, running: workers.filter((w) => w.status === "running").length },
+      { recent: recentRuns.length, failed: failedRuns.length },
+      { pending: pendingProposals.length },
+    );
+    const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+    const palette = buildCommandPalette("status");
+    try {
+      await ctx.reply(toTelegramHtml(text), {
+        parse_mode: "HTML",
+        ...(replyParams ? { reply_parameters: replyParams } : {}),
+        ...(palette ? { reply_markup: palette.keyboard } : {}),
+      });
+    } catch {
+      await ctx.reply(toTelegramText(text), {
+        ...(replyParams ? { reply_parameters: replyParams } : {}),
+        ...(palette ? { reply_markup: palette.keyboard } : {}),
+      });
+    }
   });
   bot.command("skills", async (ctx) => {
     const skills = listSkills();
     if (skills.length === 0) {
       await ctx.reply("No skills installed.");
-    } else {
-      const lines = skills.map((s) => `• ${s.name} (${s.source}) — ${s.description}`);
-      await ctx.reply(lines.join("\n"));
+      return;
+    }
+    const text = [
+      `# Skills (${skills.length})`,
+      "",
+      ...skills.map((s) => `• **${s.name}** (${s.source})\n  ${s.description}`),
+    ].join("\n");
+    const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+    try {
+      await ctx.reply(toTelegramHtml(text), {
+        parse_mode: "HTML",
+        ...(replyParams ? { reply_parameters: replyParams } : {}),
+      });
+    } catch {
+      await ctx.reply(toTelegramText(text), {
+        ...(replyParams ? { reply_parameters: replyParams } : {}),
+      });
     }
   });
   bot.command("workers", async (ctx) => {
     const workers = Array.from(getWorkers().values());
     if (workers.length === 0) {
       await ctx.reply("No active worker sessions.");
-    } else {
-      const lines = workers.map((w) => `• ${w.name} (${w.workingDir}) — ${w.status}`);
-      await ctx.reply(lines.join("\n"));
+      return;
+    }
+    const statusIcon = (s: string) => s === "running" ? "🏃" : s === "error" ? "⚠️" : "💤";
+    const text = [
+      `# Workers (${workers.length})`,
+      "",
+      ...workers.map((w) => {
+        const lines = [`• ${statusIcon(w.status)} **${w.name}** — ${w.status}`];
+        if (w.workingDir) lines.push(`  📁 ${w.workingDir}`);
+        if (w.originChannel) lines.push(`  Channel: ${w.originChannel}`);
+        return lines.join("\n");
+      }),
+    ].join("\n");
+    const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+    try {
+      await ctx.reply(toTelegramHtml(text), {
+        parse_mode: "HTML",
+        ...(replyParams ? { reply_parameters: replyParams } : {}),
+      });
+    } catch {
+      await ctx.reply(toTelegramText(text), {
+        ...(replyParams ? { reply_parameters: replyParams } : {}),
+      });
     }
   });
   bot.command("restart", async (ctx) => {
@@ -597,8 +653,94 @@ export function createBot(): Bot {
     }, 500);
   });
   bot.on("callback_query:data", async (ctx) => {
-    const action = parseProposalCallbackData(ctx.callbackQuery.data);
+    const data = ctx.callbackQuery.data;
+
+    // Route command palette callbacks
+    const cmdAction = parseCommandCallbackData(data);
+    if (cmdAction) {
+      try {
+        switch (cmdAction.command) {
+          case "inbox":
+          case "tasks":
+          case "briefing":
+          case "prep":
+          case "ops":
+            await ctx.answerCallbackQuery({ text: `Running /${cmdAction.command}…` }).catch(() => {});
+            // Simulate the command by dispatching its prompt
+            await handleCommandFromCallback(ctx, cmdAction.command);
+            return;
+          case "proposals":
+            await showProposalList(ctx, "pending", 0);
+            await ctx.answerCallbackQuery().catch(() => {});
+            return;
+          case "runs":
+            await showRunList(ctx, "recent", 0);
+            await ctx.answerCallbackQuery().catch(() => {});
+            return;
+          case "workers": {
+            const workers = Array.from(getWorkers().values());
+            const statusIcon = (s: string) => s === "running" ? "🏃" : s === "error" ? "⚠️" : "💤";
+            const text = workers.length === 0
+              ? "No active worker sessions."
+              : [
+                `# Workers (${workers.length})`,
+                "",
+                ...workers.map((w) => {
+                  const lines = [`• ${statusIcon(w.status)} **${w.name}** — ${w.status}`];
+                  if (w.workingDir) lines.push(`  📁 ${w.workingDir}`);
+                  return lines.join("\n");
+                }),
+              ].join("\n");
+            const chatId = ctx.chat?.id;
+            const messageId = ctx.callbackQuery?.message?.message_id;
+            if (chatId && messageId) {
+              try {
+                await ctx.api.editMessageText(chatId, messageId, toTelegramHtml(text), { parse_mode: "HTML" });
+              } catch {
+                await ctx.reply(toTelegramText(text));
+              }
+            } else {
+              await ctx.reply(toTelegramText(text));
+            }
+            await ctx.answerCallbackQuery().catch(() => {});
+            return;
+          }
+          default:
+            await ctx.answerCallbackQuery({ text: `Unknown command: ${cmdAction.command}` }).catch(() => {});
+            return;
+        }
+      } catch (error) {
+        console.error("[max] Telegram command callback failed:", error);
+        await ctx.answerCallbackQuery({ text: "Something went wrong.", show_alert: true }).catch(() => {});
+        return;
+      }
+    }
+
+    // Route workflow run callbacks
+    const runAction = parseRunCallbackData(data);
+    if (runAction) {
+      try {
+        if (runAction.kind === "run_list") {
+          await showRunList(ctx, runAction.navigation.filter, runAction.navigation.page, "edit");
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+        if (runAction.kind === "run_detail") {
+          await showRunDetail(ctx, runAction.runId, runAction.navigation, "edit");
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+      } catch (error) {
+        console.error("[max] Telegram run interaction failed:", error);
+        await ctx.answerCallbackQuery({ text: "Something went wrong. Try /runs again.", show_alert: true }).catch(() => {});
+        return;
+      }
+    }
+
+    // Route proposal callbacks
+    const action = parseProposalCallbackData(data);
     if (!action) {
+      await ctx.answerCallbackQuery().catch(() => {});
       return;
     }
 
@@ -678,7 +820,7 @@ export async function stopBot(): Promise<void> {
 export async function sendProactiveMessage(text: string): Promise<void> {
   if (!bot || config.authorizedUserId === undefined) return;
   const chunks = formatHumanizedTelegramMessage(text, undefined, { variant: "notification" });
-  const replyMarkup = buildProposalQuickActionKeyboard(text);
+  const replyMarkup = mergeQuickActionKeyboards(text);
   for (let i = 0; i < chunks.length; i++) {
     try {
       await bot.api.sendMessage(config.authorizedUserId, chunks[i].formatted, {
