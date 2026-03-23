@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  AUTOPILOT_MODES,
+  buildFollowThroughLoopPrompt,
+  buildInboxDeltaPrompt,
+  buildDefaultWorkflows,
+  buildMeetingPrepScanPrompt,
+  buildMorningBriefPrompt,
+  buildTaskSyncPrompt,
+  computeNextRun,
+  resolveAutopilotMode,
+} from "./index.js";
+
+const backgroundPromptCases = [
+  {
+    name: "morning brief",
+    prompt: buildMorningBriefPrompt(),
+    workflowSlug: "morning-brief",
+    legacyWorkflowSlug: "daily-briefing",
+    itemType: "briefing-item",
+    steadyStateText: "say the day is steady",
+  },
+  {
+    name: "inbox delta",
+    prompt: buildInboxDeltaPrompt(),
+    workflowSlug: "inbox-delta",
+    legacyWorkflowSlug: "inbox-triage",
+    itemType: "email",
+    steadyStateText: "no new inbox delta",
+  },
+  {
+    name: "task sync",
+    prompt: buildTaskSyncPrompt(),
+    workflowSlug: "task-sync",
+    legacyWorkflowSlug: "task-hygiene",
+    itemType: "task-hygiene-item",
+    steadyStateText: "no new task sync delta",
+  },
+  {
+    name: "follow-through loop",
+    prompt: buildFollowThroughLoopPrompt(),
+    workflowSlug: "follow-through-loop",
+    itemType: "follow-through-item",
+    steadyStateText: "no new follow-through delta",
+  },
+  {
+    name: "meeting prep",
+    prompt: buildMeetingPrepScanPrompt(),
+    workflowSlug: "meeting-prep-scan",
+    itemType: "meeting-prep-item",
+    steadyStateText: "no new meeting prep delta",
+  },
+] as const;
+
+test("background recurring workflow prompts include shared dedup instructions", () => {
+  for (const testCase of backgroundPromptCases) {
+    assert.ok(
+      testCase.prompt.includes(`workflow_slug \`${testCase.workflowSlug}\``),
+      `${testCase.name} should name its shared dedup bucket`,
+    );
+    assert.ok(
+      testCase.prompt.includes(`item_type \`${testCase.itemType}\``),
+      `${testCase.name} should name its item type`,
+    );
+    if ("legacyWorkflowSlug" in testCase) {
+      assert.ok(
+        testCase.prompt.includes(`workflow_slugs [\`${testCase.legacyWorkflowSlug}\`]`),
+        `${testCase.name} should carry forward legacy dedup scope`,
+      );
+    }
+    assert.match(
+      testCase.prompt,
+      /call `mark_items_shown`/,
+      `${testCase.name} should record surfaced items`,
+    );
+    assert.match(
+      testCase.prompt,
+      new RegExp(testCase.steadyStateText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      `${testCase.name} should explain the steady-state fallback`,
+    );
+  }
+});
+
+test("task sync prompt bootstraps Todoist task workgraph backfill before reconciliation", () => {
+  const prompt = buildTaskSyncPrompt();
+  assert.match(prompt, /call `backfill_todoist_tasks_workgraph`/);
+  assert.match(
+    prompt,
+    /call `prepare_todoist_create_execution`, `prepare_todoist_reschedule_execution`, `prepare_todoist_update_execution`, or `prepare_todoist_enrichment_execution` before mutating anything/i,
+  );
+  assert.match(prompt, /apply those exact `todoist-update-tasks` batches in the same run/i);
+  assert.match(prompt, /stage those exact payloads in the same run/i);
+  assert.match(prompt, /explicitly summarize rewrite-only enrichment blocks that still need review/i);
+  assert.match(prompt, /call `prepare_note_write_proposal` or `prepare_file_write_proposal` before staging local write proposals/i);
+  assert.match(prompt, /Use normal write mode for scheduled runs/);
+  assert.match(prompt, /only `managed` tasks may receive autonomous hygiene/i);
+  assert.match(prompt, /`dedup-only` tasks should still block duplicate creation, but any edit stays proposal-first/i);
+});
+
+test("meeting prep prompt treats Obsidian and QMD as the canonical prep context", () => {
+  const prompt = buildMeetingPrepScanPrompt();
+  assert.match(prompt, /Obsidian\/QMD as the canonical work knowledge base/i);
+  assert.match(prompt, /relevant project, people, and recent meeting-note context/i);
+});
+
+test("follow-through loop prompt packages work into the four operating lanes", () => {
+  const prompt = buildFollowThroughLoopPrompt();
+  assert.match(prompt, /`chief-of-staff`, `followup-ops`, and `asset-generation` skills/i);
+  assert.match(prompt, /exactly these headings: `Email drafts`, `Task updates`, `Notes to write`, and `Assets to generate`/i);
+  assert.match(prompt, /prepare_todoist_create_execution`, `prepare_todoist_reschedule_execution`, `prepare_todoist_update_execution`, or `prepare_todoist_enrichment_execution`/i);
+  assert.match(prompt, /prepare_note_write_proposal` or `prepare_meeting_note_write_proposal`/i);
+  assert.match(prompt, /prepare_file_write_proposal` or `prepare_note_write_proposal`/i);
+  assert.match(prompt, /Treat assets as the packaging layer for work that is already grounded in email, tasks, and notes/i);
+});
+
+test("inbox delta prompt stages follow-up suggestions through the structured Todoist create executor", () => {
+  const prompt = buildInboxDeltaPrompt();
+  assert.match(prompt, /call `prepare_todoist_create_execution` before staging anything/i);
+  assert.match(prompt, /If it reports an existing Todoist task match, reuse that context instead of staging a duplicate create/i);
+  assert.match(prompt, /stage that exact `todoist` payload/i);
+});
+
+test("user-initiated workflow prompts bypass shared dedup suppression", () => {
+  const prompts = [
+    buildMorningBriefPrompt({ userInitiated: true }),
+    buildInboxDeltaPrompt({ userInitiated: true, forceReviewOnly: true }),
+    buildTaskSyncPrompt({ userInitiated: true }),
+    buildFollowThroughLoopPrompt({ userInitiated: true }),
+    buildMeetingPrepScanPrompt({ userInitiated: true }),
+  ];
+
+  for (const prompt of prompts) {
+    assert.doesNotMatch(prompt, /call `get_shown_items`/);
+    assert.match(
+      prompt,
+      /Do not suppress items solely because they were shown in an earlier background report\./,
+    );
+    assert.match(prompt, /call `mark_items_shown`/);
+  }
+});
+
+test("default workflow seeds match the core cadence plus optional follow-through lanes", () => {
+  const workflows = buildDefaultWorkflows();
+  const inboxDelta = workflows.find((workflow) => workflow.slug === "inbox-delta");
+  const taskSync = workflows.find((workflow) => workflow.slug === "task-sync");
+  const followThrough = workflows.find((workflow) => workflow.slug === "follow-through-loop");
+  const meetingPrep = workflows.find((workflow) => workflow.slug === "meeting-prep-scan");
+
+  assert.deepEqual(
+    inboxDelta && {
+      scheduleKind: inboxDelta.scheduleKind,
+      intervalMinutes: inboxDelta.intervalMinutes,
+      activeStartHour: inboxDelta.activeStartHour,
+      activeEndHour: inboxDelta.activeEndHour,
+      enabled: inboxDelta.enabled,
+    },
+    {
+      scheduleKind: "interval",
+      intervalMinutes: 180,
+      activeStartHour: 8,
+      activeEndHour: 18,
+      enabled: true,
+    },
+  );
+  assert.deepEqual(
+    taskSync && {
+      scheduleKind: taskSync.scheduleKind,
+      hour: taskSync.hour,
+      minute: taskSync.minute,
+      enabled: taskSync.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 15,
+      minute: 30,
+      enabled: true,
+    },
+  );
+  assert.deepEqual(
+    followThrough && {
+      scheduleKind: followThrough.scheduleKind,
+      intervalMinutes: followThrough.intervalMinutes,
+      activeStartHour: followThrough.activeStartHour,
+      activeEndHour: followThrough.activeEndHour,
+      enabled: followThrough.enabled,
+    },
+    {
+      scheduleKind: "interval",
+      intervalMinutes: 240,
+      activeStartHour: 8,
+      activeEndHour: 18,
+      enabled: false,
+    },
+  );
+  assert.equal(meetingPrep?.enabled, false);
+});
+
+test("interval workflows honor active-hour windows", () => {
+  const workflow = {
+    slug: "inbox-delta",
+    description: "Review inbox changes.",
+    prompt: "test",
+    scheduleKind: "interval" as const,
+    hour: null,
+    minute: null,
+    intervalMinutes: 180,
+    activeStartHour: 8,
+    activeEndHour: 18,
+    enabled: true,
+    lastRunAt: null,
+    nextRunAt: null,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  const beforeHours = computeNextRun(workflow, new Date(2026, 0, 1, 6, 30));
+  const midday = computeNextRun(workflow, new Date(2026, 0, 1, 12, 5));
+  const afterHours = computeNextRun(workflow, new Date(2026, 0, 1, 18, 0));
+
+  assert.deepEqual(
+    [beforeHours.getHours(), beforeHours.getMinutes()],
+    [8, 0],
+  );
+  assert.deepEqual(
+    [midday.getHours(), midday.getMinutes()],
+    [14, 0],
+  );
+  assert.deepEqual(
+    [afterHours.getDate(), afterHours.getHours(), afterHours.getMinutes()],
+    [2, 8, 0],
+  );
+});
+
+test("autopilot modes describe the intended chief-of-staff operating postures", () => {
+  assert.deepEqual(
+    AUTOPILOT_MODES.map((mode) => mode.slug),
+    ["monitor", "delegate", "fully-agentic"],
+  );
+  assert.equal(
+    AUTOPILOT_MODES.find((mode) => mode.slug === "fully-agentic")?.workflowSlugs.includes("meeting-prep-scan"),
+    true,
+  );
+});
+
+test("autopilot mode resolver distinguishes exact presets from custom tuning", () => {
+  assert.equal(
+    resolveAutopilotMode({
+      workflows: [
+        { slug: "morning-brief", enabled: true },
+        { slug: "inbox-delta", enabled: true },
+        { slug: "task-sync", enabled: true },
+        { slug: "follow-through-loop", enabled: true },
+        { slug: "meeting-prep-scan", enabled: false },
+      ],
+      autoRoutingEnabled: true,
+    }),
+    "delegate",
+  );
+
+  assert.equal(
+    resolveAutopilotMode({
+      workflows: [
+        { slug: "morning-brief", enabled: true },
+        { slug: "inbox-delta", enabled: true },
+        { slug: "task-sync", enabled: true },
+        { slug: "follow-through-loop", enabled: false },
+        { slug: "meeting-prep-scan", enabled: false },
+      ],
+      autoRoutingEnabled: true,
+    }),
+    "custom",
+  );
+});

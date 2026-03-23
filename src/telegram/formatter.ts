@@ -1,6 +1,18 @@
 const TELEGRAM_MAX_LENGTH = 4096;
 const SOFT_SPLIT_FLOOR = 0.3;
 
+type SplitPattern = {
+  pattern: RegExp;
+  splitAt: "start" | "end";
+};
+
+const PREFERRED_SPLIT_PATTERNS: SplitPattern[] = [
+  { pattern: /\n{2,}(?=\S)/g, splitAt: "start" },
+  { pattern: /\n(?=#{1,6}\s)/g, splitAt: "start" },
+  { pattern: /\n(?=(?:[ \t]*[-*•]\s|[ \t]*\d+[.)]\s))/g, splitAt: "start" },
+  { pattern: /[.!?]["')\]]?\s+/g, splitAt: "end" },
+];
+
 export interface TelegramFormattedChunk {
   formatted: string;
   fallback: string;
@@ -10,9 +22,55 @@ function normalizeLineBreaks(text: string): string {
   return text.replace(/\r\n/g, "\n");
 }
 
+function normalizeListBullets(text: string): string {
+  return text.replace(/^([ \t]*)[-*]\s+/gm, "$1• ");
+}
+
+function findLastPatternSplit(text: string, maxLength: number, pattern: SplitPattern): number {
+  const sample = text.slice(0, maxLength);
+  let last = -1;
+
+  for (const match of sample.matchAll(pattern.pattern)) {
+    const index = match.index ?? -1;
+    if (index < 0) {
+      continue;
+    }
+
+    last = pattern.splitAt === "end"
+      ? index + match[0].length
+      : index;
+  }
+
+  return last;
+}
+
+function adjustSplitPointForCodeFence(text: string, splitAt: number, maxLength: number): number {
+  if (splitAt <= 0 || splitAt >= text.length) {
+    return splitAt;
+  }
+
+  const beforeSplit = text.slice(0, splitAt);
+  const fenceCount = beforeSplit.match(/```/g)?.length ?? 0;
+  if (fenceCount % 2 === 0) {
+    return splitAt;
+  }
+
+  const fenceStart = beforeSplit.lastIndexOf("```");
+  const minimumUsefulSplit = Math.max(1, Math.floor(maxLength * SOFT_SPLIT_FLOOR));
+  return fenceStart >= minimumUsefulSplit ? fenceStart : splitAt;
+}
+
 function findSplitPoint(text: string, maxLength: number): number {
   if (text.length <= maxLength) {
     return text.length;
+  }
+
+  const minimumUsefulSplit = Math.max(1, Math.floor(maxLength * SOFT_SPLIT_FLOOR));
+  for (const pattern of PREFERRED_SPLIT_PATTERNS) {
+    const candidate = findLastPatternSplit(text, maxLength, pattern);
+    if (candidate >= minimumUsefulSplit) {
+      return adjustSplitPointForCodeFence(text, candidate, maxLength);
+    }
   }
 
   let splitAt = text.lastIndexOf("\n", maxLength);
@@ -23,7 +81,7 @@ function findSplitPoint(text: string, maxLength: number): number {
     splitAt = maxLength;
   }
 
-  return splitAt;
+  return adjustSplitPointForCodeFence(text, splitAt, maxLength);
 }
 
 export function chunkMessage(text: string): string[] {
@@ -51,6 +109,57 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function splitTrailingUrlPunctuation(url: string): {
+  cleanUrl: string;
+  trailing: string;
+} {
+  let cleanUrl = url;
+  let trailing = "";
+
+  while (cleanUrl.length > 0) {
+    const last = cleanUrl.at(-1);
+    if (!last) {
+      break;
+    }
+
+    if (/[.,!?;:]/.test(last)) {
+      trailing = `${last}${trailing}`;
+      cleanUrl = cleanUrl.slice(0, -1);
+      continue;
+    }
+    if (last === ")" && (cleanUrl.match(/\)/g)?.length ?? 0) > (cleanUrl.match(/\(/g)?.length ?? 0)) {
+      trailing = `${last}${trailing}`;
+      cleanUrl = cleanUrl.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+
+  return { cleanUrl, trailing };
+}
+
+function buildDisplayLinkLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.host.replace(/^www\./i, "");
+    const pathSegments = parsed.pathname.split("/").filter(Boolean);
+    if (pathSegments.length === 0) {
+      return host;
+    }
+
+    const shownPath = pathSegments.slice(0, 2).join("/");
+    const suffix = pathSegments.length > 2 ? "/..." : "";
+    return `${host}/${shownPath}${suffix}`;
+  } catch {
+    return "link";
+  }
+}
+
+function renderTelegramLink(url: string, label?: string): string {
+  const safeLabel = (label?.trim() || buildDisplayLinkLabel(url)).replace(/\s+/g, " ");
+  return `<a href="${escapeHtml(url)}">${escapeHtml(safeLabel)}</a>`;
+}
+
 function parseTable(table: string): string[][] {
   const rows = table
     .trim()
@@ -65,13 +174,29 @@ function parseTable(table: string): string[][] {
   );
 }
 
+function getTableHeaders(parsed: string[][]): string[] | undefined {
+  if (parsed.length <= 1) {
+    return undefined;
+  }
+
+  const [headerRow, firstDataRow] = parsed;
+  if (headerRow.length <= 1 || headerRow.length !== firstDataRow.length) {
+    return undefined;
+  }
+
+  return headerRow;
+}
+
 function convertTableHtml(table: string): string {
   const parsed = parseTable(table);
   if (parsed.length === 0) {
     return "";
   }
 
-  const dataRows = parsed.length > 1 ? parsed.slice(1) : parsed;
+  const headers = getTableHeaders(parsed);
+  const dataRows = headers ? parsed.slice(1) : parsed;
+  const useBlockLayout = Boolean(headers) && dataRows.some((row) => row.length > 2);
+
   return dataRows
     .map((columns) => {
       if (columns.length === 0) {
@@ -79,12 +204,46 @@ function convertTableHtml(table: string): string {
       }
 
       const [first, ...rest] = columns;
-      const renderedRest = rest.map((column) => escapeHtml(column)).join(" - ");
+      if (columns.length === 2) {
+        const second = rest[0]?.trim();
+        return second
+          ? `<b>${escapeHtml(first)}</b>: ${escapeHtml(second)}`
+          : `<b>${escapeHtml(first)}</b>`;
+      }
+
+      if (headers && columns.length > 2) {
+        const renderedDetails = rest
+          .map((column, index) => {
+            const trimmed = column.trim();
+            if (trimmed.length === 0) {
+              return "";
+            }
+
+            const label = headers[index + 1]?.trim();
+            return label
+              ? `• <b>${escapeHtml(label)}:</b> ${escapeHtml(trimmed)}`
+              : `• ${escapeHtml(trimmed)}`;
+          })
+          .filter(Boolean)
+          .join("\n");
+
+        return renderedDetails.length > 0
+          ? `<b>${escapeHtml(first)}</b>\n${renderedDetails}`
+          : `<b>${escapeHtml(first)}</b>`;
+      }
+
+      const renderedRest = rest
+        .map((column) => column.trim())
+        .filter(Boolean)
+        .map((column) => escapeHtml(column))
+        .join(" • ");
+
       return renderedRest.length > 0
-        ? `<b>${escapeHtml(first)}</b> - ${renderedRest}`
+        ? `<b>${escapeHtml(first)}</b> • ${renderedRest}`
         : `<b>${escapeHtml(first)}</b>`;
     })
-    .join("\n");
+    .filter(Boolean)
+    .join(useBlockLayout ? "\n\n" : "\n");
 }
 
 function convertTableText(table: string): string {
@@ -93,11 +252,50 @@ function convertTableText(table: string): string {
     return "";
   }
 
-  const dataRows = parsed.length > 1 ? parsed.slice(1) : parsed;
+  const headers = getTableHeaders(parsed);
+  const dataRows = headers ? parsed.slice(1) : parsed;
+  const useBlockLayout = Boolean(headers) && dataRows.some((row) => row.length > 2);
+
   return dataRows
-    .map((columns) => columns.filter(Boolean).join(" - "))
+    .map((columns) => {
+      if (columns.length === 0) {
+        return "";
+      }
+
+      const [first, ...rest] = columns;
+      if (columns.length === 2) {
+        const second = rest[0]?.trim();
+        return second ? `${first}: ${second}` : first;
+      }
+
+      if (headers && columns.length > 2) {
+        const renderedDetails = rest
+          .map((column, index) => {
+            const trimmed = column.trim();
+            if (trimmed.length === 0) {
+              return "";
+            }
+
+            const label = headers[index + 1]?.trim();
+            return label ? `• ${label}: ${trimmed}` : `• ${trimmed}`;
+          })
+          .filter(Boolean)
+          .join("\n");
+
+        return renderedDetails.length > 0
+          ? `${first}\n${renderedDetails}`
+          : first;
+      }
+
+      const renderedRest = rest
+        .map((column) => column.trim())
+        .filter(Boolean)
+        .join(" • ");
+
+      return renderedRest.length > 0 ? `${first} • ${renderedRest}` : first;
+    })
     .filter(Boolean)
-    .join("\n");
+    .join(useBlockLayout ? "\n\n" : "\n");
 }
 
 function sanitizeCodeLanguage(language: string): string | null {
@@ -166,10 +364,18 @@ export function toTelegramHtml(text: string): string {
       input.replace(/(?:^\|.+\|[ \t]*$\n?)+/gm, (table) => stashToken(convertTableHtml(table))),
     (input, stashToken) =>
       input.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s]+)\)/g, (_match, label, url) =>
-        stashToken(`${escapeHtml(label)} - ${escapeHtml(url)}`)
+        stashToken(renderTelegramLink(url, label))
       ),
     (input, stashToken) =>
-      input.replace(/^#{1,6}\s+(.+)$/gm, (_match, title) => stashToken(`<b>${escapeHtml(title.trim())}</b>`)),
+      input.replace(/\bhttps?:\/\/[^\s<]+/g, (match) => {
+        const { cleanUrl, trailing } = splitTrailingUrlPunctuation(match);
+        if (!cleanUrl) {
+          return match;
+        }
+        return `${stashToken(renderTelegramLink(cleanUrl))}${trailing}`;
+      }),
+    (input, stashToken) =>
+      input.replace(/^#{1,6}\s+(.+)$/gm, (_match, title) => stashToken(`<b>${escapeHtml(title.trim())}</b>\n`)),
     (input, stashToken) =>
       input.replace(/^>\s?(.*)$/gm, (_match, line) => stashToken(`<blockquote>${escapeHtml(line.trim())}</blockquote>`)),
     (input, stashToken) =>
@@ -185,6 +391,7 @@ export function toTelegramHtml(text: string): string {
   ]);
 
   let out = tokenized.replace(/^[-*_]{3,}\s*$/gm, "");
+  out = normalizeListBullets(out);
   out = escapeHtml(out);
   out = out.replace(/\x00STASH(\d+)\x00/g, (_match, index) => stash[Number(index)]);
   out = out.replace(/\n{3,}/g, "\n\n");
@@ -193,17 +400,29 @@ export function toTelegramHtml(text: string): string {
 }
 
 export function toTelegramText(text: string): string {
-  let out = normalizeLineBreaks(text);
+  const normalized = normalizeLineBreaks(text);
+  const { text: tokenized, stash } = stashFormattedSegments(normalized, [
+    (input, stashToken) =>
+      input.replace(/```([a-z0-9_+-]*)\n?([\s\S]*?)```/gi, (_match, language, code) => {
+        const safeLanguage = sanitizeCodeLanguage(language);
+        const prefix = safeLanguage ? `${safeLanguage}:\n` : "";
+        return stashToken(`${prefix}${code.trim()}`);
+      }),
+  ]);
 
-  out = out.replace(/```([a-z0-9_+-]*)\n?([\s\S]*?)```/gi, (_match, language, code) => {
-    const safeLanguage = sanitizeCodeLanguage(language);
-    const prefix = safeLanguage ? `${safeLanguage}:\n` : "";
-    return `${prefix}${code.trim()}`;
-  });
+  let out = tokenized;
+
   out = out.replace(/`([^`\n]+)`/g, "$1");
   out = out.replace(/(?:^\|.+\|[ \t]*$\n?)+/gm, (table) => convertTableText(table));
-  out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s]+)\)/g, "$1 - $2");
-  out = out.replace(/^#{1,6}\s+(.+)$/gm, "$1");
+  out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s]+)\)/g, "$1");
+  out = out.replace(/\bhttps?:\/\/[^\s<]+/g, (match) => {
+    const { cleanUrl, trailing } = splitTrailingUrlPunctuation(match);
+    if (!cleanUrl) {
+      return match;
+    }
+    return `${buildDisplayLinkLabel(cleanUrl)}${trailing}`;
+  });
+  out = out.replace(/^#{1,6}\s+(.+)$/gm, "$1\n");
   out = out.replace(/^>\s?/gm, "");
   out = out.replace(/^[-*_]{3,}\s*$/gm, "");
   out = out.replace(/\*\*([^\n]+?)\*\*/g, "$1");
@@ -211,6 +430,8 @@ export function toTelegramText(text: string): string {
   out = out.replace(/~~([^\n]+?)~~/g, "$1");
   out = replaceSafeAsteriskItalics(out, (inner) => inner);
   out = replaceSafeUnderscoreItalics(out, (inner) => inner);
+  out = normalizeListBullets(out);
+  out = out.replace(/\x00STASH(\d+)\x00/g, (_match, index) => stash[Number(index)]);
   out = out.replace(/\n{3,}/g, "\n\n");
 
   return out.trim();

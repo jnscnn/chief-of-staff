@@ -27,6 +27,8 @@ export interface McpRuntimeSnapshot {
 export interface MaxSessionMcpSelectionOptions {
   role: "orchestrator" | "worker";
   prompt?: string;
+  includeServerNames?: readonly string[];
+  excludeServerNames?: readonly string[];
 }
 
 const HEADLESS_BROWSER_SERVER_HINTS = [/playwright/iu, /puppeteer/iu, /headless/iu];
@@ -40,6 +42,7 @@ const POWERPOINT_SERVER_NAMES = ["powerpoint", "ppt-mcp"] as const;
 const FABRIC_SERVER_NAMES = ["fabric"] as const;
 let loggedBrowserPolicyExclusions = false;
 let loggedOrchestratorServerSubset = false;
+const loggedCoreServerExclusions = new Set<string>();
 
 /**
  * Load MCP server configs from installed Copilot plugins plus ~/.copilot/mcp-config.json.
@@ -113,15 +116,22 @@ export function selectMaxSessionMcpServers(
   const filteredServers = applyMaxSessionMcpPolicy(servers);
   const allowedServerNames = new Set(CORE_MAX_SERVER_NAMES);
   const prompt = options.prompt ?? "";
+  const excludedServerNames = new Set(options.excludeServerNames ?? []);
+  warnOnExcludedCoreServers(excludedServerNames);
 
   if (options.role === "worker") {
     maybeAddServerNames(prompt, EXCEL_WORKER_SERVER_HINTS, EXCEL_SERVER_NAMES, allowedServerNames);
     maybeAddServerNames(prompt, POWERPOINT_WORKER_SERVER_HINTS, POWERPOINT_SERVER_NAMES, allowedServerNames);
     maybeAddServerNames(prompt, FABRIC_WORKER_SERVER_HINTS, FABRIC_SERVER_NAMES, allowedServerNames);
   }
+  for (const serverName of options.includeServerNames ?? []) {
+    allowedServerNames.add(serverName);
+  }
 
   const selectedServers = Object.fromEntries(
-    Object.entries(filteredServers).filter(([name]) => allowedServerNames.has(name)),
+    Object.entries(filteredServers).filter(([name]) =>
+      allowedServerNames.has(name) && !excludedServerNames.has(name),
+    ),
   );
 
   if (options.role === "orchestrator" && !loggedOrchestratorServerSubset) {
@@ -131,6 +141,25 @@ export function selectMaxSessionMcpServers(
   }
 
   return selectedServers;
+}
+
+function warnOnExcludedCoreServers(excludedServerNames: ReadonlySet<string>): void {
+  const excludedCoreServers = Array.from(CORE_MAX_SERVER_NAMES)
+    .filter((serverName) => excludedServerNames.has(serverName))
+    .sort();
+  if (excludedCoreServers.length === 0) {
+    return;
+  }
+
+  const warningKey = excludedCoreServers.join(",");
+  if (loggedCoreServerExclusions.has(warningKey)) {
+    return;
+  }
+
+  console.warn(
+    `[max] Specialist MCP profile excludes core server(s): ${excludedCoreServers.join(", ")}. This may break workflows that expect the default Max server set.`,
+  );
+  loggedCoreServerExclusions.add(warningKey);
 }
 
 function sanitizeMcpServerConfig(name: string, config: MCPServerConfig): McpServerSnapshot {

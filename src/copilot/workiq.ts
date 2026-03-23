@@ -17,6 +17,8 @@ const WORKIQ_EULA_URL = "https://github.com/microsoft/work-iq-mcp";
 const WORKIQ_PRIME_TIMEOUT_MS = 120_000;
 const WORKIQ_PRIME_COOLDOWN_MS = 10 * 60_000;
 const WORKIQ_PRIME_RETRY_DELAYS_MS = [0, 2_000, 5_000] as const;
+const WORKIQ_FAILURE_BASE_BACKOFF_MS = 30_000;
+const WORKIQ_FAILURE_MAX_BACKOFF_MS = 10 * 60_000;
 const WORKIQ_CONSENT_PATHS = [
   join(homedir(), ".work-iq-cli", ".workiq.json"),
   join(homedir(), ".workiq.json"),
@@ -70,6 +72,13 @@ export async function primeAcceptedWorkIqSession(
   const cooldownMs = options.cooldownMs ?? WORKIQ_PRIME_COOLDOWN_MS;
   if (!options.force && hasFreshWorkIqPrime(cooldownMs)) {
     return true;
+  }
+
+  if (!options.force && shouldDeferWorkIqPrimeAfterFailure({
+    lastFailureAt: getState(WORKIQ_LAST_FAILURE_AT_KEY) ?? undefined,
+    consecutiveFailures: Number.parseInt(getState(WORKIQ_CONSECUTIVE_FAILURES_KEY) ?? "0", 10),
+  })) {
+    return false;
   }
 
   if (activePrime) {
@@ -176,6 +185,50 @@ function hasFreshWorkIqPrime(cooldownMs: number): boolean {
 
   const lastSuccessMs = Date.parse(lastSuccessAt);
   return Number.isFinite(lastSuccessMs) && Date.now() - lastSuccessMs < cooldownMs;
+}
+
+export function computeWorkIqPrimeFailureBackoffMs(
+  consecutiveFailures: number,
+  options: { baseBackoffMs?: number; maxBackoffMs?: number } = {},
+): number {
+  const normalizedFailures = Number.isFinite(consecutiveFailures)
+    ? Math.max(0, Math.floor(consecutiveFailures))
+    : 0;
+  if (normalizedFailures <= 0) {
+    return 0;
+  }
+
+  const baseBackoffMs = options.baseBackoffMs ?? WORKIQ_FAILURE_BASE_BACKOFF_MS;
+  const maxBackoffMs = options.maxBackoffMs ?? WORKIQ_FAILURE_MAX_BACKOFF_MS;
+  return Math.min(maxBackoffMs, baseBackoffMs * 2 ** Math.max(0, normalizedFailures - 1));
+}
+
+export function shouldDeferWorkIqPrimeAfterFailure(args: {
+  lastFailureAt?: string;
+  consecutiveFailures: number;
+  nowMs?: number;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+}): boolean {
+  if (!args.lastFailureAt) {
+    return false;
+  }
+
+  const lastFailureMs = Date.parse(args.lastFailureAt);
+  if (!Number.isFinite(lastFailureMs)) {
+    return false;
+  }
+
+  const backoffMs = computeWorkIqPrimeFailureBackoffMs(args.consecutiveFailures, {
+    baseBackoffMs: args.baseBackoffMs,
+    maxBackoffMs: args.maxBackoffMs,
+  });
+  if (backoffMs <= 0) {
+    return false;
+  }
+
+  const nowMs = args.nowMs ?? Date.now();
+  return nowMs - lastFailureMs < backoffMs;
 }
 
 function recordWorkIqPrimeSuccess(): void {

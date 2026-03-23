@@ -4,6 +4,7 @@ import {
   PERMISSION_RULE_MODES,
   deletePermissionRule,
   deleteState,
+  getEntityCatalogRecordBySource,
   getDb,
   getState,
   listPermissionEvents,
@@ -16,6 +17,7 @@ import {
 } from "../store/db.js";
 import { chiefOfStaffProfile } from "../config.js";
 import { extname, join, resolve } from "path";
+import { parseStoredTodoistTaskMetadata } from "../todoist/dedup-linking.js";
 
 const DEFAULT_RULES: Record<PermissionKind, PermissionRuleMode> = {
   shell: "heuristic",
@@ -45,6 +47,13 @@ const SAFE_SHELL_KEYWORDS = [
   "where",
   "which",
 ];
+
+const FOLLOWUP_RUNNER_PACKAGE_SCRIPTS = [
+  "email-review:folder-exhaustive",
+  "email-review:inspect-folders",
+  "email-review:probe-api",
+  "email-review:test-service-call",
+] as const;
 
 const SAFE_MCP_KEYWORDS = [
   "fetch",
@@ -449,7 +458,67 @@ function enforceTodoistAutonomy(
     );
   }
 
+  const scopeRestriction = describeTodoistTaskAutonomyRestriction(request.args);
+  if (scopeRestriction) {
+    return denyForAutonomy(mode, scopeRestriction);
+  }
+
   return undefined;
+}
+
+function describeTodoistTaskAutonomyRestriction(args: unknown): string | undefined {
+  const taskIds = extractTodoistTaskIds(args);
+  if (taskIds.length === 0) {
+    return undefined;
+  }
+
+  for (const taskId of taskIds) {
+    const record = getEntityCatalogRecordBySource({
+      entityType: "task",
+      sourceSystem: "todoist",
+      sourceKey: buildTodoistTaskSourceKey(taskId),
+    });
+    const scopeClass = record ? parseStoredTodoistTaskMetadata(record)?.scopeClass : undefined;
+    if (scopeClass === "managed") {
+      continue;
+    }
+
+    if (!record || !scopeClass) {
+      return `Todoist hygiene is limited to managed Microsoft tasks; task '${taskId}' is not classified yet, so stage a proposal first or run backfill_todoist_tasks_workgraph.`;
+    }
+    if (scopeClass === "dedup-only") {
+      return `Todoist hygiene is limited to managed Microsoft tasks; task '${taskId}' is dedup-only, so any edit stays proposal-first.`;
+    }
+    if (scopeClass === "context-only") {
+      return `Todoist hygiene is limited to managed Microsoft tasks; task '${taskId}' is context-only and stays read-only.`;
+    }
+
+    return `Todoist hygiene is limited to managed Microsoft tasks; task '${taskId}' has unsupported scope '${scopeClass}', so stage a proposal first.`;
+  }
+
+  return undefined;
+}
+
+function extractTodoistTaskIds(args: unknown): string[] {
+  if (!isPlainObject(args) || !Array.isArray(args.tasks)) {
+    return [];
+  }
+
+  return Array.from(
+    new Set(
+      args.tasks
+        .filter((task): task is Record<string, unknown> => isPlainObject(task))
+        .map((task) => (typeof task.id === "string" ? task.id.trim() : ""))
+        .filter((taskId) => taskId.length > 0),
+    ),
+  );
+}
+
+function buildTodoistTaskSourceKey(taskId: string): string {
+  return JSON.stringify({
+    provider: "todoist",
+    sourceId: taskId.trim(),
+  });
 }
 
 function hasToken(tokens: readonly string[], keywords: readonly string[]): boolean {
@@ -462,6 +531,26 @@ function hasShellRedirection(text: string): boolean {
 
 function hasShellControlOperators(text: string): boolean {
   return /(?:\|\||&&|[|;`]|[$][(])/.test(text);
+}
+
+function isSafeFollowupRunnerShellRequest(text: string, tokens: readonly string[]): boolean {
+  const normalizedText = text.toLowerCase();
+  const primaryToken = tokens[0];
+  const allowedLaunchers = new Set(["node", "node.exe", "npm", "npm.cmd", "pnpm", "pnpm.cmd", "yarn", "yarn.cmd"]);
+  if (!primaryToken || !allowedLaunchers.has(primaryToken)) {
+    return false;
+  }
+
+  if (hasShellControlOperators(normalizedText) || hasShellRedirection(normalizedText)) {
+    return false;
+  }
+
+  const mentionsRunnerScript =
+    normalizedText.includes("email-review-runner")
+    && normalizedText.includes(".mjs");
+  const mentionsApprovedScript = FOLLOWUP_RUNNER_PACKAGE_SCRIPTS.some((scriptName) => normalizedText.includes(scriptName));
+
+  return mentionsRunnerScript || mentionsApprovedScript;
 }
 
 function normalizeKind(kind: PermissionRequest["kind"]): PermissionKind | undefined {
@@ -489,6 +578,9 @@ function heuristicDecision(kind: PermissionKind, requestText: string): Permissio
 
   if (kind === "shell") {
     const safeShellCommand = primaryToken ? SAFE_SHELL_KEYWORDS.includes(primaryToken) : false;
+    if (isSafeFollowupRunnerShellRequest(normalizedText, tokens)) {
+      return { kind: "approved", rules: [{ source: "bounded-autonomy-profile", mode: "heuristic", reason: "approved followup-agent email review runner" }] };
+    }
     if (!mutating && !hasShellControlOperators(normalizedText) && safeShellCommand) {
       return { kind: "approved", rules: [{ source: "chief-of-staff-defaults", mode: "heuristic", reason: "read-only shell pattern" }] };
     }

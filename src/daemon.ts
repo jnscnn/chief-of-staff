@@ -7,10 +7,71 @@ import { config } from "./config.js";
 import { spawn } from "child_process";
 import { checkForUpdate } from "./update.js";
 import { startChiefOfStaffScheduler, stopChiefOfStaffScheduler } from "./scheduler/index.js";
+import { recoverStuckApprovedProposalExecutions } from "./automation/execution.js";
+import { API_TOKEN_PATH } from "./paths.js";
+
+const STUCK_PROPOSAL_RECOVERY_INTERVAL_MS = 5 * 60_000;
+const STUCK_PROPOSAL_THRESHOLD_MINUTES = 120;
+
+let proposalRecoveryTimer: ReturnType<typeof setInterval> | undefined;
 
 function truncate(text: string, max = 200): string {
   const oneLine = text.replace(/\n/g, " ").trim();
   return oneLine.length > max ? oneLine.slice(0, max) + "…" : oneLine;
+}
+
+function formatRecoveredProposalSummary(count: number, titles: readonly string[]): string {
+  if (titles.length === 0) {
+    return `Recovered ${count} stuck automation proposal${count === 1 ? "" : "s"} and marked ${count === 1 ? "it" : "them"} failed for a clean retry.`;
+  }
+
+  const preview = titles.slice(0, 3).map((title) => `'${title}'`).join(", ");
+  const remainder = count > 3 ? ` and ${count - 3} more` : "";
+  return `Recovered ${count} stuck automation proposal${count === 1 ? "" : "s"} and marked ${count === 1 ? "it" : "them"} failed for a clean retry: ${preview}${remainder}.`;
+}
+
+async function notifyRecoveredStuckProposals(message: string): Promise<void> {
+  broadcastToSSE(message);
+  if (config.telegramEnabled) {
+    await sendProactiveMessage(message).catch(() => {});
+  }
+}
+
+async function recoverStuckProposals(reason: string): Promise<number> {
+  const recovered = recoverStuckApprovedProposalExecutions({
+    olderThanMinutes: STUCK_PROPOSAL_THRESHOLD_MINUTES,
+  });
+  if (recovered.length === 0) {
+    return 0;
+  }
+
+  console.warn(`[max] ${reason}: recovered ${recovered.length} stuck automation proposal(s).`);
+  await notifyRecoveredStuckProposals(
+    formatRecoveredProposalSummary(recovered.length, recovered.map((proposal) => proposal.title)),
+  );
+  return recovered.length;
+}
+
+function startProposalRecoveryLoop(): void {
+  if (proposalRecoveryTimer) {
+    return;
+  }
+
+  proposalRecoveryTimer = setInterval(() => {
+    recoverStuckProposals("Periodic automation recovery")
+      .catch((err) => {
+        console.error("[max] Stuck proposal recovery failed:", err);
+      });
+  }, STUCK_PROPOSAL_RECOVERY_INTERVAL_MS);
+  proposalRecoveryTimer.unref?.();
+}
+
+function stopProposalRecoveryLoop(): void {
+  if (!proposalRecoveryTimer) {
+    return;
+  }
+  clearInterval(proposalRecoveryTimer);
+  proposalRecoveryTimer = undefined;
 }
 
 async function main(): Promise<void> {
@@ -56,6 +117,8 @@ async function main(): Promise<void> {
 
   // Start HTTP API for TUI
   await startApiServer();
+  console.log(`[max] Dashboard: http://127.0.0.1:${config.apiPort}/dashboard`);
+  console.log(`[max] API token path: ${API_TOKEN_PATH}`);
 
   // Start Telegram bot (if configured)
   if (config.telegramEnabled) {
@@ -69,8 +132,11 @@ async function main(): Promise<void> {
     console.log("[max] Telegram user ID missing — skipping bot. Run 'max setup' and enter your Telegram user ID (get it from @userinfobot).");
   }
 
-  startChiefOfStaffScheduler((workflow) => runScheduledWorkflow(workflow.slug, workflow.prompt));
+  startChiefOfStaffScheduler((workflow) => runScheduledWorkflow(workflow.slug, workflow.prompt, { runId: workflow.runId }));
   console.log("[max] Chief-of-staff scheduler ready");
+
+  await recoverStuckProposals("Startup automation recovery");
+  startProposalRecoveryLoop();
 
   console.log("[max] Max is fully operational.");
 
@@ -124,6 +190,7 @@ async function shutdown(): Promise<void> {
     try { await stopBot(); } catch { /* best effort */ }
   }
   stopChiefOfStaffScheduler();
+  stopProposalRecoveryLoop();
 
   // Destroy all active worker sessions to free memory
   await Promise.allSettled(
@@ -152,6 +219,7 @@ export async function restartDaemon(): Promise<void> {
     try { await stopBot(); } catch { /* best effort */ }
   }
   stopChiefOfStaffScheduler();
+  stopProposalRecoveryLoop();
 
   // Destroy all active worker sessions to free memory
   await Promise.allSettled(

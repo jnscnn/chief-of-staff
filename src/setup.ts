@@ -119,6 +119,7 @@ ${BOLD}╔═══════════════════════�
   console.log();
   console.log(`${CYAN}How to talk to Max:${RESET}`);
   console.log(`  • ${BOLD}Terminal${RESET}  — ${CYAN}max tui${RESET} — always available, no setup needed`);
+  console.log(`  • ${BOLD}Dashboard${RESET} — ${CYAN}http://127.0.0.1:${existing.API_PORT || "7777"}/dashboard${RESET} — browser control tower`);
   console.log(`  • ${BOLD}Telegram${RESET} — control Max from your phone (optional, set up next)`);
   console.log();
 
@@ -291,8 +292,11 @@ ${BOLD}Get started:${RESET}
   ${CYAN}2.${RESET} Start Max:
      ${BOLD}max start${RESET}
 
-  ${CYAN}3.${RESET} ${setupTelegram ? "Open Telegram and message your bot!" : "Connect via terminal:"}
-     ${BOLD}${setupTelegram ? "(message your bot on Telegram)" : "max tui"}${RESET}
+  ${CYAN}3.${RESET} Open the dashboard:
+     ${BOLD}http://127.0.0.1:${apiPort}/dashboard${RESET}
+
+  ${CYAN}4.${RESET} ${setupTelegram ? "Open Telegram and message your bot, or use the dashboard / terminal." : "Connect via dashboard or terminal:"}
+     ${BOLD}${setupTelegram ? "(message your bot, open the dashboard, or run max tui)" : "max tui"}${RESET}
 
 ${BOLD}Things to try:${RESET}
 

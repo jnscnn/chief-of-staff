@@ -5,11 +5,31 @@ import { config, DEFAULT_MODEL } from "../config.js";
 import { createMcpRuntimeSnapshot, loadMcpConfig, selectMaxSessionMcpServers, type McpRuntimeSnapshot } from "./mcp-config.js";
 import { getSkillDirectories } from "./skills.js";
 import { resetClient } from "./client.js";
-import { logConversation, getState, setState, deleteState, getMemorySummary, getRecentConversation } from "../store/db.js";
+import {
+  appendExecutionTrace,
+  completeWorkflowRun,
+  deleteState,
+  failWorkflowRun,
+  getMemorySummary,
+  getRecentConversation,
+  getState,
+  logConversation,
+  setState,
+  updateWorkflowRun,
+} from "../store/db.js";
 import { SESSIONS_DIR } from "../paths.js";
 import { resolveModel, type Tier, type RouteResult } from "./router.js";
 import { createPermissionHandler } from "../permissions/policy.js";
 import { primeAcceptedWorkIqSession } from "./workiq.js";
+import { humanizeBackgroundNotification } from "../humanize.js";
+import {
+  formatWorkflowRetryLine,
+  getWorkflowRetryDecision,
+  isWorkflowRetryableError,
+  summarizeWorkflowRetryLines,
+  WORKFLOW_MAX_ATTEMPTS,
+} from "../workflow-runs/retries.js";
+import { summarizeWorkflowRunText } from "../workflow-runs/observability.js";
 
 const MAX_RETRIES = 3;
 const RECONNECT_DELAYS_MS = [1_000, 3_000, 10_000];
@@ -20,13 +40,15 @@ const ORCHESTRATOR_SESSION_KEY = "orchestrator_session_id";
 export type MessageSource =
   | { type: "telegram"; chatId: number; messageId: number }
   | { type: "tui"; connectionId: string }
-  | { type: "background" };
+  | { type: "background"; workflowRunId?: number };
 
 export type MessageCallback = (text: string, done: boolean) => void;
 export interface CurrentMessageContext {
   prompt: string;
   sourceType: MessageSource["type"];
   sourceChannel?: "telegram" | "tui";
+  workflowRunId?: number;
+  stagedProposalIds?: number[];
 }
 
 type LogFn = (direction: "in" | "out", source: string, text: string) => void;
@@ -51,50 +73,7 @@ export function normalizeBackgroundNotification(
   text: string,
   context: BackgroundNotificationContext = {},
 ): string | undefined {
-  const trimmed = text.trim();
-  if (!trimmed) return undefined;
-
-  const withoutWorkerLabels = trimmed
-    .replace(/\bworker\s+'[^']+'\s*/ig, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-  const lower = withoutWorkerLabels.toLowerCase();
-  const progressOnly =
-    lower.includes("running in the background") && lower.includes("summarize the results");
-  const retryOnly = lower.startsWith("retrying with a lighter pass");
-  if (progressOnly || retryOnly) {
-    return undefined;
-  }
-
-  const workflowKey = context.slug ?? context.workerName ?? "";
-  const timeoutChatter =
-    lower.includes("timed out after") ||
-    lower.includes("worker timeout") ||
-    lower.includes("workertimeout=") ||
-    lower.includes("killed at exactly");
-  const infraChatter =
-    lower.includes("mcp startup") ||
-    lower.includes("mcp servers") ||
-    lower.includes("playwright/edge");
-
-  if ((timeoutChatter || infraChatter) && context.slug) {
-    if (workflowKey.includes("task-hygiene")) {
-      return "Task hygiene could not complete cleanly in the background. I'll retry later; ask me to debug it if you want the operational details.";
-    }
-    return "A background workflow could not complete cleanly. I'll retry later; ask me to debug it if you want the operational details.";
-  }
-
-  if ((timeoutChatter || infraChatter) && context.workerName) {
-    return context.userFacingWorkerCompletion
-      ? "A background task hit an internal issue. Ask me to debug it if you want the operational details."
-      : undefined;
-  }
-
-  if (timeoutChatter && !workflowKey) {
-    return undefined;
-  }
-
-  return withoutWorkerLabels.replace(/^Scheduled workflow '[^']+' completed:\s*/i, "");
+  return humanizeBackgroundNotification(text, context);
 }
 
 export function setProactiveNotify(fn: ProactiveNotifyFn): void {
@@ -130,6 +109,7 @@ type QueuedMessage = {
   callback: MessageCallback;
   sourceType: MessageSource["type"];
   sourceChannel?: "telegram" | "tui";
+  workflowRunId?: number;
   resolve: (value: string) => void;
   reject: (err: unknown) => void;
 };
@@ -174,7 +154,7 @@ export function feedBackgroundResult(workerName: string, result: string): void {
   const prompt = `[Background task completed] Worker '${workerName}' finished:\n\n${result}`;
   sendToOrchestrator(
     prompt,
-    { type: "background" },
+    { type: "background", workflowRunId: worker?.workflowRunId },
     (_text, done) => {
       if (done && proactiveNotifyFn) {
         const normalized = normalizeBackgroundNotification(_text, {
@@ -189,21 +169,257 @@ export function feedBackgroundResult(workerName: string, result: string): void {
   );
 }
 
+function formatError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function trimWorkflowRunText(text: string, max = 4000): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) {
+    return trimmed;
+  }
+
+  return `${trimmed.slice(0, max - 1)}…`;
+}
+
+function extractWorkflowRunError(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.replace(/^Error:\s*/i, "") || trimmed;
+}
+
+function truncateWorkflowTrace(text: string | undefined, max = 2_000): string | undefined {
+  if (!text) {
+    return undefined;
+  }
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+function persistWorkflowRun(runId: number | undefined, action: (id: number) => void): void {
+  if (!runId) {
+    return;
+  }
+
+  try {
+    action(runId);
+  } catch (err) {
+    console.error(`[max] Could not persist workflow run ${runId}: ${formatError(err)}`);
+  }
+}
+
+function appendWorkflowRunTrace(runId: number | undefined, eventKind: string, message: string): void {
+  if (!runId) {
+    return;
+  }
+
+  try {
+    appendExecutionTrace({
+      workflowRunId: runId,
+      eventKind,
+      message,
+    });
+  } catch (err) {
+    console.error(`[max] Could not append workflow trace for run ${runId}: ${formatError(err)}`);
+  }
+}
+
+function notifyWorkflowFailure(slug: string, errorText: string): void {
+  if (!proactiveNotifyFn) {
+    return;
+  }
+
+  const normalized = summarizeWorkflowRunText(errorText, {
+    kind: "error",
+    workflowSlug: slug,
+    maxLength: 280,
+    singleLine: true,
+  });
+  if (normalized) {
+    proactiveNotifyFn(normalized);
+  }
+}
+
 /** Run a built-in scheduled workflow as a background system message. */
-export async function runScheduledWorkflow(slug: string, prompt: string): Promise<void> {
+export async function runScheduledWorkflow(
+  slug: string,
+  prompt: string,
+  args: { runId?: number } = {},
+): Promise<void> {
   const taggedPrompt = `[Scheduled workflow: ${slug}]\n\n${prompt}`;
-  await sendToOrchestrator(
-    taggedPrompt,
-    { type: "background" },
-    (text, done) => {
-      if (done && proactiveNotifyFn) {
-        const normalized = normalizeBackgroundNotification(text, { slug });
-        if (normalized) {
-          proactiveNotifyFn(normalized);
-        }
+  const retryLines: string[] = [];
+
+  for (let attempt = 1; attempt <= WORKFLOW_MAX_ATTEMPTS; attempt++) {
+    let finalized = false;
+    let finalText = "";
+
+    if (attempt > 1) {
+      appendWorkflowRunTrace(
+        args.runId,
+        "retry_started",
+        `Retry attempt ${attempt}/${WORKFLOW_MAX_ATTEMPTS} started for workflow '${slug}'.`,
+      );
+      persistWorkflowRun(args.runId, (runId) => {
+        updateWorkflowRun(runId, {
+          resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
+          errorMessage: null,
+        });
+      });
+    }
+
+    try {
+      await sendToOrchestrator(
+        taggedPrompt,
+        { type: "background", workflowRunId: args.runId },
+        (text, done) => {
+          if (!done) {
+            return;
+          }
+          finalized = true;
+          finalText = text;
+        },
+      );
+    } catch (err) {
+      const retryDecision = isWorkflowRetryableError(err)
+        ? getWorkflowRetryDecision(attempt)
+        : { retry: false as const };
+      const reason = `Recoverable execution error: ${formatError(err)}`;
+      const retryLine = formatWorkflowRetryLine({
+        attempt,
+        reason,
+        delayMs: retryDecision.delayMs,
+      });
+      retryLines.push(retryLine);
+      appendWorkflowRunTrace(args.runId, retryDecision.retry ? "retry_scheduled" : "failed", retryLine);
+
+      if (retryDecision.retry && retryDecision.delayMs) {
+        persistWorkflowRun(args.runId, (runId) => {
+          updateWorkflowRun(runId, {
+            resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
+            errorMessage: truncateWorkflowTrace(retryLine),
+          });
+        });
+        await sleep(retryDecision.delayMs);
+        continue;
+      }
+
+      persistWorkflowRun(args.runId, (runId) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
+          errorMessage: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines) ?? reason) ?? reason,
+        });
+      });
+      notifyWorkflowFailure(slug, summarizeWorkflowRetryLines(retryLines) ?? reason);
+      return;
+    }
+
+    if (!finalized) {
+      const retryDecision = getWorkflowRetryDecision(attempt);
+      const retryLine = formatWorkflowRetryLine({
+        attempt,
+        reason: "The orchestrator returned without a terminal result.",
+        delayMs: retryDecision.delayMs,
+      });
+      retryLines.push(retryLine);
+      appendWorkflowRunTrace(args.runId, retryDecision.retry ? "retry_scheduled" : "failed", retryLine);
+
+      if (retryDecision.retry && retryDecision.delayMs) {
+        persistWorkflowRun(args.runId, (runId) => {
+          updateWorkflowRun(runId, {
+            resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
+            errorMessage: truncateWorkflowTrace(retryLine),
+          });
+        });
+        await sleep(retryDecision.delayMs);
+        continue;
+      }
+
+      persistWorkflowRun(args.runId, (runId) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
+          errorMessage: "Scheduled workflow exited without a terminal result.",
+        });
+      });
+      notifyWorkflowFailure(
+        slug,
+        summarizeWorkflowRetryLines([
+          ...retryLines,
+          "Final failure: Scheduled workflow exited without a terminal result.",
+        ]) ?? "Scheduled workflow exited without a terminal result.",
+      );
+      return;
+    }
+
+    const completedAt = new Date().toISOString();
+    const resultSummary = trimWorkflowRunText(finalText);
+    if (/^Error:/i.test(finalText.trim())) {
+      const terminalError = extractWorkflowRunError(finalText);
+      const retryDecision = isWorkflowRetryableError(terminalError)
+        ? getWorkflowRetryDecision(attempt)
+        : { retry: false as const };
+      const retryLine = formatWorkflowRetryLine({
+        attempt,
+        reason: `Recoverable execution error: ${terminalError}`,
+        delayMs: retryDecision.delayMs,
+      });
+
+      if (retryDecision.retry && retryDecision.delayMs) {
+        retryLines.push(retryLine);
+        appendWorkflowRunTrace(args.runId, "retry_scheduled", retryLine);
+        persistWorkflowRun(args.runId, (runId) => {
+          updateWorkflowRun(runId, {
+            resultSummary: truncateWorkflowTrace(summarizeWorkflowRetryLines(retryLines)),
+            errorMessage: truncateWorkflowTrace(retryLine),
+          });
+        });
+        await sleep(retryDecision.delayMs);
+        continue;
+      }
+
+      const combinedError = summarizeWorkflowRetryLines([
+        ...retryLines,
+        `Final failure: ${terminalError}`,
+      ]);
+      persistWorkflowRun(args.runId, (runId) => {
+        failWorkflowRun(runId, {
+          completedAt,
+          resultSummary: truncateWorkflowTrace(combinedError) ?? resultSummary,
+          errorMessage: truncateWorkflowTrace(combinedError) ?? terminalError,
+        });
+      });
+      notifyWorkflowFailure(slug, combinedError ?? terminalError);
+      return;
+    }
+
+    if (attempt > 1) {
+      const recoveredLine = formatWorkflowRetryLine({
+        attempt,
+        reason: "The workflow completed after a retry.",
+        recovered: true,
+      });
+      retryLines.push(recoveredLine);
+      appendWorkflowRunTrace(args.runId, "recovered", recoveredLine);
+    }
+
+    persistWorkflowRun(args.runId, (runId) => {
+      completeWorkflowRun(runId, {
+        completedAt,
+        resultSummary: attempt > 1
+          ? trimWorkflowRunText(
+              `${summarizeWorkflowRetryLines(retryLines) ?? ""}\n\nFinal result:\n${resultSummary}`.trim(),
+            )
+          : resultSummary,
+      });
+    });
+
+    if (proactiveNotifyFn) {
+      const normalized = normalizeBackgroundNotification(finalText, { slug });
+      if (normalized) {
+        proactiveNotifyFn(normalized);
       }
     }
-  );
+    return;
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -212,12 +428,17 @@ function sleep(ms: number): Promise<void> {
 
 /** Ensure the SDK client is connected, resetting if necessary. Coalesces concurrent resets. */
 let resetPromise: Promise<CopilotClient> | undefined;
-async function ensureClient(): Promise<CopilotClient> {
-  if (copilotClient && copilotClient.getState() === "connected") {
-    return copilotClient;
-  }
+function invalidateOrchestratorSession(): void {
+  orchestratorSession = undefined;
+  currentSessionModel = undefined;
+  loadedMcpSnapshot = undefined;
+  deleteState(ORCHESTRATOR_SESSION_KEY);
+}
+
+async function resetConnectedClient(reason: string): Promise<CopilotClient> {
   if (!resetPromise) {
-    console.log(`[max] Client not connected (state: ${copilotClient?.getState() ?? "null"}), resetting…`);
+    console.log(`[max] ${reason}`);
+    invalidateOrchestratorSession();
     resetPromise = resetClient().then((c) => {
       console.log(`[max] Client reset successful, state: ${c.getState()}`);
       copilotClient = c;
@@ -225,6 +446,13 @@ async function ensureClient(): Promise<CopilotClient> {
     }).finally(() => { resetPromise = undefined; });
   }
   return resetPromise;
+}
+
+async function ensureClient(): Promise<CopilotClient> {
+  if (copilotClient && copilotClient.getState() === "connected") {
+    return copilotClient;
+  }
+  return resetConnectedClient(`Client not connected (state: ${copilotClient?.getState() ?? "null"}), resetting…`);
 }
 
 /** Start periodic health check that proactively reconnects the client. */
@@ -235,12 +463,7 @@ function startHealthCheck(): void {
     try {
       const state = copilotClient.getState();
       if (state !== "connected") {
-        console.log(`[max] Health check: client state is '${state}', resetting…`);
-        await ensureClient();
-        // Session may need recovery after client reset
-        orchestratorSession = undefined;
-        currentSessionModel = undefined;
-        loadedMcpSnapshot = undefined;
+        await resetConnectedClient(`Health check: client state is '${state}', resetting…`);
         return;
       }
       await primeAcceptedWorkIqSession(copilotClient, { reason: "health-check" });
@@ -404,10 +627,7 @@ async function executeOnSession(prompt: string, callback: MessageCallback): Prom
     const msg = err instanceof Error ? err.message : String(err);
     if (/closed|destroy|disposed|invalid|expired|not found/i.test(msg)) {
       console.log(`[max] Session appears dead, will recreate: ${msg}`);
-      orchestratorSession = undefined;
-      currentSessionModel = undefined;
-      loadedMcpSnapshot = undefined;
-      deleteState(ORCHESTRATOR_SESSION_KEY);
+      invalidateOrchestratorSession();
     }
     throw err;
   } finally {
@@ -434,6 +654,8 @@ async function processQueue(): Promise<void> {
       prompt: item.prompt,
       sourceType: item.sourceType,
       sourceChannel: item.sourceChannel,
+      workflowRunId: item.workflowRunId,
+      stagedProposalIds: [],
     };
     try {
       // Route the model before executing
@@ -441,9 +663,7 @@ async function processQueue(): Promise<void> {
       if (routeResult.switched) {
         console.log(`[max] Auto: switching to ${routeResult.model} (${routeResult.overrideName || routeResult.tier})`);
         config.copilotModel = routeResult.model;
-        orchestratorSession = undefined;
-        loadedMcpSnapshot = undefined;
-        deleteState(ORCHESTRATOR_SESSION_KEY);
+        invalidateOrchestratorSession();
       }
       if (routeResult.tier) {
         recentTiers.push(routeResult.tier);
@@ -464,8 +684,7 @@ async function processQueue(): Promise<void> {
 }
 
 function isRecoverableError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return /timeout|disconnect|connection|EPIPE|ECONNRESET|ECONNREFUSED|socket|closed|ENOENT|spawn|not found|expired|stale/i.test(msg);
+  return isWorkflowRetryableError(err);
 }
 
 export async function sendToOrchestrator(
@@ -492,13 +711,22 @@ export async function sendToOrchestrator(
   const sourceChannel: "telegram" | "tui" | undefined =
     source.type === "telegram" ? "telegram" :
     source.type === "tui" ? "tui" : undefined;
+  const workflowRunId = source.type === "background" ? source.workflowRunId : undefined;
 
   // Enqueue and process
   return (async () => {
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       try {
         const finalContent = await new Promise<string>((resolve, reject) => {
-          messageQueue.push({ prompt: taggedPrompt, callback, sourceType: source.type, sourceChannel, resolve, reject });
+          messageQueue.push({
+            prompt: taggedPrompt,
+            callback,
+            sourceType: source.type,
+            sourceChannel,
+            workflowRunId,
+            resolve,
+            reject,
+          });
           processQueue();
         });
         // Deliver response to user FIRST, then log best-effort
@@ -520,8 +748,11 @@ export async function sendToOrchestrator(
           const delay = RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
           console.error(`[max] Recoverable error: ${msg}. Retry ${attempt + 1}/${MAX_RETRIES} after ${delay}ms…`);
           await sleep(delay);
-          // Reset client before retry in case the connection is stale
-          try { await ensureClient(); } catch { /* will fail again on next attempt */ }
+          try {
+            await resetConnectedClient(`Retrying after recoverable error: ${msg}`);
+          } catch {
+            /* will fail again on next attempt */
+          }
           continue;
         }
 

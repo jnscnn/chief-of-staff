@@ -3,7 +3,21 @@ import * as http from "http";
 import { exec, execFile } from "child_process";
 import { readFileSync, writeFileSync, appendFileSync, existsSync } from "fs";
 import { HISTORY_PATH, API_TOKEN_PATH, TUI_DEBUG_LOG_PATH, ensureMaxHome } from "../paths.js";
-import type { AutomationProposalRecord } from "../store/db.js";
+import type {
+  AutomationProposalEntityRecord,
+  AutomationProposalRecord,
+  ExecutionTraceRecord,
+  WorkflowRunRecord,
+} from "../store/db.js";
+import { humanizeProposalBody, humanizeProposalTitle } from "../humanize.js";
+import {
+  describeWorkflowRunList,
+  formatWorkflowRunListTimestamp,
+  formatWorkflowRunStatusText,
+  getWorkflowRunOutcomePreview,
+  parseWorkflowRunCommand,
+  summarizeWorkflowRunText,
+} from "../workflow-runs/observability.js";
 
 const API_BASE = process.env.MAX_API_URL || "http://127.0.0.1:7777";
 
@@ -720,6 +734,11 @@ function apiDelete(path: string, cb: (data: any) => void): void {
 type ApiErrorResponse = { error: string };
 type ProposalDecision = "approved" | "rejected";
 type ProposalListFilter = AutomationProposalRecord["status"] | "all";
+type ProposalDetailResponse = AutomationProposalRecord & {
+  entities?: AutomationProposalEntityRecord[];
+  traces?: ExecutionTraceRecord[];
+};
+type WorkflowRunDetailResponse = WorkflowRunRecord & { traces?: ExecutionTraceRecord[] };
 type McpToolFilterValue = string | string[] | Record<string, string | string[] | boolean>;
 type McpServerResponse = {
   name: string;
@@ -774,12 +793,48 @@ function formatProposalStatus(status: AutomationProposalRecord["status"]): strin
   }
 }
 
+function formatWorkflowRunStatus(status: WorkflowRunRecord["status"]): string {
+  const label = formatWorkflowRunStatusText(status).toLowerCase();
+  switch (status) {
+    case "pending":
+      return C.yellow(`[${label}]`);
+    case "running":
+      return C.cyan(`[${label}]`);
+    case "completed":
+      return C.green(`[${label}]`);
+    case "failed":
+      return C.red(`[${label}]`);
+  }
+}
+
 function printIndentedBlock(title: string, content: string): void {
   console.log(`  ${C.bold(title)}`);
   for (const line of content.split(/\r?\n/)) {
     console.log(`    ${line}`);
   }
   console.log();
+}
+
+function formatTraceBlock(traces: readonly ExecutionTraceRecord[] | undefined): string | undefined {
+  if (!traces || traces.length === 0) {
+    return undefined;
+  }
+  return traces.map((trace) => `${trace.createdAt} · ${trace.message}`).join("\n");
+}
+
+function formatProposalEntityBlock(
+  entities: readonly AutomationProposalEntityRecord[] | undefined,
+): string | undefined {
+  if (!entities || entities.length === 0) {
+    return undefined;
+  }
+
+  return entities
+    .map((entity) => {
+      const label = entity.title?.trim() || entity.summary?.trim() || entity.canonicalId;
+      return `${entity.entityRole} · ${entity.entityType} · ${label}`;
+    })
+    .join("\n");
 }
 
 function formatProposalPayload(payloadJson: string): string {
@@ -796,6 +851,15 @@ function showProposalUsage(): void {
   console.log(C.dim("    /proposals show <id>"));
   console.log(C.dim("    /proposals approve <id> [note]"));
   console.log(C.dim("    /proposals reject <id> [note]\n"));
+  rl.prompt();
+}
+
+function showWorkflowRunUsage(): void {
+  console.log(C.dim("  Usage:"));
+  console.log(C.dim("    /runs"));
+  console.log(C.dim("    /runs failed"));
+  console.log(C.dim("    /runs workflow <slug>"));
+  console.log(C.dim("    /runs show <id>\n"));
   rl.prompt();
 }
 
@@ -1031,10 +1095,13 @@ function cmdProposals(arg: string): void {
       console.log();
       for (const proposal of data) {
         const source = proposal.sourceWorkflow ? ` • ${proposal.sourceWorkflow}` : "";
+        const execution = proposal.status === "approved" && proposal.executionStartedAt
+          ? ` • execution started ${proposal.executionStartedAt}`
+          : "";
         console.log(`  ${C.bold(`#${proposal.id}`)} ${formatProposalStatus(proposal.status)} ${C.dim(`${proposal.kind}/${proposal.action}`)}`);
-        console.log(`  ${proposal.title}`);
-        console.log(`  ${C.dim(proposal.summary)}`);
-        console.log(`  ${C.dim(`created ${proposal.createdAt}${source}`)}`);
+        console.log(`  ${humanizeProposalTitle(proposal.title)}`);
+        console.log(`  ${C.dim(humanizeProposalBody(proposal.summary))}`);
+        console.log(`  ${C.dim(`created ${proposal.createdAt}${source}${execution}`)}`);
         console.log();
       }
       console.log(C.dim("  Use /proposals show <id> to inspect details or /proposals approve|reject <id>.\n"));
@@ -1053,7 +1120,7 @@ function cmdProposals(arg: string): void {
       return;
     }
 
-    apiGet(`/proposals/${proposalId}`, (data: AutomationProposalRecord | ApiErrorResponse) => {
+    apiGet(`/proposals/${proposalId}`, (data: ProposalDetailResponse | ApiErrorResponse) => {
       if (isApiErrorResponse(data)) {
         console.log(C.red(`  Error: ${data.error}\n`));
         return;
@@ -1067,8 +1134,8 @@ function cmdProposals(arg: string): void {
 
       console.log();
       console.log(`  ${C.bold(`#${data.id}`)} ${formatProposalStatus(data.status)} ${C.dim(`${data.kind}/${data.action}`)}`);
-      console.log(`  ${C.bold(data.title)}`);
-      console.log(`  ${data.summary}`);
+      console.log(`  ${C.bold(humanizeProposalTitle(data.title))}`);
+      console.log(`  ${humanizeProposalBody(data.summary)}`);
       console.log(`  ${C.dim(`Created: ${data.createdAt}`)}`);
       if (data.sourceWorkflow) {
         console.log(`  ${C.dim(`Source workflow: ${data.sourceWorkflow}`)}`);
@@ -1076,22 +1143,33 @@ function cmdProposals(arg: string): void {
       if (data.decidedAt) {
         console.log(`  ${C.dim(`Decided at: ${data.decidedAt}`)}`);
       }
+      if (data.executionStartedAt) {
+        console.log(`  ${C.dim(`Execution started: ${data.executionStartedAt}`)}`);
+      }
       if (data.completedAt) {
         console.log(`  ${C.dim(`${completedLabel}: ${data.completedAt}`)}`);
       }
       console.log();
 
       if (data.details) {
-        printIndentedBlock("Details", data.details);
+        printIndentedBlock("Details", humanizeProposalBody(data.details));
       }
       if (data.payloadJson) {
         printIndentedBlock("Payload JSON", formatProposalPayload(data.payloadJson));
       }
       if (data.decisionNote) {
-        printIndentedBlock("Decision note", data.decisionNote);
+        printIndentedBlock("Decision note", humanizeProposalBody(data.decisionNote));
       }
       if (data.resultNote) {
-        printIndentedBlock("Result note", data.resultNote);
+        printIndentedBlock("Result note", humanizeProposalBody(data.resultNote));
+      }
+      const traceBlock = formatTraceBlock(data.traces);
+      if (traceBlock) {
+        printIndentedBlock("Execution trace", traceBlock);
+      }
+      const entityBlock = formatProposalEntityBlock(data.entities);
+      if (entityBlock) {
+        printIndentedBlock("Linked entities", entityBlock);
       }
     });
     return;
@@ -1112,9 +1190,13 @@ function cmdProposals(arg: string): void {
       body.note = note;
     }
 
-    apiPost(`/proposals/${proposalId}/decision`, body, (data: { ok?: boolean; status?: ProposalDecision } | ApiErrorResponse) => {
+    apiPost(`/proposals/${proposalId}/decision`, body, (data: { ok?: boolean; status?: ProposalDecision; execution?: string } | ApiErrorResponse) => {
       if (isApiErrorResponse(data)) {
         console.log(C.red(`  Error: ${data.error}\n`));
+        return;
+      }
+      if (decision === "approved" && data.execution === "queued") {
+        console.log(C.green(`  ✓ Approved automation proposal #${proposalId}. Background execution queued.\n`));
         return;
       }
       const verb = decision === "approved" ? "Approved" : "Rejected";
@@ -1126,6 +1208,123 @@ function cmdProposals(arg: string): void {
   showProposalUsage();
 }
 
+function cmdRuns(arg: string): void {
+  const command = parseWorkflowRunCommand(arg, { defaultLimit: 12 });
+  if (!command) {
+    showWorkflowRunUsage();
+    return;
+  }
+
+  if (command.kind === "detail") {
+    apiGet(`/runs/${command.runId}`, (data: WorkflowRunDetailResponse | ApiErrorResponse) => {
+      if (isApiErrorResponse(data)) {
+        console.log(C.red(`  Error: ${data.error}\n`));
+        return;
+      }
+
+      console.log();
+      console.log(`  ${C.bold(`#${data.id}`)} ${formatWorkflowRunStatus(data.status)} ${C.dim(data.workflowSlug)}`);
+      console.log(`  ${C.dim(`Trigger: ${data.triggerKind}`)}`);
+      console.log(`  ${C.dim(`Created: ${data.createdAt}`)}`);
+      if (data.scheduledFor) {
+        console.log(`  ${C.dim(`Scheduled: ${data.scheduledFor}`)}`);
+      }
+      if (data.startedAt) {
+        console.log(`  ${C.dim(`Started: ${data.startedAt}`)}`);
+      }
+      if (data.completedAt) {
+        console.log(`  ${C.dim(`Completed: ${data.completedAt}`)}`);
+      }
+      console.log(`  ${C.dim(`Updated: ${data.updatedAt}`)}`);
+      console.log();
+
+      if (data.status === "completed") {
+        const result = summarizeWorkflowRunText(data.resultSummary, {
+          kind: "result",
+          workflowSlug: data.workflowSlug,
+          maxLength: 900,
+          maxLines: 6,
+          singleLine: false,
+        });
+        if (result) {
+          printIndentedBlock("Result", result);
+        }
+      } else if (data.status === "failed") {
+        const error = summarizeWorkflowRunText(data.errorMessage, {
+          kind: "error",
+          workflowSlug: data.workflowSlug,
+          maxLength: 900,
+          maxLines: 6,
+          singleLine: false,
+        });
+        if (error) {
+          printIndentedBlock("Error", error);
+        }
+      } else {
+        const preview = getWorkflowRunOutcomePreview(data, {
+          maxLength: 240,
+          singleLine: false,
+        });
+        if (preview) {
+          printIndentedBlock(preview.label, preview.text);
+        }
+      }
+      const traceBlock = formatTraceBlock(data.traces);
+      if (traceBlock) {
+        printIndentedBlock("Execution trace", traceBlock);
+      }
+    });
+    return;
+  }
+
+  const query = new URLSearchParams();
+  if (command.filters.status) {
+    query.set("status", command.filters.status);
+  }
+  if (command.filters.workflowSlug) {
+    query.set("workflow", command.filters.workflowSlug);
+  }
+  query.set("limit", String(command.filters.limit));
+
+  apiGet(`/runs?${query.toString()}`, (data: WorkflowRunRecord[] | ApiErrorResponse) => {
+    if (isApiErrorResponse(data)) {
+      console.log(C.red(`  Error: ${data.error}\n`));
+      return;
+    }
+    if (!Array.isArray(data) || data.length === 0) {
+      const scope = command.filters.workflowSlug
+        ? `runs for '${command.filters.workflowSlug}'`
+        : command.filters.status
+          ? `${command.filters.status} runs`
+          : "recent runs";
+      console.log(C.dim(`  No ${scope} right now.\n`));
+      return;
+    }
+
+    console.log();
+    console.log(`  ${C.bold(describeWorkflowRunList(command.filters))}`);
+    console.log();
+
+    for (const run of data) {
+      const preview = getWorkflowRunOutcomePreview(run, {
+        maxLength: 140,
+        singleLine: true,
+      });
+      console.log(`  ${C.bold(`#${run.id}`)} ${formatWorkflowRunStatus(run.status)} ${C.dim(run.workflowSlug)}`);
+      console.log(`  ${C.dim(`${run.triggerKind} • ${formatWorkflowRunListTimestamp(run)}`)}`);
+      if (preview) {
+        const label = preview.label === "Error"
+          ? C.red(`${preview.label}:`)
+          : C.dim(`${preview.label}:`);
+        console.log(`  ${label} ${preview.text}`);
+      }
+      console.log();
+    }
+
+    console.log(C.dim("  Use /runs show <id> for details.\n"));
+  });
+}
+
 function cmdHelp(): void {
   console.log();
   console.log(C.boldWhite("    COMMANDS"));
@@ -1134,6 +1333,7 @@ function cmdHelp(): void {
   console.log(`    ${C.coral("/auto")}                 toggle auto model routing`);
   console.log(`    ${C.coral("/memory")}               show stored memories`);
   console.log(`    ${C.coral("/proposals")} ${C.dim("[status]")}   list or review staged automations`);
+  console.log(`    ${C.coral("/runs")} ${C.dim("[scope]")}        inspect recent workflow runs`);
   console.log(`    ${C.coral("/skills")}               list installed skills`);
   console.log(`    ${C.coral("/mcp")}                  show loaded MCP servers`);
   console.log(`    ${C.coral("/workers")}              list active sessions`);
@@ -1228,6 +1428,7 @@ setTimeout(() => {
     if (trimmed === "/auto") { cmdAuto(); return; }
     if (trimmed === "/memory") { cmdMemory(); return; }
     if (trimmed.startsWith("/proposals")) { cmdProposals(trimmed.slice(10).trim()); return; }
+    if (trimmed.startsWith("/runs")) { cmdRuns(trimmed.slice(5).trim()); return; }
     if (trimmed === "/skills") { cmdSkills(); return; }
     if (trimmed === "/mcp") { cmdMcp(); return; }
     if (trimmed === "/help") { cmdHelp(); return; }

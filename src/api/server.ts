@@ -2,27 +2,47 @@ import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { readFileSync, writeFileSync, existsSync } from "fs";
 import { randomBytes } from "crypto";
+import { renderDashboardPage } from "./dashboard.js";
 import {
   sendToOrchestrator,
   getWorkers,
   cancelCurrentMessage,
   getLastRouteResult,
   getLoadedMcpSnapshot,
+  runScheduledWorkflow,
 } from "../copilot/orchestrator.js";
 import { sendPhoto } from "../telegram/bot.js";
 import { config, persistModel } from "../config.js";
 import { getRouterConfig, updateRouterConfig } from "../copilot/router.js";
 import {
   AUTOMATION_PROPOSAL_STATUSES,
+  WORKFLOW_RUN_STATUSES,
   decideAutomationProposal,
   getAutomationProposal,
+  getWorkflowRun,
+  listAutomationProposalEntities,
+  listExecutionTraces,
   listAutomationProposals,
+  listScheduledWorkflows,
+  listWorkflowRuns,
+  setScheduledWorkflowEnabled,
   searchMemories,
   type AutomationProposalStatus,
 } from "../store/db.js";
+import { queueApprovedProposalExecution } from "../automation/execution.js";
 import { listSkills, removeSkill } from "../copilot/skills.js";
 import { restartDaemon } from "../daemon.js";
 import { API_TOKEN_PATH, ensureMaxHome } from "../paths.js";
+import { parseWorkflowRunId, parseWorkflowRunStatus } from "../workflow-runs/observability.js";
+import {
+  AUTOPILOT_MODES,
+  AUTOPILOT_MODE_SLUGS,
+  getAutopilotModeDefinition,
+  refreshChiefOfStaffScheduler,
+  resolveAutopilotMode,
+  type AutopilotModeSlug,
+} from "../scheduler/index.js";
+import { createWorkflowRun, startWorkflowRun } from "../store/db.js";
 
 // Ensure token file exists (generate on first run)
 let apiToken: string | null = null;
@@ -42,11 +62,35 @@ try {
 const app = express();
 app.use(express.json());
 
+function getQueryToken(req: Request): string | undefined {
+  const rawToken = Array.isArray(req.query.token) ? req.query.token[0] : req.query.token;
+  return typeof rawToken === "string" && rawToken.length > 0 ? rawToken : undefined;
+}
+
+function isPublicPath(path: string): boolean {
+  return path === "/" || path === "/dashboard" || path === "/status" || path === "/send-photo";
+}
+
+function isAuthorizedRequest(req: Request): boolean {
+  if (!apiToken) {
+    return true;
+  }
+  const auth = req.headers.authorization;
+  if (auth === `Bearer ${apiToken}`) {
+    return true;
+  }
+  return getQueryToken(req) === apiToken;
+}
+
 // Bearer token authentication middleware (skip /status health check)
 app.use((req: Request, res: Response, next: NextFunction) => {
-  if (!apiToken || req.path === "/status" || req.path === "/send-photo") return next();
-  const auth = req.headers.authorization;
-  if (!auth || auth !== `Bearer ${apiToken}`) {
+  if (isPublicPath(req.path) || isAuthorizedRequest(req)) {
+    return next();
+  }
+  if (!apiToken) {
+    return next();
+  }
+  if (!isAuthorizedRequest(req)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
@@ -69,6 +113,14 @@ app.get("/status", (_req: Request, res: Response) => {
   });
 });
 
+app.get("/", (_req: Request, res: Response) => {
+  res.redirect("/dashboard");
+});
+
+app.get("/dashboard", (_req: Request, res: Response) => {
+  res.type("html").send(renderDashboardPage());
+});
+
 function parseProposalId(value: string | undefined): number | null {
   if (!value || !/^[1-9]\d*$/.test(value)) return null;
   return Number(value);
@@ -79,6 +131,42 @@ function parseProposalStatus(value: unknown): AutomationProposalStatus | undefin
   return AUTOMATION_PROPOSAL_STATUSES.includes(value as AutomationProposalStatus)
     ? (value as AutomationProposalStatus)
     : undefined;
+}
+
+function parsePositiveIntegerQuery(value: unknown): number | null | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) {
+    return null;
+  }
+  return Number(value);
+}
+
+function parseAutopilotMode(value: unknown): AutopilotModeSlug | undefined {
+  if (typeof value !== "string" || value.length === 0) {
+    return undefined;
+  }
+  return AUTOPILOT_MODE_SLUGS.includes(value as AutopilotModeSlug)
+    ? (value as AutopilotModeSlug)
+    : undefined;
+}
+
+function buildAutopilotState(): {
+  currentMode: ReturnType<typeof resolveAutopilotMode>;
+  modes: typeof AUTOPILOT_MODES;
+  autoRoutingEnabled: boolean;
+} {
+  const workflows = listScheduledWorkflows();
+  const routerConfig = getRouterConfig();
+  return {
+    currentMode: resolveAutopilotMode({
+      workflows,
+      autoRoutingEnabled: routerConfig.enabled,
+    }),
+    modes: AUTOPILOT_MODES,
+    autoRoutingEnabled: routerConfig.enabled,
+  };
 }
 
 // List worker sessions
@@ -92,6 +180,47 @@ app.get("/sessions", (_req: Request, res: Response) => {
   res.json(workers);
 });
 
+app.get("/dashboard/bootstrap", (_req: Request, res: Response) => {
+  const workers = Array.from(getWorkers().values()).map((worker) => ({
+    name: worker.name,
+    workingDir: worker.workingDir,
+    status: worker.status,
+    lastOutput: worker.lastOutput?.slice(0, 500),
+  }));
+  const routerConfig = getRouterConfig();
+  const lastRoute = getLastRouteResult();
+  const snapshot = getLoadedMcpSnapshot();
+
+  res.json({
+    status: {
+      status: "ok",
+      workers: workers.map((worker) => ({
+        name: worker.name,
+        workingDir: worker.workingDir,
+        status: worker.status,
+      })),
+    },
+    sessions: workers,
+    model: { model: config.copilotModel },
+    auto: {
+      ...routerConfig,
+      currentModel: config.copilotModel,
+      lastRoute: lastRoute || null,
+    },
+    autopilot: buildAutopilotState(),
+    mcp: snapshot ?? {
+      loadedAt: null,
+      count: 0,
+      servers: [],
+    },
+    workflows: listScheduledWorkflows(),
+    proposals: listAutomationProposals(undefined, 20),
+    runs: listWorkflowRuns({ limit: 12 }),
+    skills: listSkills(),
+    generatedAt: new Date().toISOString(),
+  });
+});
+
 // List MCP servers loaded for the current session
 app.get("/mcp", (_req: Request, res: Response) => {
   const snapshot = getLoadedMcpSnapshot();
@@ -100,6 +229,25 @@ app.get("/mcp", (_req: Request, res: Response) => {
     count: 0,
     servers: [],
   });
+});
+
+app.get("/models", async (_req: Request, res: Response) => {
+  try {
+    const { getClient } = await import("../copilot/client.js");
+    const client = await getClient();
+    const models = await client.listModels();
+    res.json({
+      current: config.copilotModel,
+      models: models.map((model) => ({
+        id: model.id,
+        name: model.name,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 });
 
 // SSE stream for real-time responses
@@ -245,6 +393,89 @@ app.get("/memory", (_req: Request, res: Response) => {
   res.json(memories);
 });
 
+app.get("/workflows", (_req: Request, res: Response) => {
+  res.json(listScheduledWorkflows());
+});
+
+app.post("/workflows/:slug", (req: Request, res: Response) => {
+  const slug = Array.isArray(req.params.slug) ? req.params.slug[0] : req.params.slug;
+  const { enabled } = req.body as { enabled?: unknown };
+  if (typeof enabled !== "boolean") {
+    res.status(400).json({ error: "Body must include boolean 'enabled'." });
+    return;
+  }
+
+  const updated = setScheduledWorkflowEnabled(slug, enabled);
+  if (!updated) {
+    res.status(404).json({ error: `No scheduled workflow named '${slug}' was found.` });
+    return;
+  }
+
+  refreshChiefOfStaffScheduler();
+  res.json({
+    ok: true,
+    workflow: listScheduledWorkflows().find((workflow) => workflow.slug === slug) ?? null,
+  });
+});
+
+app.post("/workflows/:slug/run", (req: Request, res: Response) => {
+  const slug = Array.isArray(req.params.slug) ? req.params.slug[0] : req.params.slug;
+  const workflow = listScheduledWorkflows().find((entry) => entry.slug === slug);
+  if (!workflow) {
+    res.status(404).json({ error: `No scheduled workflow named '${slug}' was found.` });
+    return;
+  }
+
+  const runId = createWorkflowRun({
+    workflowSlug: workflow.slug,
+    triggerKind: "manual",
+  });
+  startWorkflowRun(runId, {
+    startedAt: new Date().toISOString(),
+    resultSummary: "Manual workflow run requested from the dashboard.",
+  });
+
+  void runScheduledWorkflow(workflow.slug, workflow.prompt, { runId }).catch((err) => {
+    console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+  });
+
+  res.json({
+    ok: true,
+    workflow: workflow.slug,
+    runId,
+    status: "queued",
+  });
+});
+
+app.get("/autopilot", (_req: Request, res: Response) => {
+  res.json(buildAutopilotState());
+});
+
+app.post("/autopilot", (req: Request, res: Response) => {
+  const mode = parseAutopilotMode((req.body as { mode?: unknown }).mode);
+  if (!mode) {
+    res.status(400).json({
+      error: `Mode must be one of: ${AUTOPILOT_MODE_SLUGS.join(", ")}.`,
+    });
+    return;
+  }
+
+  const definition = getAutopilotModeDefinition(mode);
+  const workflows = listScheduledWorkflows();
+  for (const workflow of workflows) {
+    setScheduledWorkflowEnabled(workflow.slug, definition.workflowSlugs.includes(workflow.slug));
+  }
+  updateRouterConfig({ enabled: definition.autoRoutingEnabled });
+  refreshChiefOfStaffScheduler();
+
+  res.json({
+    ok: true,
+    appliedMode: definition.slug,
+    autopilot: buildAutopilotState(),
+    workflows: listScheduledWorkflows(),
+  });
+});
+
 // List automation proposals
 app.get("/proposals", (req: Request, res: Response) => {
   const rawStatus = Array.isArray(req.query.status) ? req.query.status[0] : req.query.status;
@@ -272,7 +503,11 @@ app.get("/proposals/:id", (req: Request, res: Response) => {
     return;
   }
 
-  res.json(proposal);
+  res.json({
+    ...proposal,
+    entities: listAutomationProposalEntities(id),
+    traces: listExecutionTraces({ proposalId: id, limit: 12 }),
+  });
 });
 
 // Approve or reject an automation proposal
@@ -309,7 +544,71 @@ app.post("/proposals/:id/decision", (req: Request, res: Response) => {
     return;
   }
 
-  res.json({ ok: true, proposalId: id, status: decision });
+  if (decision === "approved") {
+    queueApprovedProposalExecution(
+      id,
+      () => (prompt) => sendToOrchestrator(prompt, { type: "background" }, () => {}),
+    );
+  }
+
+  res.json({
+    ok: true,
+    proposalId: id,
+    status: decision,
+    ...(decision === "approved" ? { execution: "queued" } : {}),
+  });
+});
+
+// List workflow runs
+app.get("/runs", (req: Request, res: Response) => {
+  const rawStatus = Array.isArray(req.query.status) ? req.query.status[0] : req.query.status;
+  const status = parseWorkflowRunStatus(rawStatus);
+  if (rawStatus !== undefined && status === undefined) {
+    res.status(400).json({
+      error: `Invalid workflow run status '${rawStatus}'. Expected one of: ${WORKFLOW_RUN_STATUSES.join(", ")}.`,
+    });
+    return;
+  }
+
+  const workflowParam = req.query.workflow ?? req.query.workflowSlug;
+  const rawWorkflowSlug = Array.isArray(workflowParam) ? workflowParam[0] : workflowParam;
+  const workflowSlug = typeof rawWorkflowSlug === "string" && rawWorkflowSlug.trim().length > 0
+    ? rawWorkflowSlug.trim()
+    : undefined;
+
+  const rawLimit = Array.isArray(req.query.limit) ? req.query.limit[0] : req.query.limit;
+  const parsedLimit = parsePositiveIntegerQuery(rawLimit);
+  if (rawLimit !== undefined && parsedLimit === null) {
+    res.status(400).json({ error: "Workflow run limit must be a positive integer." });
+    return;
+  }
+  const limit = parsedLimit ?? undefined;
+
+  res.json(listWorkflowRuns({
+    workflowSlug,
+    status,
+    limit,
+  }));
+});
+
+// Get one workflow run
+app.get("/runs/:id", (req: Request, res: Response) => {
+  const id = parseWorkflowRunId(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
+  if (id === null) {
+    res.status(400).json({ error: "Workflow run ID must be a positive integer." });
+    return;
+  }
+
+  const run = getWorkflowRun(id);
+  if (!run) {
+    res.status(404).json({ error: `Workflow run #${id} not found.` });
+    return;
+  }
+
+  res.json({
+    ...run,
+    traces: listExecutionTraces({ workflowRunId: id, limit: 12 }),
+  });
 });
 
 // List skills

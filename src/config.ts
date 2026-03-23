@@ -30,6 +30,8 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_OBSIDIAN_APPROVED_COLLECTIONS: z.string().optional(),
   CHIEF_OF_STAFF_DOCUMENT_APPROVED_FOLDERS: z.string().optional(),
   CHIEF_OF_STAFF_DESTRUCTIVE_ACTION_SCOPES: z.string().optional(),
+  CHIEF_OF_STAFF_ACTIVE_HOURS_START: z.string().optional(),
+  CHIEF_OF_STAFF_ACTIVE_HOURS_END: z.string().optional(),
 });
 
 const raw = configSchema.parse(process.env);
@@ -49,6 +51,23 @@ function parseBooleanFlag(value: string | undefined, key: string, fallback = fal
   if (["1", "true", "yes", "on"].includes(normalized)) return true;
   if (["0", "false", "no", "off"].includes(normalized)) return false;
   throw new Error(`${key} must be one of: true, false, 1, 0, yes, no, on, off. Got: "${value}"`);
+}
+
+function parseIntegerInRange(
+  value: string | undefined,
+  key: string,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (value === undefined) {
+    return fallback;
+  }
+  const parsed = Number(value.trim());
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${key} must be an integer between ${min} and ${max}, got: "${value}"`);
+  }
+  return parsed;
 }
 
 const parsedUserId = raw.AUTHORIZED_USER_ID
@@ -72,9 +91,28 @@ const parsedInboxAutoFlag = parseBooleanFlag(
   "CHIEF_OF_STAFF_INBOX_AUTO_FLAG",
   false,
 );
+const parsedActiveHoursStart = parseIntegerInRange(
+  raw.CHIEF_OF_STAFF_ACTIVE_HOURS_START,
+  "CHIEF_OF_STAFF_ACTIVE_HOURS_START",
+  0,
+  23,
+  8,
+);
+const parsedActiveHoursEnd = parseIntegerInRange(
+  raw.CHIEF_OF_STAFF_ACTIVE_HOURS_END,
+  "CHIEF_OF_STAFF_ACTIVE_HOURS_END",
+  1,
+  24,
+  18,
+);
 
 if (!Number.isInteger(parsedWorkerTimeout) || parsedWorkerTimeout <= 0) {
   throw new Error(`WORKER_TIMEOUT must be a positive integer (ms), got: "${raw.WORKER_TIMEOUT}"`);
+}
+if (parsedActiveHoursEnd <= parsedActiveHoursStart) {
+  throw new Error(
+    "CHIEF_OF_STAFF_ACTIVE_HOURS_END must be later than CHIEF_OF_STAFF_ACTIVE_HOURS_START.",
+  );
 }
 
 export const DEFAULT_MODEL = "claude-sonnet-4.6";
@@ -120,6 +158,10 @@ export const chiefOfStaffProfile = {
       approvalPolicy: "explicit_approval_only",
       scopes: parseList(raw.CHIEF_OF_STAFF_DESTRUCTIVE_ACTION_SCOPES, DEFAULT_DESTRUCTIVE_ACTION_SCOPES),
     },
+  },
+  schedule: {
+    activeHoursStartHour: parsedActiveHoursStart,
+    activeHoursEndHour: parsedActiveHoursEnd,
   },
 } as const;
 

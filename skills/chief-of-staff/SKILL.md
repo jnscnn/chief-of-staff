@@ -9,7 +9,7 @@ Use this skill when Jonas asks for:
 
 - daily or weekly briefings
 - inbox triage or email follow-up decisions
-- meeting prep, agendas, attendee context, or document prep
+- meeting prep, agendas, attendee context, document prep, or asset generation
 - task planning, Todoist cleanup, or follow-up maintenance
 - note formatting, project scaffolding, or work artifact organization
 - proactive "what should I do next?" guidance
@@ -25,6 +25,7 @@ When the request clearly matches a specialist workflow, prefer the more specific
 - `followup-ops` — extract follow-ups, process pasted notes, break down tasks, draft deliverables
 - `inbox-triage` — conservative inbox review and optional strict flagging
 - `briefings` — daily and weekly briefings
+- `asset-generation` — turn email, task, and note signals into operator-ready agendas, recaps, updates, and working docs
 - `notes-and-scaffolding` — vault tidy, note formatting, and project scaffolding
 
 Use this umbrella skill when the request spans multiple areas or Jonas wants prioritization across email, tasks, notes, and documents.
