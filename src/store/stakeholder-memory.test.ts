@@ -85,7 +85,7 @@ describe("Decision CRUD", () => {
       SELECT interaction_type
       FROM contact_interactions
       WHERE contact_id = ?
-      ORDER BY occurred_at DESC
+      ORDER BY occurred_at DESC, id DESC
     `).all(contactId) as Array<{ interaction_type: string }>;
     assert.equal(interactions[0]?.interaction_type, "decision_recorded");
   });
@@ -182,7 +182,7 @@ describe("Commitment CRUD and status transitions", () => {
       SELECT interaction_type
       FROM contact_interactions
       WHERE contact_id = ?
-      ORDER BY occurred_at DESC
+      ORDER BY occurred_at DESC, id DESC
     `).all(contactId) as Array<{ interaction_type: string }>;
     assert.equal(interactions[0]?.interaction_type, "commitment_made");
   });
@@ -206,7 +206,7 @@ describe("Commitment CRUD and status transitions", () => {
       SELECT interaction_type
       FROM contact_interactions
       WHERE contact_id = ?
-      ORDER BY occurred_at DESC
+      ORDER BY occurred_at DESC, id DESC
     `).all(contactId) as Array<{ interaction_type: string }>;
     assert.equal(interactions[0]?.interaction_type, "commitment_fulfilled");
   });
@@ -514,7 +514,7 @@ describe("Stakeholder briefing assembly", () => {
       SELECT interaction_type
       FROM contact_interactions
       WHERE contact_id = ?
-      ORDER BY occurred_at DESC
+      ORDER BY occurred_at DESC, id DESC
     `).all(contactId) as Array<{ interaction_type: string }>;
     assert.equal(interactions[0]?.interaction_type, "mention");
   });

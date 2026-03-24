@@ -301,7 +301,7 @@ export function searchAllMemoryTiers(args: {
   return results.slice(0, limit);
 }
 
-function buildPromotionForCandidate(
+export function buildPromotionForCandidate(
   entityType: RecallEntityType,
   entityId: string,
 ): {

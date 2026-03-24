@@ -27,6 +27,10 @@ import {
   listWorkflowRuns,
   setScheduledWorkflowEnabled,
   searchMemories,
+  createWorkflowRun,
+  startWorkflowRun,
+  completeWorkflowRun,
+  failWorkflowRun,
   type AutomationProposalStatus,
 } from "../store/db.js";
 import { queueApprovedProposalExecution } from "../automation/execution.js";
@@ -42,7 +46,7 @@ import {
   resolveAutopilotMode,
   type AutopilotModeSlug,
 } from "../scheduler/index.js";
-import { createWorkflowRun, startWorkflowRun } from "../store/db.js";
+import { runOvernightCycle } from "../overnight/index.js";
 import {
   getDecisions,
   getCommitments,
@@ -555,9 +559,26 @@ app.post("/workflows/:slug/run", (req: Request, res: Response) => {
     resultSummary: "Manual workflow run requested from the dashboard.",
   });
 
-  void runScheduledWorkflow(workflow.slug, workflow.prompt, { runId }).catch((err) => {
-    console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
-  });
+  if (workflow.slug === "overnight-consolidation") {
+    void runOvernightCycle()
+      .then((result) => {
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: result.summary,
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
+  } else {
+    void runScheduledWorkflow(workflow.slug, workflow.prompt, { runId }).catch((err) => {
+      console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+    });
+  }
 
   res.json({
     ok: true,

@@ -43,6 +43,7 @@ import {
   scanCommitmentDeadlines,
   syncHealthToVault,
 } from "./relationships/index.js";
+import { runOvernightCycle } from "./overnight/index.js";
 import { recordPushEvent } from "./store/work-context.js";
 import {
   getScheduledWorkflowRetryDelayMs,
@@ -57,6 +58,7 @@ const STALE_PENDING_PROPOSAL_EXPIRY_HOURS = 24 * 7;
 const ZOMBIE_WORKER_THRESHOLD_MS = 30 * 60_000;
 
 let maintenanceTimer: ReturnType<typeof setInterval> | undefined;
+let lastOvernightMaintenanceAttemptDate: string | undefined;
 
 type WorkflowHealingState = {
   consecutiveFailures: number;
@@ -239,6 +241,15 @@ async function runScheduledWorkflowWithHealing(workflow: {
             resultSummary: "Vault health check completed successfully.",
           });
         }
+      } else if (workflow.slug === "overnight-consolidation") {
+        const result = await runOvernightCycle();
+        console.log(`[max] Overnight cycle ${result.status}: ${result.summary}`);
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: result.summary,
+          });
+        }
       } else {
         await runScheduledWorkflow(workflow.slug, workflow.prompt, {
           runId,
@@ -357,6 +368,7 @@ async function runDaemonMaintenance(reason: string): Promise<void> {
   await recoverStuckProposals(reason);
   await expireStalePendingProposals();
   await reapZombieWorkers();
+  await maybeRunOvernightCycleFromMaintenance();
   if (config.telegramEnabled) {
     for (const nudge of scanCommitmentDeadlines()) {
       const { text, replyMarkup } = formatCommitmentNudge(nudge);
@@ -385,6 +397,25 @@ async function runDaemonMaintenance(reason: string): Promise<void> {
   if (orchestratorHealth.restarted) {
     console.warn(`[max] ${orchestratorHealth.message}`);
   }
+}
+
+async function maybeRunOvernightCycleFromMaintenance(now = new Date()): Promise<void> {
+  if (now.getHours() !== 2) {
+    return;
+  }
+
+  const todayKey = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+  if (lastOvernightMaintenanceAttemptDate === todayKey) {
+    return;
+  }
+
+  lastOvernightMaintenanceAttemptDate = todayKey;
+  const result = await runOvernightCycle();
+  console.log(`[max] Overnight maintenance run ${result.status}: ${result.summary}`);
 }
 
 async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {

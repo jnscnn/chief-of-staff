@@ -525,6 +525,48 @@ export function getDb(): Database.Database {
       )
     `);
     db.exec(`
+      CREATE TABLE IF NOT EXISTS overnight_cycle_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        completed_at DATETIME,
+        status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'completed', 'failed', 'partial')),
+        phases_json TEXT NOT NULL DEFAULT '{}',
+        summary TEXT,
+        stats_json TEXT
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS connection_insights (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        insight_type TEXT NOT NULL CHECK(insight_type IN ('topic_bridge', 'person_cluster', 'workstream_link', 'pattern', 'risk')),
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        source_entities_json TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 0.7 CHECK(confidence BETWEEN 0 AND 1),
+        surfaced INTEGER NOT NULL DEFAULT 0 CHECK(surfaced IN (0, 1)),
+        surfaced_at DATETIME,
+        dismissed INTEGER NOT NULL DEFAULT 0 CHECK(dismissed IN (0, 1)),
+        cycle_run_id INTEGER REFERENCES overnight_cycle_runs(id),
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expires_at DATETIME
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS tomorrow_prep (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        prep_date DATE NOT NULL,
+        meeting_id TEXT,
+        meeting_subject TEXT,
+        meeting_time TEXT,
+        attendee_briefing_json TEXT,
+        context_notes TEXT,
+        risks_json TEXT,
+        cycle_run_id INTEGER REFERENCES overnight_cycle_runs(id),
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(prep_date, meeting_id)
+      )
+    `);
+    db.exec(`
       CREATE INDEX IF NOT EXISTS idx_permission_events_created_at
       ON permission_events (created_at DESC)
     `);
@@ -614,6 +656,19 @@ export function getDb(): Database.Database {
       WHERE demoted_at IS NULL
     `);
     db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_overnight_cycle_runs_date
+      ON overnight_cycle_runs(started_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_connection_insights_unsurfaced
+      ON connection_insights(surfaced, dismissed, created_at DESC)
+      WHERE surfaced = 0 AND dismissed = 0
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_tomorrow_prep_date
+      ON tomorrow_prep(prep_date DESC)
+    `);
+    db.exec(`
       CREATE INDEX IF NOT EXISTS idx_entity_recall_log_entity
       ON entity_recall_log (entity_type, entity_id, recalled_at DESC)
     `);
@@ -645,6 +700,24 @@ export function getDb(): Database.Database {
     }
     try {
       db.exec(`ALTER TABLE memories ADD COLUMN recall_count INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`
+        ALTER TABLE session_reflections
+        ADD COLUMN consolidated INTEGER NOT NULL DEFAULT 0 CHECK(consolidated IN (0, 1))
+      `);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE session_reflections ADD COLUMN consolidated_into_id INTEGER`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE memory_promotions ADD COLUMN last_reviewed_at DATETIME`);
     } catch {
       // Column already exists on upgraded databases.
     }

@@ -10,6 +10,24 @@
 
 <!-- Append learnings below -->
 
+### M3 Batch 2 — Tomorrow prep + connection discovery (2026-03-24)
+
+- Added `src/overnight/connection-discoverer.ts` to derive topic bridges, recurring person clusters, shared-workstream dependency signals, and health-plus-overdue relationship risks from SQLite-only overnight reads, with 14-day duplicate suppression before insert into `connection_insights`.
+- Added `src/overnight/tomorrow-prep.ts` to read the cached 7-day calendar payload, precompute attendee briefing JSON, concise context notes, and per-meeting risk flags, then UPSERT results into `tomorrow_prep` while pruning stale prep rows.
+- Wired Batch 2 into `src/overnight/orchestrator.ts` and the overnight barrel so phases 2 and 3 now execute for real instead of returning `skipped`, and phase stats now surface discovery counts plus tomorrow-prep coverage.
+
+### M3 Batch 3+4 — Vault consolidation, overnight report, scheduler wiring (2026-03-24)
+
+- Added `src/overnight/vault-consolidator.ts` to scan recent vault notes, surface missing wikilinks/orphaned notes as `connection_insights`, and push today's interaction recency into matching `50 People` notes through the existing people-notes module.
+- Added `src/overnight/overnight-report.ts` so the cycle now writes a Markdown overnight summary back into both `overnight_cycle_runs.summary` and `max_state.overnight_report`, giving the morning brief a cached summary instead of recomputing overnight findings live.
+- Wired `overnight-consolidation` into the scheduler, daemon, and manual workflow path so the 02:00 cycle runs without the LLM orchestrator, still shows up in workflow observability, and falls back to the maintenance loop if the daemon comes up during the 02:00 hour.
+
+### M3 Batch 1 — Overnight foundation (2026-03-24)
+
+- Added overnight schema support in `src/store/db.ts` for cycle runs, connection insights, tomorrow prep, and idempotent ALTER-based consolidation columns on `session_reflections` and `memory_promotions`.
+- `src/overnight/orchestrator.ts` treats not-yet-built Batch 2/3 phases as explicit `skipped` results and reports the overall cycle as `partial` unless every phase completes, preserving idempotency and per-phase observability without pretending later modules exist.
+- `src/overnight/memory-consolidator.ts` extends recall-frequency promotion with a 24-hour recency boost, stale-promotion review, conservative duplicate merging via normalized Levenshtein, and reflection clustering that promotes the highest-confidence existing reflection content without LLM rewriting.
+
 ### M2 Batch 4 — Weekly review delta, meeting prep health polish, live cutover (2026-03-24)
 
 - `buildWeeklyReviewDraftPrompt()` now injects a precomputed `## 🫂 Relationship Movement This Week` block only when there are strengthened, weakened, or newly created contacts; strengthened/weakened entries carry lightweight context from recent interaction and commitment signals.

@@ -1,6 +1,7 @@
 import {
   createWorkflowRun,
   failWorkflowRun,
+  getState,
   listScheduledWorkflows,
   markScheduledWorkflowRun,
   renameScheduledWorkflowSlug,
@@ -40,21 +41,21 @@ export const AUTOPILOT_MODES: readonly AutopilotModeDefinition[] = [
     slug: "monitor",
     label: "Monitor",
     description: "Keep the core executive pulse running without adding heavier autonomous drafting loops.",
-    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "daily-summary"],
+    workflowSlugs: ["overnight-consolidation", "morning-brief", "inbox-delta", "task-sync", "daily-summary"],
     autoRoutingEnabled: false,
   },
   {
     slug: "delegate",
     label: "Delegate",
     description: "Keep Max watching the core operating loops, drafting follow-through work, and running live meeting prep scans.",
-    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "daily-summary", "follow-through-loop", "meeting-prep-scan"],
+    workflowSlugs: ["overnight-consolidation", "morning-brief", "inbox-delta", "task-sync", "daily-summary", "follow-through-loop", "meeting-prep-scan"],
     autoRoutingEnabled: true,
   },
   {
     slug: "fully-agentic",
     label: "Fully agentic",
     description: "Run the full chief-of-staff cadence: pulse, inbox, task sync, follow-through, and meeting prep.",
-    workflowSlugs: ["morning-brief", "inbox-delta", "task-sync", "daily-summary", "follow-through-loop", "meeting-prep-scan"],
+    workflowSlugs: ["overnight-consolidation", "morning-brief", "inbox-delta", "task-sync", "daily-summary", "follow-through-loop", "meeting-prep-scan"],
     autoRoutingEnabled: true,
   },
 ] as const;
@@ -164,6 +165,7 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   const peopleRadarSection = formatPeopleRadarSection(5);
   const overdueCommitmentsSection = getOverdueCommitmentsSection();
   const relationshipRiskFlags = getRiskFlags();
+  const overnightReport = getState("overnight_report");
   const dayShape = getDayShape();
   const lines = [
     "Run the morning briefing using the `briefings` skill.",
@@ -171,11 +173,20 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     "Call `get_goals` first and treat the returned priorities as the strategic source of truth for this briefing. Compare today's calendar, email, commitments, and task pressure against those priorities before making recommendations.",
     "Start with Graph cache for speed: call `get_calendar_events` with days_ahead=1 to load today's meetings, attendees, and Teams links, then call `get_recent_mail` to load cached overnight mail and threads needing response. Only if Graph cache is empty should you fall back to WorkIQ / M365 context if available.",
     "Use Todoist for task hygiene, QMD for prep notes, and OneDrive / SharePoint context when available. Prefer cached and local reads so the briefing finishes within 60 seconds.",
+    overnightReport
+      ? `Review the overnight activity report and highlight the most actionable items:\n${overnightReport}`
+      : "",
+    overnightReport
+      ? "Integrate overnight insights naturally into the existing Timeline, Open items, Risk flags, and Health sections instead of creating a separate overnight recap."
+      : "",
+    overnightReport
+      ? "When the overnight report includes pre-computed meeting or attendee context, weave it into the relevant Timeline and Risk flags discussion."
+      : "",
     "Summarize what moved overnight, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
     "When there is actionable content, structure the final briefing with exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Priority alignment`, `Risk flags`, and `Health`. Do not add other top-level headings.",
     "Adapt your output length and focus to the day's shape. Skip empty sections entirely — never show 'Nothing to report'. If nothing is actionable, say so in one line.",
     TELEGRAM_SUMMARY_STYLE_GUIDANCE,
-  ];
+  ].filter((line) => line.length > 0);
   if (dayShape === "heavy") {
     lines.push(
       "Today's calendar is heavy (4+ meetings). Lead with meeting prep and timeline risk, explicitly flag back-to-backs or missing buffer, and keep the task/follow-up coverage short unless it is urgent for today.",
@@ -640,6 +651,15 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       scheduleKind: "daily",
       hour: 7,
       minute: 15,
+      enabled: true,
+    },
+    {
+      slug: "overnight-consolidation",
+      description: "Run the five-phase overnight consolidation cycle and persist the morning brief summary.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 2,
+      minute: 0,
       enabled: true,
     },
     {

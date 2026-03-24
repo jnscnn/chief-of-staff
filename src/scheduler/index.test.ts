@@ -434,6 +434,7 @@ test("autopilot mode resolver distinguishes exact presets from custom tuning", (
   assert.equal(
     resolveAutopilotMode({
       workflows: [
+        { slug: "overnight-consolidation", enabled: true },
         { slug: "morning-brief", enabled: true },
         { slug: "inbox-delta", enabled: true },
         { slug: "task-sync", enabled: true },
@@ -449,6 +450,7 @@ test("autopilot mode resolver distinguishes exact presets from custom tuning", (
   assert.equal(
     resolveAutopilotMode({
       workflows: [
+        { slug: "overnight-consolidation", enabled: true },
         { slug: "morning-brief", enabled: true },
         { slug: "inbox-delta", enabled: true },
         { slug: "task-sync", enabled: true },
