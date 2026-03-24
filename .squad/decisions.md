@@ -379,3 +379,23 @@ Entity block in proposal detail now shows type-specific icons and quoted title p
 **Why:** The autonomous work plan should keep moving across milestones without waiting for narrower handoffs.
 **Reference:** `.squad/decisions/inbox/copilot-directive-ralph-full-scope.md`
 
+## Inbox Merge — 2026-03-24
+
+### 2026-07-27: Neo — M3 Sleep-Time Learning architecture
+
+**By:** Neo (Lead)  
+**Date:** 2026-07-27  
+**Status:** Draft — pending Jonas review  
+**What:** M3 is a 02:00 daemon-driven overnight consolidation cycle with five phases: memory consolidation, connection discovery, tomorrow preparation, vault consolidation, and overnight report. It adds three new tables (`overnight_cycle_runs`, `connection_insights`, `tomorrow_prep`), two schema changes on existing tables, and zero new tools.
+**Reference:** `.squad/decisions/inbox/neo-m3-architecture.md`  
+**Why:** Turns a day's worth of signal into promoted facts, discovered connections, and pre-computed next-day context without inventing new surfaces or expanding the tool budget.
+
+### 2026-03-24: Tank — M3 Batch 1 implementation notes
+
+**By:** Tank (Automation Engineer)  
+**Status:** Implemented  
+**What:** Unimplemented overnight phases (`connection_discovery`, `tomorrow_prep`, `vault_consolidation`, `report`) are represented in the orchestrator as explicit `skipped` phase results during Batch 1, and the overall overnight cycle is reported as `partial` unless every phase completes.
+**Why:** Batch 1 was scoped to the data model, orchestrator foundation, and memory consolidation only. Marking later phases as skipped preserves truthful observability, keeps the cycle idempotent and safe to run now, and avoids inventing placeholder implementations that would blur the boundary between shipped and unshipped architecture phases.
+**Consequence:** The overnight cycle can already record runs, enforce time budgets, and consolidate memory, while downstream Batch 2 and Batch 3 work can plug real executors into the existing phase slots without changing the persistence contract.
+**Reference:** `.squad/decisions/inbox/tank-m3-batch1.md`
+
