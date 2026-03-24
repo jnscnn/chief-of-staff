@@ -75,3 +75,53 @@
 - Changes in `src/api/dashboard.ts` (CSS, HTML, JS) and `src/api/dashboard-data.ts` (interface + data computation)
 - All 525 existing tests pass unchanged
 - Kanban cards preserve all existing interaction patterns: click-to-detail, approve/reject with rejection reason composer, j/k keyboard navigation
+
+### Demo Day Visual Overhaul (2025-07-31)
+- Critical demo prep: maximum visual impact, minimum breakage risk
+- All changes in `src/api/dashboard.ts` only — no new files, no new dependencies
+
+**1. Hero Banner (Today tab — first impression)**
+- Full-width glassmorphism-lite hero at top of Today view, above all panels
+- "Good morning/afternoon/evening, Jonas" in 38px Syne 800 with time-of-day logic
+- Date display with animated green pulse dot ("Max is running")
+- Three live stat cards: **proposals pending** (amber), **meetings today**, **next meeting countdown**
+- Next meeting card turns amber when < 30min, red when < 15min or overdue
+- `initHeroGreeting()` called at init; `updateHeroFromToday()` wired to `renderTodayData()`; `updateHeroProposals()` wired to `applyLivePayload()` proposals branch
+- Hero uses CSS radial gradients + pseudo-element ambient glows for depth
+
+**2. Dynamic page title**
+- Title updates to `Max · 3 proposals pending` when proposals > 0, else `Max · Chief of Staff`
+- Driven by `updateHeroProposals()` on every payload
+
+**3. Inline SVG favicon**
+- Dark background (#0a0e1a) with amber "M" (`rel="icon"` data URI)
+
+**4. Panel depth and polish**
+- `.panel` now has layered box-shadow (`0 1px 4px / 0 0 0 1px inset`) plus stronger hover shadow
+- COS cards get amber left-border accent + hover lift (`translateY(-1px)`)
+- Metric values upgraded to Syne 36px/800 weight for display impact
+
+**5. Body background**
+- Triple radial gradient: amber top-left, indigo bottom-right, amber top-center (subtle)
+
+**6. Empty states**
+- Centered text with dashed border — more intentional, less dev-tool feel
+
+**7. Status dots**
+- Connected (ok) dot now pulses with a gentle teal glow animation (`statusOkPulse`)
+- Active dot pulses with amber glow (`statusActivePulse`)
+
+**8. Activity feed**
+- Left border accent line gives visual timeline depth
+
+**9. Rail tab hover**
+- Amber border tint + 1px lift on hover
+
+**10. Skeleton/shimmer animation class**
+- `.skeleton` class added for future loading states (shimmer sweep effect)
+
+**Technical notes:**
+- Favicon uses `rel="icon"` with URL-encoded SVG data URI — no external asset needed
+- Hero section inserts as first grid item in `.today-layout` — zero risk to existing grid
+- All JS functions added before `renderTodayData` using existing `$(id)` DOM helper pattern
+- Build passed, daemon restarted, dashboard verified at 200 OK / 214KB

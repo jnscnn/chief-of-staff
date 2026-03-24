@@ -41,7 +41,8 @@ export function renderDashboardPage(): string {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Max Dashboard</title>
+    <title>Max · Chief of Staff</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230a0e1a'/><text x='50%25' y='22' text-anchor='middle' font-size='18' font-weight='bold' fill='%23f59e0b' font-family='monospace'>M</text></svg>" />
     <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=Outfit:wght@300;400;500;600&family=Azeret+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <style>
       :root {
@@ -95,7 +96,9 @@ export function renderDashboardPage(): string {
         color: var(--text);
         background: var(--bg);
         background-image:
-          radial-gradient(ellipse at 0% 0%, rgba(245, 158, 11, 0.04), transparent 50%);
+          radial-gradient(ellipse at 0% 0%, rgba(245, 158, 11, 0.07), transparent 45%),
+          radial-gradient(ellipse at 100% 100%, rgba(99, 102, 241, 0.05), transparent 45%),
+          radial-gradient(ellipse at 50% -10%, rgba(245, 158, 11, 0.03), transparent 50%);
       }
 
       /* ── Rail ── */
@@ -154,7 +157,9 @@ export function renderDashboardPage(): string {
       .rail-tab:hover {
         color: var(--text);
         background: var(--accent-glow);
-        border-color: var(--border);
+        border-color: rgba(245, 158, 11, 0.20);
+        transform: translateY(-1px);
+        transition: all var(--duration-fast) ease;
       }
       .rail-tab.active {
         color: var(--accent);
@@ -332,9 +337,13 @@ export function renderDashboardPage(): string {
         border: 1px solid var(--border);
         border-radius: var(--radius);
         padding: 20px;
-        transition: border-color var(--duration) ease;
+        transition: border-color var(--duration) ease, box-shadow var(--duration) ease;
+        box-shadow: 0 1px 4px rgba(0,0,0,0.25), 0 0 0 1px rgba(255,255,255,0.02) inset;
       }
-      .panel:hover { border-color: rgba(148, 163, 184, 0.18); }
+      .panel:hover {
+        border-color: rgba(148, 163, 184, 0.20);
+        box-shadow: 0 4px 20px rgba(0,0,0,0.30), 0 0 0 1px rgba(255,255,255,0.03) inset;
+      }
       .panel h2, .panel h3 { margin: 0 0 12px; }
       .panel h2 {
         font-family: var(--font-display);
@@ -621,13 +630,19 @@ export function renderDashboardPage(): string {
       }
       .cos-card {
         border: 1px solid var(--border);
+        border-left: 3px solid rgba(245, 158, 11, 0.30);
         border-radius: var(--radius);
         padding: 16px;
         background: var(--surface-raised);
-        transition: border-color var(--duration-fast) ease;
+        transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease, transform var(--duration-fast) ease;
         cursor: pointer;
       }
-      .cos-card:hover { border-color: var(--accent); }
+      .cos-card:hover {
+        border-color: rgba(245, 158, 11, 0.25);
+        border-left-color: var(--accent);
+        box-shadow: 0 4px 16px rgba(0,0,0,0.20);
+        transform: translateY(-1px);
+      }
       .cos-card h3 {
         margin: 0 0 8px;
         font-family: var(--font-display);
@@ -668,11 +683,13 @@ export function renderDashboardPage(): string {
         padding: 16px;
       }
       .metric {
-        font-family: var(--font-mono);
-        font-size: 32px;
-        font-weight: 600;
+        font-family: var(--font-display);
+        font-size: 36px;
+        font-weight: 800;
         margin-bottom: 6px;
         line-height: 1;
+        color: var(--text);
+        letter-spacing: -0.02em;
       }
       .metric-label {
         font-size: 12px;
@@ -689,6 +706,9 @@ export function renderDashboardPage(): string {
         max-height: calc(100vh - var(--rail-height) - 120px);
         overflow-y: auto;
         padding-right: 4px;
+        padding-left: 2px;
+        border-left: 2px solid var(--border-subtle);
+        margin-left: 4px;
       }
       .activity-item {
         display: grid;
@@ -1854,6 +1874,11 @@ export function renderDashboardPage(): string {
       .status-dot.ok {
         background: var(--good);
         box-shadow: 0 0 0 3px var(--good-muted);
+        animation: statusOkPulse 3s ease-in-out infinite;
+      }
+      @keyframes statusOkPulse {
+        0%, 100% { box-shadow: 0 0 0 2px var(--good-muted); }
+        50% { box-shadow: 0 0 0 5px rgba(20, 184, 166, 0.06); }
       }
       .status-dot.warn {
         background: var(--warn);
@@ -1864,11 +1889,11 @@ export function renderDashboardPage(): string {
         box-shadow: 0 0 0 3px var(--bad-muted);
       }
       .status-dot.active {
-        animation: pulse 2s ease-in-out infinite;
+        animation: statusActivePulse 2s ease-in-out infinite;
       }
-      @keyframes pulse {
-        0%, 100% { box-shadow: 0 0 0 3px var(--accent-muted); }
-        50% { box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.08); }
+      @keyframes statusActivePulse {
+        0%, 100% { box-shadow: 0 0 0 2px var(--accent-muted), 0 0 8px rgba(245, 158, 11, 0.15); }
+        50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.06), 0 0 20px rgba(245, 158, 11, 0.10); }
       }
 
       /* ── Urgency badges ── */
@@ -1920,7 +1945,11 @@ export function renderDashboardPage(): string {
       .empty {
         color: var(--text-tertiary);
         font-size: 13px;
-        padding: 8px 0;
+        padding: 20px 16px;
+        text-align: center;
+        border: 1px dashed rgba(148, 163, 184, 0.10);
+        border-radius: var(--radius-sm);
+        line-height: 1.5;
       }
       .mono { font-family: var(--font-mono); }
 
@@ -1929,6 +1958,152 @@ export function renderDashboardPage(): string {
       ::-webkit-scrollbar-track { background: transparent; }
       ::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.15); border-radius: 3px; }
       ::-webkit-scrollbar-thumb:hover { background: rgba(148,163,184,0.25); }
+
+      /* ── Hero banner ── */
+      .today-hero {
+        position: relative;
+        border-radius: var(--radius-lg);
+        padding: 28px 32px;
+        background: linear-gradient(135deg,
+          rgba(245, 158, 11, 0.10) 0%,
+          rgba(20, 25, 38, 0.80) 55%,
+          rgba(99, 102, 241, 0.06) 100%);
+        border: 1px solid rgba(245, 158, 11, 0.18);
+        overflow: hidden;
+        box-shadow: 0 4px 32px rgba(0,0,0,0.30), 0 0 0 1px rgba(245,158,11,0.06) inset;
+      }
+      .today-hero::before {
+        content: '';
+        position: absolute;
+        top: -80px; right: -80px;
+        width: 260px; height: 260px;
+        background: radial-gradient(circle, rgba(245, 158, 11, 0.10), transparent 70%);
+        pointer-events: none;
+      }
+      .today-hero::after {
+        content: '';
+        position: absolute;
+        bottom: -40px; left: 30%;
+        width: 200px; height: 100px;
+        background: radial-gradient(ellipse, rgba(99, 102, 241, 0.07), transparent 70%);
+        pointer-events: none;
+      }
+      .hero-inner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 24px;
+        flex-wrap: wrap;
+        position: relative;
+        z-index: 1;
+      }
+      .hero-text { flex-shrink: 0; }
+      .hero-greeting {
+        font-family: var(--font-display);
+        font-size: 38px;
+        font-weight: 800;
+        color: var(--text);
+        line-height: 1;
+        margin-bottom: 10px;
+        letter-spacing: -0.01em;
+      }
+      .hero-meta {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--text-secondary);
+        letter-spacing: 0.04em;
+      }
+      .hero-meta-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--good);
+        animation: statusOkPulse 3s ease-in-out infinite;
+        flex-shrink: 0;
+      }
+      .hero-stats {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .hero-stat-card {
+        background: rgba(10, 14, 26, 0.65);
+        border: 1px solid rgba(148, 163, 184, 0.12);
+        border-radius: var(--radius);
+        padding: 18px 22px;
+        min-width: 110px;
+        text-align: center;
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        transition: border-color var(--duration) ease, transform var(--duration-fast) ease, box-shadow var(--duration) ease;
+        cursor: default;
+      }
+      .hero-stat-card:hover {
+        border-color: rgba(245, 158, 11, 0.28);
+        transform: translateY(-2px);
+        box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+      }
+      .hero-stat-card.accent-card {
+        border-color: rgba(245, 158, 11, 0.22);
+        background: rgba(245, 158, 11, 0.07);
+      }
+      .hero-stat-card.accent-card:hover {
+        border-color: rgba(245, 158, 11, 0.40);
+        background: rgba(245, 158, 11, 0.10);
+      }
+      .hero-stat-value {
+        font-family: var(--font-display);
+        font-size: 42px;
+        font-weight: 800;
+        line-height: 1;
+        color: var(--text);
+        margin-bottom: 7px;
+        letter-spacing: -0.02em;
+      }
+      .hero-stat-value.val-accent { color: var(--accent); }
+      .hero-stat-value.val-good { color: var(--good); }
+      .hero-stat-value.val-warn { color: var(--warn); }
+      .hero-stat-value.val-bad { color: var(--bad); }
+      .hero-stat-label {
+        font-family: var(--font-mono);
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--text-tertiary);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 120px;
+      }
+
+      /* ── Skeleton loading ── */
+      @keyframes shimmer {
+        0% { background-position: -400px 0; }
+        100% { background-position: 400px 0; }
+      }
+      .skeleton {
+        background: linear-gradient(90deg,
+          rgba(148,163,184,0.05) 25%,
+          rgba(148,163,184,0.10) 50%,
+          rgba(148,163,184,0.05) 75%);
+        background-size: 800px 100%;
+        animation: shimmer 1.8s infinite;
+        border-radius: var(--radius-sm);
+        color: transparent !important;
+      }
+
+      /* ── Tab switching animation ── */
+      @keyframes viewFadeIn {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .view.entering {
+        animation: viewFadeIn var(--duration-slow) var(--ease-out) both;
+      }
     </style>
   </head>
   <body>
@@ -1979,6 +2154,34 @@ export function renderDashboardPage(): string {
       <!-- ═══ TODAY ═══ -->
       <section class="view" data-view="today">
         <div class="today-layout">
+          <!-- ── Hero banner ── -->
+          <div class="today-hero">
+            <div class="hero-inner">
+              <div class="hero-text">
+                <div class="hero-greeting" id="hero-greeting">Good morning, Jonas</div>
+                <div class="hero-meta">
+                  <span class="hero-meta-dot"></span>
+                  <span id="hero-date-label">Loading...</span>
+                  <span>·</span>
+                  <span id="hero-status-label">Max is running</span>
+                </div>
+              </div>
+              <div class="hero-stats">
+                <div class="hero-stat-card accent-card">
+                  <div class="hero-stat-value val-accent" id="hero-proposals-val">—</div>
+                  <div class="hero-stat-label">proposals</div>
+                </div>
+                <div class="hero-stat-card">
+                  <div class="hero-stat-value" id="hero-meetings-val">—</div>
+                  <div class="hero-stat-label">meetings today</div>
+                </div>
+                <div class="hero-stat-card" id="hero-next-card">
+                  <div class="hero-stat-value" id="hero-next-val">—</div>
+                  <div class="hero-stat-label" id="hero-next-label">next meeting</div>
+                </div>
+              </div>
+            </div>
+          </div>
           <div class="panel">
             <div class="panel-header">
               <div>
@@ -2748,9 +2951,75 @@ export function renderDashboardPage(): string {
           badge.textContent = 'Pulse ' + Math.round(workPulse.score) + ' ' + arrow;
         }
 
+        /* ── Hero banner helpers ── */
+        function initHeroGreeting() {
+          var hour = new Date().getHours();
+          var greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+          var el = $('hero-greeting');
+          if (el) el.textContent = greeting + ', Jonas';
+          var dateEl = $('hero-date-label');
+          if (dateEl) {
+            var now = new Date();
+            var day = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+            dateEl.textContent = day;
+          }
+        }
+
+        function updateHeroFromToday(today) {
+          var timeline = today && Array.isArray(today.timeline) ? today.timeline : null;
+          var nextUp = today && today.nextUp ? today.nextUp : null;
+
+          var meetingsEl = $('hero-meetings-val');
+          if (meetingsEl && timeline !== null) {
+            meetingsEl.textContent = String(timeline.length);
+          }
+
+          var nextValEl = $('hero-next-val');
+          var nextLabelEl = $('hero-next-label');
+          var nextCard = $('hero-next-card');
+          if (nextValEl && nextUp) {
+            var mins = typeof nextUp.minutesUntil === 'number' ? nextUp.minutesUntil : null;
+            if (mins !== null) {
+              if (mins <= 0) {
+                nextValEl.textContent = 'now';
+                nextValEl.className = 'hero-stat-value val-bad';
+              } else if (mins < 60) {
+                nextValEl.textContent = mins + 'm';
+                nextValEl.className = 'hero-stat-value' + (mins <= 15 ? ' val-bad' : mins <= 30 ? ' val-warn' : ' val-accent');
+              } else {
+                var hrs = Math.floor(mins / 60);
+                var rem = mins % 60;
+                nextValEl.textContent = hrs + 'h' + (rem > 0 ? rem + 'm' : '');
+                nextValEl.className = 'hero-stat-value';
+              }
+              if (nextLabelEl) nextLabelEl.textContent = nextUp.subject ? nextUp.subject.slice(0, 22) : 'next meeting';
+              if (nextCard) nextCard.classList.add('accent-card');
+            }
+          } else if (nextValEl) {
+            nextValEl.textContent = '\u2014';
+            nextValEl.className = 'hero-stat-value';
+            if (nextLabelEl) nextLabelEl.textContent = 'no meetings';
+            if (nextCard) nextCard.classList.remove('accent-card');
+          }
+        }
+
+        function updateHeroProposals(proposals) {
+          var proposalsEl = $('hero-proposals-val');
+          if (!proposalsEl) return;
+          var pending = Array.isArray(proposals)
+            ? proposals.filter(function(p) { return p.status === 'pending'; }).length
+            : (typeof proposals === 'number' ? proposals : 0);
+          proposalsEl.textContent = String(pending);
+          proposalsEl.className = 'hero-stat-value' + (pending > 0 ? ' val-accent' : '');
+          document.title = pending > 0
+            ? 'Max \u00b7 ' + pending + ' proposal' + (pending === 1 ? '' : 's') + ' pending'
+            : 'Max \u00b7 Chief of Staff';
+        }
+
         function renderTodayData(today) {
           state.todayData = today || null;
           $('today-date-label').textContent = today && today.dateLabel ? today.dateLabel : 'Today';
+          updateHeroFromToday(today);
           renderWorkPulseBadge(today && today.workPulse ? today.workPulse : null);
 
           var timeline = today && Array.isArray(today.timeline) ? today.timeline : [];
@@ -3029,6 +3298,7 @@ export function renderDashboardPage(): string {
             renderProposals(payload.proposals);
             var pendingCount = payload.proposals.filter(function (proposal) { return proposal.status === 'pending'; }).length;
             $('decisions-badge').textContent = pendingCount > 0 ? String(pendingCount) : '';
+            updateHeroProposals(payload.proposals);
           }
           if (Array.isArray(payload.decisionHistory)) {
             renderDecisionHistory(payload.decisionHistory);
@@ -4862,6 +5132,7 @@ export function renderDashboardPage(): string {
         }
 
         /* ── Init ── */
+        initHeroGreeting();
         $('token-input').value = state.token;
         bindEvents();
         connectStream();
