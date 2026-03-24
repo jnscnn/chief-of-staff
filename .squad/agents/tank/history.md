@@ -59,3 +59,8 @@
 - M2.2/M2.5 added staleness alerts, commitment nudges, and Telegram suppression.
 - Workflow healing hardened retries, proposal expiry, zombie reaping, and workflow health reporting.
 - Earlier planning covered stakeholder-memory capture, meeting packets, Telegram expansion, task-sync closure, OS-layer sequencing, and the R1 failover/health-scorecard work.
+
+### M4 Telegram Control Center — shipped (2026-03-24)
+
+- Delivered the two-batch M4 implementation: formatter/context/intent router first, then dashboard/notification queue.
+- Shipped commit `15483d3` and restarted the daemon after cutover.

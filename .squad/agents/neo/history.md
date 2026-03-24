@@ -36,3 +36,8 @@
 - Tier 1 core context is still assembled dynamically from SQLite.
 - Recall frequency, session reflections, and cached core-context refresh remain the base memory layer.
 - M1 remains the foundation that M2 and M3 build on.
+
+### M4 Telegram Control Center — shipped (2026-03-24)
+
+- M4 architecture was merged into decisions, and Tank shipped the implementation as commit `15483d3` with the daemon restarted.
+- Telegram now has the control-center path for command routing, formatted cards, dashboards, notification batching, and session context.
