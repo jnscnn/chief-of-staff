@@ -19,6 +19,7 @@ import {
   completeWorkflowRun,
   expirePendingAutomationProposals,
   getDb,
+  getState,
   closeDb,
   updateWorkflowRun,
 } from "./store/db.js";
@@ -49,6 +50,7 @@ import {
 import { runOvernightCycle } from "./overnight/index.js";
 import { recordPushEvent } from "./store/work-context.js";
 import { scanAndPersistStaleWork } from "./store/stale-work.js";
+import type { StaleWorkSummary } from "./store/stale-work.js";
 import {
   getScheduledWorkflowRetryDelayMs,
   SCHEDULED_WORKFLOW_DEGRADED_FAILURE_THRESHOLD,
@@ -136,6 +138,29 @@ async function recoverStuckProposals(reason: string): Promise<number> {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Format the stale work summary as a coworker-tone Telegram nudge. Returns null if nothing is stale. */
+function formatAgingReminder(data: StaleWorkSummary): string | null {
+  const items: string[] = [];
+
+  for (const c of data.overdueCommitments) {
+    const deadline = c.deadline ? ` (was due ${c.deadline})` : "";
+    items.push(`• Commitment: ${c.commitment}${deadline}`);
+  }
+  for (const t of data.staleTasks) {
+    items.push(`• Task idle ${t.ageDays}d: ${t.title}`);
+  }
+  for (const p of data.agingProposals) {
+    items.push(`• Proposal waiting ${p.ageDays}d: ${p.title}`);
+  }
+
+  if (items.length === 0) return null;
+
+  const count = items.length;
+  const noun = count === 1 ? "item is" : "items are";
+  const header = `Hey, ${count} ${noun} getting old — want me to follow up or close them?`;
+  return `${header}\n\n${items.join("\n")}`;
 }
 
 function startMaintenanceLoop(): void {
@@ -273,6 +298,41 @@ async function runScheduledWorkflowWithHealing(workflow: {
           runId,
           finalizeFailure: false,
         });
+      } else if (workflow.slug === "aging-reminders") {
+        // Native workflow: Wed/Fri afternoon nudge for stale work (C5)
+        const day = new Date().getDay(); // 0=Sun … 3=Wed 5=Fri
+        if (day !== 3 && day !== 5) {
+          console.log(`[max] Aging reminders skipped — today is not Wednesday or Friday.`);
+          if (runId) {
+            completeWorkflowRun(runId, {
+              completedAt: new Date().toISOString(),
+              resultSummary: "Skipped — not a Wednesday or Friday.",
+            });
+          }
+        } else {
+          const raw = getState("stale_work_summary");
+          let message: string | null = null;
+          if (raw) {
+            try {
+              const data = JSON.parse(raw) as StaleWorkSummary;
+              message = formatAgingReminder(data);
+            } catch {
+              console.warn("[max] Failed to parse stale_work_summary state.");
+            }
+          }
+          if (message) {
+            console.log(`[max] Sending aging reminder via Telegram.`);
+            await sendProactiveMessage(message).catch(() => {});
+          } else {
+            console.log(`[max] No aging items — skipping Telegram nudge.`);
+          }
+          if (runId) {
+            completeWorkflowRun(runId, {
+              completedAt: new Date().toISOString(),
+              resultSummary: message ? "Sent aging work reminder via Telegram." : "Nothing stale — skipped silently.",
+            });
+          }
+        }
       } else {
         await runScheduledWorkflow(workflow.slug, workflow.prompt, {
           runId,

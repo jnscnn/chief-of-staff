@@ -944,6 +944,15 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       minute: 45,
       enabled: false,
     },
+    {
+      slug: "aging-reminders",
+      description: "Surface aging commitments and stale work via Telegram on Wednesday and Friday afternoons.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 15,
+      minute: 0,
+      enabled: true,
+    },
   ];
 }
 

@@ -13,7 +13,7 @@ import {
   getLoadedMcpSnapshot,
   runScheduledWorkflow,
 } from "../copilot/orchestrator.js";
-import { sendPhoto } from "../telegram/bot.js";
+import { sendPhoto, sendProactiveMessage } from "../telegram/bot.js";
 import { config, persistModel } from "../config.js";
 import { getRouterConfig, updateRouterConfig } from "../copilot/router.js";
 import {
@@ -21,6 +21,7 @@ import {
   WORKFLOW_RUN_STATUSES,
   decideAutomationProposal,
   getAutomationProposal,
+  getState,
   getWorkflowRun,
   listAutomationProposalEntities,
   listExecutionTraces,
@@ -62,6 +63,7 @@ import {
 } from "../store/stakeholder-memory.js";
 import { getContacts, getAccounts } from "../store/work-context.js";
 import { scanAndPersistStaleWork } from "../store/stale-work.js";
+import type { StaleWorkSummary } from "../store/stale-work.js";
 
 // Ensure token file exists (generate on first run)
 let apiToken: string | null = null;
@@ -625,6 +627,25 @@ app.post("/workflows/:slug", (req: Request, res: Response) => {
   });
 });
 
+/** Format the stale work summary as a coworker-tone Telegram nudge. Returns null if nothing is stale. */
+function formatAgingReminderForApi(data: StaleWorkSummary): string | null {
+  const items: string[] = [];
+  for (const c of data.overdueCommitments) {
+    const deadline = c.deadline ? ` (was due ${c.deadline})` : "";
+    items.push(`• Commitment: ${c.commitment}${deadline}`);
+  }
+  for (const t of data.staleTasks) {
+    items.push(`• Task idle ${t.ageDays}d: ${t.title}`);
+  }
+  for (const p of data.agingProposals) {
+    items.push(`• Proposal waiting ${p.ageDays}d: ${p.title}`);
+  }
+  if (items.length === 0) return null;
+  const count = items.length;
+  const noun = count === 1 ? "item is" : "items are";
+  return `Hey, ${count} ${noun} getting old — want me to follow up or close them?\n\n${items.join("\n")}`;
+}
+
 app.post("/workflows/:slug/run", (req: Request, res: Response) => {
   const slug = Array.isArray(req.params.slug) ? req.params.slug[0] : req.params.slug;
   const workflow = listScheduledWorkflows().find((entry) => entry.slug === slug);
@@ -749,6 +770,35 @@ app.post("/workflows/:slug/run", (req: Request, res: Response) => {
     void runScheduledWorkflow(workflow.slug, workflow.prompt, { runId }).catch((err) => {
       console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
     });
+  } else if (workflow.slug === "aging-reminders") {
+    // Native workflow: read stale_work_summary and send Telegram nudge (C5)
+    // Manual trigger ignores the day-of-week gate
+    void Promise.resolve()
+      .then(async () => {
+        const raw = getState("stale_work_summary");
+        let message: string | null = null;
+        if (raw) {
+          try {
+            message = formatAgingReminderForApi(JSON.parse(raw) as StaleWorkSummary);
+          } catch {
+            console.warn("[max] Failed to parse stale_work_summary state.");
+          }
+        }
+        if (message) {
+          await sendProactiveMessage(message).catch(() => {});
+        }
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: message ? "Sent aging work reminder via Telegram." : "Nothing stale — skipped silently.",
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
   } else {
     void runScheduledWorkflow(workflow.slug, workflow.prompt, { runId }).catch((err) => {
       console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
