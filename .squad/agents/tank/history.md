@@ -35,6 +35,11 @@
 - Neo's Calm Command Center architecture was merged and the shipped implementation landed as commit `79e6874`.
 - The dashboard now ships with Today, Context, People, proposal keyboard navigation, and live SSE updates.
 
+### M6 Decision Intelligence complete (2026-03-24)
+- Tank shipped the M6 intelligence engine core plus overnight phase, surfaces, adaptive briefing, and feedback wiring as commit `1bd9e6a`.
+- Validation finished with 525 tests passing and 0 failing, then the daemon was restarted.
+- ROADMAP COMPLETE recorded.
+
 ### M4 Batch 2 — Dashboard Surface & Notification Queue (2026-03-24)
 - Implemented `dashboard-surface.ts` with 4-tab inline keyboard UI (today/people/tasks/health). Tab callbacks use `dash:tab:{tab}:{page}` pattern; refresh uses `dash:refresh:{tab}:{page}`. Active tab wrapped in `[brackets]`.
 - Notification queue (`notification-queue.ts`) with urgent/normal/info priority tiers. Urgent bypasses quiet hours; normal batches every 15 min; info batches hourly. Dedup by `dedupKey` replaces older queued item. Morning digest flushes at quiet-hours-end.

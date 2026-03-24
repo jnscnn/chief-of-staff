@@ -21,3 +21,8 @@
 - Cross-agent history async updates
 - Orchestration log drafting (Neo plan, Switch tests)
 - Session log (brief summary)
+
+### M6 Decision Intelligence complete (2026-03-24)
+- Merged the M6 decision inbox into `decisions.md`, deleted the inbox file, and marked the roadmap complete.
+- Appended completion markers to all agent histories and updated the identity note to the final OS-layer status.
+- ROADMAP COMPLETE recorded.

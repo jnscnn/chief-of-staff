@@ -67,3 +67,7 @@
 - Added 82 tests across the three M2 relationship files.
 - Coverage now spans people-note frontmatter, the DB-backed health scorer, and the commitment watchdog.
 - All tests passed against the shipped implementation.
+
+### M6 Decision Intelligence complete (2026-03-24)
+- ROADMAP COMPLETE recorded after the M6 decision merge and final history sync.
+- The team’s work now ends with Max as a complete OS layer.

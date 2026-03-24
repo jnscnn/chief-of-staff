@@ -2,6 +2,21 @@
 
 ## Active Decisions
 
+### 2026-07-29: Neo — M6 Decision Intelligence architecture
+
+**By:** Neo  
+**Date:** 2026-07-29  
+**Status:** Proposed  
+**Depends on:** M1 (memory), M2 (relationship health), M3 (overnight cycle), M4 (Telegram), M5 (dashboard)
+
+**What:** M6 closes the loop. M1–M5 gave Max memory, relationship awareness, an overnight brain, a mobile control surface, and a real-time dashboard. M6 adds the judgment layer: cross-signal risk detection, workstream health computation, adaptive briefing, a work pulse score, and a feedback loop that makes the system sharpen over time.
+
+**Why:** The OS layer needs a final intelligence pass that turns signal into judgment, keeps briefing relevance high, and learns from operator feedback without introducing new tools or ML sprawl.
+
+**Reference:** `.squad/decisions/inbox/neo-m6-architecture.md`
+
+---
+
 ### 2026-07-28: Neo — M5 Calm Command Center architecture
 
 **By:** Neo  

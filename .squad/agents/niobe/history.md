@@ -15,3 +15,7 @@
 - Current dashboard uses server-rendered HTML via Express — no React, no build step for frontend
 - Dashboard has rich data pipelines feeding it: proposals, runs, stakeholder briefings, commitments, decisions, health scorecard, entity timeline
 - The dashboard should feel like a co-work surface, not a monitoring page
+
+### M6 Decision Intelligence complete (2026-03-24)
+- ROADMAP COMPLETE recorded after the M6 decision merge and final history sync.
+- The team’s work now ends with Max as a complete OS layer.

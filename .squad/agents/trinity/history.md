@@ -31,3 +31,7 @@
 - QMD stays the primary retrieval layer.
 - Bulk people-note frontmatter work should use `gray-matter` + Zod.
 - The official Obsidian CLI is the preferred first live adapter; Local REST API remains the precision-patching fallback.
+
+### M6 Decision Intelligence complete (2026-03-24)
+- ROADMAP COMPLETE recorded after the M6 decision merge and final history sync.
+- The team’s work now ends with Max as a complete OS layer.

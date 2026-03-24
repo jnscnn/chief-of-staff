@@ -105,3 +105,7 @@ The system has a strong operational spine (scheduler, proposal queue, Telegram, 
 - Monitoring execution reliability post-reliability review
 
 **Parallel work:** Neo owns shared entity-linking model and backlog sequencing. Tank owns reliability implementation lane. Trinity owns product/operator sequencing (task-sync and Telegram operator).
+
+### M6 Decision Intelligence complete (2026-03-24)
+- ROADMAP COMPLETE recorded after the M6 decision merge and final history sync.
+- The team’s work now ends with Max as a complete OS layer.
