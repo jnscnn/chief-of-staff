@@ -50,6 +50,9 @@ import {
   type AutopilotModeSlug,
 } from "../scheduler/index.js";
 import { runOvernightCycle } from "../overnight/index.js";
+import { runGraphRefresh } from "../graph/index.js";
+import { processGraphChanges } from "../graph/processing.js";
+import { runHealthRefreshCycle, syncHealthToVault } from "../relationships/index.js";
 import {
   getDecisions,
   getCommitments,
@@ -644,6 +647,69 @@ app.post("/workflows/:slug/run", (req: Request, res: Response) => {
         completeWorkflowRun(runId, {
           completedAt: new Date().toISOString(),
           resultSummary: result.summary,
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
+  } else if (workflow.slug === "graph-refresh") {
+    void runGraphRefresh()
+      .then(async (changes) => {
+        await processGraphChanges(changes);
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: `Graph refresh completed with ${changes.length} change(s).`,
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
+  } else if (workflow.slug === "health-refresh") {
+    void Promise.resolve()
+      .then(() => {
+        const scored = runHealthRefreshCycle();
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: `Relationship health refresh completed for ${scored} contact(s).`,
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
+  } else if (workflow.slug === "people-notes-sync") {
+    void syncHealthToVault()
+      .then((updated) => {
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: `People note health sync updated ${updated} note(s).`,
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
+  } else if (workflow.slug === "vault-health-check") {
+    void import("../obsidian/index.js")
+      .then(({ toolRunVaultHealthCheck }) => toolRunVaultHealthCheck())
+      .then(() => {
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: "Vault health check completed successfully.",
         });
       })
       .catch((err) => {

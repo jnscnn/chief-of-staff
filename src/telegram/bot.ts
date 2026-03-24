@@ -1568,6 +1568,34 @@ export function createBot(): Bot {
 export async function startBot(): Promise<void> {
   if (!bot) throw new Error("Bot not created");
   console.log("[max] Telegram bot starting...");
+
+  // Register command menu with Telegram so users see commands in the "/" menu
+  await bot.api.setMyCommands([
+    // Workflows
+    { command: "briefing", description: "Full briefing" },
+    { command: "inbox", description: "Inbox triage" },
+    { command: "tasks", description: "Task hygiene" },
+    { command: "prep", description: "Meeting prep" },
+    { command: "ops", description: "Follow-through loop" },
+    // Control
+    { command: "next", description: "Top priorities with actions" },
+    { command: "dashboard", description: "Interactive dashboard" },
+    { command: "status", description: "Quick dashboard" },
+    { command: "proposals", description: "Automation proposals" },
+    { command: "runs", description: "Workflow runs" },
+    { command: "workers", description: "Active workers" },
+    { command: "skills", description: "Installed skills" },
+    { command: "memory", description: "Stored memories" },
+    { command: "decisions", description: "Recent decisions" },
+    // System
+    { command: "model", description: "Show or switch model" },
+    { command: "cancel", description: "Cancel current message" },
+    { command: "restart", description: "Restart Max" },
+    { command: "help", description: "Show all commands" },
+  ]).catch((err: unknown) => {
+    console.warn("[max] Failed to register Telegram command menu:", err);
+  });
+
   bot.start({
     onStart: () => console.log("[max] Telegram bot connected"),
   }).catch((err: unknown) => {

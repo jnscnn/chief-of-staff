@@ -54,3 +54,9 @@
 
 - M4 architecture was merged into decisions, and Tank shipped the implementation as commit `15483d3` with the daemon restarted.
 - Telegram now has the control-center path for command routing, formatted cards, dashboards, notification batching, and session context.
+
+### Comprehensive README rewrite (2026-03-25)
+
+- Replaced the bare-bones install-only README with a 340-line comprehensive document covering: hero pitch, 11 key capabilities, architecture diagram, install/quick start, configuration reference, Telegram commands table (20 commands), CLI/TUI commands, full workflow schedule table (15 workflows), autopilot modes, trust model, skills system, development guide with source layout, and project status with M1-M6 milestones.
+- Research-first approach: read ARCHITECTURE_ANALYSIS.md, status.md, BOOT_SEQUENCE.md, package.json, daemon.ts, system-message.ts, scheduler/index.ts, telegram/bot.ts, and browsed all src/ subdirectories before writing.
+- Style: concrete and scannable, not promotional. Written for a developer evaluating or onboarding.

@@ -28,18 +28,16 @@ import { checkForUpdate } from "./update.js";
 import { startChiefOfStaffScheduler, stopChiefOfStaffScheduler } from "./scheduler/index.js";
 import { recoverStuckApprovedProposalExecutions } from "./automation/execution.js";
 import { API_TOKEN_PATH } from "./paths.js";
-import { initGraph, startGraphRefreshLoop, stopGraphRefreshLoop, runGraphRefresh, getCachedCalendarEvents } from "./graph/index.js";
+import { initGraph, stopGraphRefreshLoop, runGraphRefresh } from "./graph/index.js";
 import type { GraphChangeEvent } from "./graph/change-detection.js";
 import { ensureGraphChangeTable } from "./graph/change-detection.js";
+import { processGraphChanges } from "./graph/processing.js";
 import { ensureDailySnapshotTable } from "./risk/daily-snapshot.js";
 import { initObsidian } from "./obsidian/index.js";
 import {
-  scanForMeetingPrepNudges,
-  markNudgesSent,
   ensureMeetingNudgeTable,
-  formatMeetingPrepNotification,
 } from "./proactive/meeting-prep.js";
-import { detectEndedMeetings, markMeetingsProcessed, buildPostMeetingPrompt, ensurePostMeetingTable } from "./proactive/post-meeting.js";
+import { ensurePostMeetingTable } from "./proactive/post-meeting.js";
 import {
   detectStaleContacts,
   formatStalenessAlert,
@@ -423,48 +421,7 @@ async function maybeRunOvernightCycleFromMaintenance(now = new Date()): Promise<
   console.log(`[max] Overnight maintenance run ${result.status}: ${result.summary}`);
 }
 
-async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {
-  // 1. Push breaking changes to Telegram
-  const breakingTypes: Set<string> = new Set(["new-meeting", "cancelled-meeting", "high-importance-mail"]);
-  const breaking = changes.filter((c) => breakingTypes.has(c.type));
-  if (breaking.length > 0) {
-    const summary = breaking.map((c) => c.summary).join("\n");
-    const text = `📡 <b>Context update</b>\n${summary}`;
-    if (config.telegramEnabled) {
-      queueNotification({ text, priority: "info", category: "Context update" });
-    }
-  }
-
-  // 2. Scan for meeting prep nudges
-  const events = getCachedCalendarEvents();
-  if (events) {
-    const nudges = scanForMeetingPrepNudges(events);
-    for (const nudge of nudges) {
-      if (config.telegramEnabled) {
-        const nudgeText = formatMeetingPrepNotification(nudge);
-        queueNotification({ text: nudgeText, priority: "normal", category: "Meeting prep", dedupKey: `prep:${nudge.event.id ?? nudge.event.subject}` });
-      }
-    }
-    if (nudges.length > 0) {
-      markNudgesSent(nudges);
-    }
-  }
-
-  // 3. Detect ended meetings and trigger post-meeting workflow
-  if (events) {
-    const ended = detectEndedMeetings(events);
-    for (const meeting of ended) {
-      const prompt = buildPostMeetingPrompt(meeting);
-      console.log(`[max] Post-meeting trigger: ${meeting.event.subject} (ended ${meeting.endedMinutesAgo}min ago)`);
-      runScheduledWorkflow("post-meeting-followup", prompt, {}).catch((err) => {
-        console.error("[max] Post-meeting follow-up failed:", err);
-      });
-    }
-    if (ended.length > 0) {
-      markMeetingsProcessed(ended);
-    }
-  }
-}
+// processGraphChanges is imported from ./graph/processing.js
 
 async function main(): Promise<void> {
   console.log("[max] Starting Max daemon...");
@@ -539,7 +496,6 @@ async function main(): Promise<void> {
   startChiefOfStaffScheduler(async (workflow) => {
     await runScheduledWorkflowWithHealing(workflow);
   });
-  startGraphRefreshLoop();
   console.log("[max] Chief-of-staff scheduler ready");
 
   await runDaemonMaintenance("Startup daemon maintenance");
