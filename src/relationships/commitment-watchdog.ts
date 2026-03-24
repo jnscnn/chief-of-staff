@@ -312,3 +312,43 @@ export function getOverdueCommitmentsSection(): string {
 
   return lines.join("\n");
 }
+
+/**
+ * Returns commitments that have been open (or overdue) for 7+ days,
+ * excluding those already captured by getOverdueCommitments() to avoid
+ * double-surfacing. These are aging items that aren't necessarily past
+ * their deadline but have been sitting open long enough to warrant a nudge.
+ */
+export function getAgingCommitmentsSection(minAgeDays = 7): string {
+  const contactNames = getContactNameMap();
+  const accountNames = getAccountNameMap();
+  const cutoffMs = Date.now() - (minAgeDays * 24 * 60 * 60 * 1000);
+
+  const aging = getCommitments({ limit: 500 })
+    .filter((c) => (c.status === "open" || c.status === "overdue"))
+    .filter((c) => {
+      const createdMs = new Date(c.created_at).getTime();
+      return !Number.isNaN(createdMs) && createdMs <= cutoffMs;
+    })
+    .map((c) => {
+      const ageDays = Math.floor((Date.now() - new Date(c.created_at).getTime()) / (24 * 60 * 60 * 1000));
+      return { ...hydrateCommitment(c, contactNames, accountNames), age_days: ageDays };
+    })
+    .sort((a, b) => b.age_days - a.age_days);
+
+  if (aging.length === 0) {
+    return "";
+  }
+
+  const lines = ["## 📋 Still open from last week", ""];
+  for (const item of aging) {
+    const owner = item.contact_name ?? item.account_name ?? "";
+    const ownerSuffix = owner ? ` (${owner})` : "";
+    const deadlineSuffix = item.deadline ? ` · deadline ${formatDeadlineLabel(item.deadline)}` : "";
+    lines.push(
+      `- **${item.commitment}**${ownerSuffix} — open ${item.age_days}d${deadlineSuffix}`,
+    );
+  }
+
+  return lines.join("\n");
+}

@@ -19,7 +19,7 @@ import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.j
 import { computeWorkPulse, type WorkPulseResult } from "../intelligence/work-pulse.js";
 import { getRiskFlags, markOverdueCommitments } from "../store/stakeholder-memory.js";
 import { buildReflectionPrompt } from "../store/session-reflections.js";
-import { getOverdueCommitmentsSection, getPeopleRadar, getWeeklyRelationshipDelta } from "../relationships/index.js";
+import { getAgingCommitmentsSection, getOverdueCommitmentsSection, getPeopleRadar, getWeeklyRelationshipDelta } from "../relationships/index.js";
 import { getAccounts } from "../store/work-context.js";
 
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt"> & { runId?: number }) => void | Promise<void>;
@@ -320,6 +320,7 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   markOverdueCommitments();
   const peopleRadarSection = formatPeopleRadarSection(5);
   const overdueCommitmentsSection = getOverdueCommitmentsSection();
+  const agingCommitmentsSection = getAgingCommitmentsSection(7);
   const relationshipRiskFlags = getRiskFlags();
   const overnightReport = getState("overnight_report");
   const dayProfile = getDayProfile();
@@ -429,6 +430,11 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
       `Use this overdue commitments escalation block in \`Open items\` when relevant:\n${overdueCommitmentsSection}`,
     );
   }
+  if (agingCommitmentsSection) {
+    lines.push(
+      `Use this precomputed aging commitments block as the \`Still open from last week\` sub-section inside \`Open items\`:\n${agingCommitmentsSection}`,
+    );
+  }
   lines.push(
     "Call `get_overnight_delta` for the overnight comparison, then combine it with `get_recent_mail` so `Timeline` and `Email highlights` show actual calendar and mail deltas, not generic summaries." +
     " In `Email highlights`, name new mail from key contacts, identify threads that still need response, and note why each item matters." +
@@ -439,6 +445,12 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     " If there are overdue commitments, include them in `Open items` with each deadline and stakeholder." +
     " If there are commitments due today, include them in `Open items`." +
     " If neither, skip that detail.",
+  );
+  lines.push(
+    "Inside `Open items`, add a `Still open from last week` sub-section listing commitments and Todoist managed tasks that have been open for 7+ days." +
+    " For commitments, use the precomputed aging block below when available." +
+    " For Todoist tasks, scan the results from `scan_actionable_tasks` and flag any managed task whose creation date is older than 7 days with no recent progress." +
+    " Keep the tone direct — these are items that need movement, not a lecture. State each item, its age, and the owner or project, then move on.",
   );
   lines.push(
     "Call `get_decisions` with limit=5 to load recent decisions." +

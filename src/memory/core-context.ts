@@ -1,8 +1,9 @@
 import { chiefOfStaffProfile } from "../config.js";
 import { getGoals } from "../goals.js";
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
-import { getDb, getState, setState } from "../store/db.js";
+import { getDb, getState, setState, listAutomationProposals } from "../store/db.js";
 import { getRecentReflections } from "../store/session-reflections.js";
+import { getCommitments } from "../store/stakeholder-memory.js";
 import { getContacts, getWorkstreams, type ContactRecord, type WorkstreamRecord } from "../store/work-context.js";
 import { recordRecall } from "./recall-tracker.js";
 
@@ -28,6 +29,7 @@ export interface CoreContextSnapshot {
     promotedFacts: string;
     recentJudgments: string;
     todaysShape: string;
+    pendingWork: string;
   };
 }
 
@@ -236,6 +238,76 @@ function buildTodaysShapeSection(budget: number): string {
   return truncateToTokens(formatTodayShape(getCachedCalendarEvents()), budget);
 }
 
+function buildPendingWorkSection(budget: number): string {
+  const lines = ["## Pending Work"];
+  const now = new Date();
+  const todayIso = now.toISOString().slice(0, 10);
+
+  // 1. Overdue commitments (deadline < today, status open/overdue)
+  const overdueCommitments = getCommitments({ status: "overdue", limit: 5 });
+  const openWithPastDeadline = getCommitments({ status: "open", limit: 10 })
+    .filter((c) => c.deadline && c.deadline.slice(0, 10) < todayIso);
+  const allOverdue = [...overdueCommitments, ...openWithPastDeadline];
+  // Deduplicate by id
+  const seenIds = new Set<number>();
+  const uniqueOverdue = allOverdue.filter((c) => {
+    if (seenIds.has(c.id)) return false;
+    seenIds.add(c.id);
+    return true;
+  });
+
+  if (uniqueOverdue.length > 0) {
+    lines.push(`- ⚠️ ${uniqueOverdue.length} overdue commitment${uniqueOverdue.length > 1 ? "s" : ""}:`);
+    for (const c of uniqueOverdue.slice(0, 3)) {
+      const deadlineLabel = formatDateLabel(c.deadline) ?? "no deadline";
+      lines.push(`  - "${c.commitment}" (due ${deadlineLabel})`);
+    }
+  }
+
+  // 2. Stale Todoist managed tasks — open > 7 days with no activity
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const db = getDb();
+  const staleTasks = db.prepare(`
+    SELECT title, updated_at
+    FROM entity_catalog
+    WHERE entity_type = 'task'
+      AND source_system = 'todoist'
+      AND json_extract(metadata_json, '$.managedBy') = 'max'
+      AND json_extract(metadata_json, '$.scopeClass') = 'managed'
+      AND updated_at < ?
+    ORDER BY updated_at ASC
+    LIMIT 5
+  `).all(sevenDaysAgo) as Array<{ title: string | null; updated_at: string }>;
+
+  if (staleTasks.length > 0) {
+    lines.push(`- 🕐 ${staleTasks.length} stale managed task${staleTasks.length > 1 ? "s" : ""} (no activity 7+ days):`);
+    for (const t of staleTasks.slice(0, 2)) {
+      const age = Math.floor((now.getTime() - new Date(t.updated_at).getTime()) / (24 * 60 * 60 * 1000));
+      lines.push(`  - "${t.title ?? "Untitled"}" (${age}d stale)`);
+    }
+  }
+
+  // 3. Pending proposals older than 48h
+  const pendingProposals = listAutomationProposals("pending", 50);
+  const fortyEightHoursAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString();
+  const agingProposals = pendingProposals.filter((p) => p.createdAt < fortyEightHoursAgo);
+
+  if (agingProposals.length > 0) {
+    lines.push(`- 📋 ${agingProposals.length} pending proposal${agingProposals.length > 1 ? "s" : ""} awaiting decision (48h+):`);
+    for (const p of agingProposals.slice(0, 2)) {
+      const age = Math.floor((now.getTime() - new Date(p.createdAt).getTime()) / (24 * 60 * 60 * 1000));
+      lines.push(`  - "${p.title}" (${age}d pending)`);
+    }
+  }
+
+  // If nothing is pending, say so concisely
+  if (uniqueOverdue.length === 0 && staleTasks.length === 0 && agingProposals.length === 0) {
+    lines.push("- No overdue commitments, stale tasks, or aging proposals.");
+  }
+
+  return truncateToTokens(lines.join("\n"), budget);
+}
+
 function applyHardCap(sections: CoreContextSection[], maxTokens: number): CoreContextSection[] {
   const included: CoreContextSection[] = [];
   let usedTokens = 0;
@@ -287,6 +359,7 @@ export function buildCoreContextSnapshot(opts: CoreContextOptions = {}): CoreCon
     },
     { title: "recentJudgments", text: buildRecentJudgmentsSection(200), budget: 200 },
     { title: "todaysShape", text: buildTodaysShapeSection(200), budget: 200 },
+    { title: "pendingWork", text: buildPendingWorkSection(200), budget: 200 },
   ];
 
   const maxTokens = Math.max(200, opts.maxTokens ?? 2000);
@@ -298,6 +371,7 @@ export function buildCoreContextSnapshot(opts: CoreContextOptions = {}): CoreCon
     promotedFacts: "",
     recentJudgments: "",
     todaysShape: "",
+    pendingWork: "",
   };
 
   for (const section of includedSections) {
