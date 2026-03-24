@@ -33,5 +33,15 @@
 - The official Obsidian CLI is the preferred first live adapter; Local REST API remains the precision-patching fallback.
 
 ### M6 Decision Intelligence complete (2026-03-24)
+
 - ROADMAP COMPLETE recorded after the M6 decision merge and final history sync.
 - The team’s work now ends with Max as a complete OS layer.
+
+### Stakeholder scoping analysis (2025-07-29)
+
+- Audited `src/relationships/` (health-scorer, staleness-detector, commitment-watchdog, people-notes, types) and `src/store/work-context.ts` contact infrastructure.
+- Found the root cause of the 100-person meeting problem: no admission gate on `upsertContact()`, and `getAllActiveContacts()` loads up to 1,000 contacts for health scoring with no tier filter.
+- Meeting-packet builder correctly limits to existing contacts, but the upstream `context-refresh` workflow has no attendee-count filter.
+- Proposed a two-tier model (Tier 1 = active stakeholders with full tracking, cap ~40; Tier 2 = relevant contacts with light tracking; Tier 3 = not stored) with meeting-size-based filtering and nightly auto-promotion/demotion.
+- Key implementation insight: the single highest-impact change is scoping `getAllActiveContacts()` to `tier = 'tier1'` -- this immediately fixes health scoring, staleness alerts, and People Radar noise.
+- See `docs/stakeholder-scoping.md` and `.squad/decisions/inbox/trinity-stakeholder-scoping.md`.

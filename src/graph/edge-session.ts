@@ -11,7 +11,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { execFile } from "node:child_process";
+import { execFile, execSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CalendarEvent } from "./calendar.js";
@@ -289,7 +289,28 @@ export interface EdgeSessionData {
  * Delegates to the edge-headless-session skill script which manages the
  * headless Edge lifecycle without profile-lock issues.
  */
+/**
+ * Kill orphaned headless msedge.exe processes (no visible window).
+ * Best-effort — failures are silently ignored.
+ */
+function cleanupOrphanedEdgeProcesses(): void {
+  try {
+    const output = execSync(
+      'powershell -Command "Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; $_.Id }"',
+      { encoding: "utf8", timeout: 15_000, windowsHide: true },
+    ).trim();
+    const killed = output ? output.split(/\r?\n/).filter(Boolean).length : 0;
+    if (killed > 0) {
+      console.log(`[max] Edge session: cleaned up ${killed} orphaned headless Edge process(es)`);
+    }
+  } catch {
+    // Best-effort — don't block the actual fetch
+  }
+}
+
 export async function fetchGraphDataViaEdge(): Promise<EdgeSessionData> {
+  cleanupOrphanedEdgeProcesses();
+
   console.log("[max] Edge session: delegating to edge-headless-session script...");
 
   const now = new Date();

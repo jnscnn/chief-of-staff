@@ -39,17 +39,21 @@ export function initGraph(): void {
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
 const GRAPH_REFRESH_INTERVAL_MS = 20 * 60_000;
 let graphAuthAlertSent = false;
+let graphConsecutiveFailures = 0;
 
 async function notifyGraphAuthFailure(err: unknown): Promise<void> {
   const message = err instanceof Error ? err.message : String(err);
-  console.error("[max] Graph auth refresh failed:", message);
-  if (graphAuthAlertSent || !config.telegramEnabled) {
+  graphConsecutiveFailures++;
+  console.error(`[max] Graph auth refresh failed (consecutive: ${graphConsecutiveFailures}):`, message);
+
+  // Don't alarm on the first failure — edge-session startup races often resolve on retry
+  if (graphConsecutiveFailures < 2 || graphAuthAlertSent || !config.telegramEnabled) {
     return;
   }
   graphAuthAlertSent = true;
   const { sendProactiveMessage } = await import("../telegram/bot.js");
   await sendProactiveMessage(
-    `⚠️ Graph auth needs attention\nSilent refresh failed, so Graph workflows are paused until credentials recover.\n${message}`,
+    `⚠️ Graph auth needs attention\nSilent refresh failed ${graphConsecutiveFailures} times in a row — Graph workflows are paused until credentials recover.\n${message}`,
   ).catch(() => {});
 }
 
@@ -64,6 +68,7 @@ export async function runGraphRefresh(): Promise<import("./change-detection.js")
     try {
       await getAccessToken({ interactive: false });
       graphAuthAlertSent = false;
+      graphConsecutiveFailures = 0;
       authOk = true;
     } catch (err) {
       if (graphConfig.authMode === "pkce") {
@@ -91,6 +96,7 @@ export async function runGraphRefresh(): Promise<import("./change-detection.js")
       cacheMail(edgeData.mail);
 
       graphAuthAlertSent = false;
+      graphConsecutiveFailures = 0;
 
       const changes = detectChanges(edgeData.calendar, edgeData.mail);
       if (changes.length > 0) {

@@ -62,3 +62,16 @@
 - Replaced the bare-bones install-only README with a 340-line comprehensive document covering: hero pitch, 11 key capabilities, architecture diagram, install/quick start, configuration reference, Telegram commands table (20 commands), CLI/TUI commands, full workflow schedule table (15 workflows), autopilot modes, trust model, skills system, development guide with source layout, and project status with M1-M6 milestones.
 - Research-first approach: read ARCHITECTURE_ANALYSIS.md, status.md, BOOT_SEQUENCE.md, package.json, daemon.ts, system-message.ts, scheduler/index.ts, telegram/bot.ts, and browsed all src/ subdirectories before writing.
 - Style: concrete and scannable, not promotional. Written for a developer evaluating or onboarding.
+
+### ACP & Session Flooding Analysis (2025-07-30)
+
+- Investigated whether Max is flooding Copilot SDK sessions. Conclusion: no. The orchestrator uses a single persistent session with `infiniteSessions` compaction. Workers are ephemeral and correctly destroyed. WorkIQ priming has a 10-minute cooldown.
+- Mapped the full session topology: 1 persistent orchestrator, 1 persistent classifier, ephemeral WorkIQ prime sessions (~6/hour max), ephemeral worker sessions on demand.
+- Counted ~25-40 orchestrator turns/day from 10 LLM-dispatched workflows + worker completions + user messages. 5 native workflows bypass the LLM entirely.
+- Tool count at 78 native + 30 MCP = ~108 per orchestrator session, 20 tools under the 128 API cap.
+- System message is ~29KB static + dynamic core context and memory — roughly 8-12K tokens per session creation.
+- Identified quick wins: short-circuit empty workflows before LLM dispatch, trim the Tool Usage section out of the system prompt, lengthen health check interval.
+- Researched both ACPs: Agent Client Protocol (Copilot CLI already implements this) and Agent Communication Protocol (IBM/Linux Foundation agent-to-agent standard). Neither is suitable as an immediate replacement for Max's internal session multiplexing.
+- Confirmed the specialist registry (`SpecialistTransport = "copilot-session"`) is correctly shaped for future ACP transport extension without registry rewrites.
+- Recommended against ACP adoption for specialist coordination — premature until the protocol adds agent-to-agent delegation primitives. The transport abstraction is already in place.
+- Full analysis written to `docs/acp-session-analysis.md`, decision to `.squad/decisions/inbox/neo-acp-analysis.md`.

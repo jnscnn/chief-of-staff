@@ -11,6 +11,11 @@
 
 <!-- Append learnings below -->
 
+### Edge session reliability hardening (2026-07-30)
+- Headless Edge processes spawned by the edge-headless-session skill script leak when runs fail or the script doesn't clean up. Added `cleanupOrphanedEdgeProcesses()` in `src/graph/edge-session.ts` that runs at the START of every `fetchGraphDataViaEdge()` call — kills msedge.exe processes with no MainWindowHandle (headless) using `execSync` + PowerShell. Best-effort with try/catch so it never blocks the actual fetch.
+- The `notifyGraphAuthFailure()` in `src/graph/index.ts` was sending Telegram alerts on the FIRST edge-session failure, but edge-session mode has a startup race where the first attempt sometimes fails and the retry succeeds. Added `graphConsecutiveFailures` counter — Telegram notification only fires after 2+ consecutive failures. Counter resets to 0 on any successful auth path (PKCE or edge-session).
+- Pattern: daemon-spawned child processes (especially browsers) need explicit orphan cleanup because Node's `execFile` doesn't guarantee child-of-child cleanup on timeout/crash. Always kill before spawning, not just after.
+
 ### Edge Session auth fallback for Graph module (2026-07-29)
 - Conditional Access policies on the Microsoft tenant block ALL OAuth flows for Calendar/Mail scopes. PKCE, device code, admin consent, and Graph PowerShell all fail with "You don't have access to this" after successful authentication.
 - The Playwright/headless-browser integration existed only at the **worker/specialist level** (followup-email-review specialist, system-message headless policy, mcp-config headless detection). No browser-based fallback existed at the Graph data-fetch level (`src/graph/index.ts`, `src/graph/auth.ts`).
