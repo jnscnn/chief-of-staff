@@ -3,6 +3,7 @@ import { getContacts, getWorkstreams } from "./work-context.js";
 import { recordRecall } from "../memory/recall-tracker.js";
 import { logInteraction } from "../relationships/health-scorer.js";
 import { detectStaleContacts } from "../relationships/staleness-detector.js";
+import { publishDashboardEvent } from "../api/dashboard-stream.js";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -80,7 +81,12 @@ export function recordDecision(data: {
       // Interaction logging must never block the primary workflow write.
     }
   }
-  return result.lastInsertRowid as number;
+  const commitmentId = result.lastInsertRowid as number;
+  publishDashboardEvent("task_update", {
+    commitmentId,
+    status: "open",
+  });
+  return commitmentId;
 }
 
 export function getDecisions(opts?: {
@@ -275,6 +281,12 @@ export function fulfillCommitment(id: number, data?: {
       // Interaction logging must never block the primary workflow write.
     }
   }
+  if (result.changes > 0) {
+    publishDashboardEvent("task_update", {
+      commitmentId: id,
+      status: "fulfilled",
+    });
+  }
   return result.changes > 0;
 }
 
@@ -287,6 +299,12 @@ export function cancelCommitment(id: number, reason?: string): boolean {
         updated_at = CURRENT_TIMESTAMP
     WHERE id = ? AND status IN ('open', 'overdue')
   `).run(reason ?? null, id);
+  if (result.changes > 0) {
+    publishDashboardEvent("task_update", {
+      commitmentId: id,
+      status: "cancelled",
+    });
+  }
   return result.changes > 0;
 }
 
@@ -305,6 +323,12 @@ export function markOverdueCommitments(): number {
       AND deadline IS NOT NULL
       AND deadline < datetime('now')
   `).run();
+  if (result.changes > 0) {
+    publishDashboardEvent("task_update", {
+      status: "overdue",
+      count: result.changes,
+    });
+  }
   return result.changes;
 }
 

@@ -13,7 +13,7 @@ test("dashboard quick prompts cover the core operating loops", () => {
 test("dashboard page renders the core control tower surfaces", () => {
   const page = renderDashboardPage();
   assert.match(page, /<title>Max Dashboard<\/title>/);
-  assert.match(page, /Chief of staff command center/);
+  assert.match(page, /Command palette/);
   assert.match(page, /<h2>Autopilot<\/h2>/);
   assert.match(page, /id="autopilot-summary"/);
   assert.match(page, /id="autopilot-modes"/);
@@ -27,6 +27,7 @@ test("dashboard page renders the core control tower surfaces", () => {
   assert.match(page, /id="workflows-list"/);
   assert.match(page, /Run now/);
   assert.match(page, /id="proposals-list"/);
+  assert.match(page, /id="decision-history-list"/);
   assert.match(page, /id="sessions-list"/);
   assert.match(page, /id="runs-list"/);
   assert.match(page, /\/dashboard\/bootstrap/);
@@ -75,20 +76,24 @@ test("dashboard page renders the multi-view navigation rail", () => {
   assert.match(page, /rail-brand/);
   assert.match(page, /rail-view-title/);
   assert.match(page, /id="view-title"/);
-  assert.match(page, /rail-tab.*data-view="pulse"/);
+  assert.match(page, /rail-tab.*data-view="today"/);
+  assert.match(page, /rail-tab.*data-view="context"/);
   assert.match(page, /rail-tab.*data-view="decisions"/);
   assert.match(page, /rail-tab.*data-view="comms"/);
   assert.match(page, /rail-tab.*data-view="ops"/);
+  assert.match(page, /rail-tab.*data-view="people"/);
   assert.match(page, /rail-tab.*data-view="system"/);
   assert.match(page, /id="decisions-badge"/);
 });
 
-test("dashboard page contains five view sections", () => {
+test("dashboard page contains seven view sections", () => {
   const page = renderDashboardPage();
-  assert.match(page, /class="view" data-view="pulse"/);
+  assert.match(page, /class="view" data-view="today"/);
+  assert.match(page, /class="view" data-view="context"/);
   assert.match(page, /class="view" data-view="decisions"/);
   assert.match(page, /class="view" data-view="comms"/);
   assert.match(page, /class="view" data-view="ops"/);
+  assert.match(page, /class="view" data-view="people"/);
   assert.match(page, /class="view" data-view="system"/);
 });
 
@@ -99,6 +104,17 @@ test("dashboard page includes view switching and token drawer logic", () => {
   assert.match(page, /id="token-toggle"/);
   assert.match(page, /currentView/);
   assert.match(page, /proposalFilter/);
+});
+
+test("dashboard page includes people panel and keyboard navigation affordances", () => {
+  const page = renderDashboardPage();
+  assert.match(page, /id="people-radar-list"/);
+  assert.match(page, /id="people-contact-detail"/);
+  assert.match(page, /id="people-account-filter"/);
+  assert.match(page, /Ctrl\+K/);
+  assert.match(page, /command-palette-overlay/);
+  assert.match(page, /function openCommandPalette/);
+  assert.match(page, /function loadPersonDetail/);
 });
 
 test("dashboard page uses operations console typography", () => {

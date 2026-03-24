@@ -1,6 +1,7 @@
 import { getDb } from "./db.js";
 import { recordRecall } from "../memory/recall-tracker.js";
 import { logInteraction } from "../relationships/health-scorer.js";
+import { publishDashboardEvent } from "../api/dashboard-stream.js";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -178,6 +179,10 @@ export function upsertContact(
         // Interaction logging must never block the primary contact update.
       }
     }
+    publishDashboardEvent("health_update", {
+      entity: "contact",
+      contactId,
+    });
     return contactId;
   }
 
@@ -195,7 +200,12 @@ export function upsertContact(
     data.notes ?? null,
     data.metadata_json ?? null,
   );
-  return result.lastInsertRowid as number;
+  const contactId = result.lastInsertRowid as number;
+  publishDashboardEvent("health_update", {
+    entity: "contact",
+    contactId,
+  });
+  return contactId;
 }
 
 export function getContacts(opts?: {
@@ -267,7 +277,12 @@ export function upsertWorkstream(
     data.health_score,
     data.metadata_json ?? null,
   );
-  return result.lastInsertRowid as number;
+  const workstreamId = result.lastInsertRowid as number;
+  publishDashboardEvent("health_update", {
+    entity: "workstream",
+    workstreamId,
+  });
+  return workstreamId;
 }
 
 export function getWorkstreams(opts?: {

@@ -11,6 +11,16 @@
 
 <!-- Append learnings below -->
 
+### M5 Batch 1 — Today panel, dashboard SSE, context panel (2026-03-24)
+- Added a dedicated `/stream/dashboard` SSE channel plus a shared dashboard-event bus. Proposal/workflow/calendar/contact/commitment updates now fan out as structured live payloads for the browser dashboard without disturbing the existing chat stream.
+- Extended the dashboard with `Today` and `Context` views. Today now renders calendar timeline, next-up prep, briefing replay, overnight activity, and embedded executive pulse; Context now surfaces workstreams, due tasks, risk flags, people radar, and Obsidian quick-linking from existing data sources.
+- Renamed the rail’s Stakeholders surface to People while keeping the existing people-memory APIs in place behind the new navigation label.
+
+### M5 Batch 2 — People panel, enhanced proposals, keyboard layer (2026-03-24)
+- Expanded the browser dashboard payload with `people`, decision-history, and per-proposal linked entities. People now has a dedicated radar built from `computeAllHealthScores()`, filtered contact list metadata, and an on-demand `/dashboard/people/:id` detail endpoint that surfaces signal breakdowns, interaction history, commitments, and trend charts from SQLite.
+- Upgraded the Decisions surface with inline entity context, inline reject-reason capture, and a recent decision-history rail while keeping SSE-driven queue updates intact.
+- Added keyboard-first polish: `Ctrl+K` or `/` opens a command palette across contacts/workstreams/proposals, `1-7` switches views, `n` stages next-meeting prep, `r` refreshes, and `j/k/a/r/e` drive proposal triage without touching the mouse.
+
 ### M4 Batch 2 — Dashboard Surface & Notification Queue (2026-03-24)
 - Implemented `dashboard-surface.ts` with 4-tab inline keyboard UI (today/people/tasks/health). Tab callbacks use `dash:tab:{tab}:{page}` pattern; refresh uses `dash:refresh:{tab}:{page}`. Active tab wrapped in `[brackets]`.
 - Notification queue (`notification-queue.ts`) with urgent/normal/info priority tiers. Urgent bypasses quiet hours; normal batches every 15 min; info batches hourly. Dedup by `dedupKey` replaces older queued item. Morning digest flushes at quiet-hours-end.

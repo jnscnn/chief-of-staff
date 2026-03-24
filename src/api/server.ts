@@ -3,6 +3,8 @@ import type { Request, Response, NextFunction } from "express";
 import { readFileSync, writeFileSync, existsSync } from "fs";
 import { randomBytes } from "crypto";
 import { renderDashboardPage } from "./dashboard.js";
+import { buildDashboardLivePayload, buildPeopleDetailData } from "./dashboard-data.js";
+import { publishDashboardEvent, subscribeDashboardEvents } from "./dashboard-stream.js";
 import {
   sendToOrchestrator,
   getWorkers,
@@ -111,7 +113,27 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 
 // Active SSE connections
 const sseClients = new Map<string, Response>();
+const dashboardClients = new Map<string, Response>();
 let connectionCounter = 0;
+
+function writeDashboardEvent(res: Response, type: string, data: unknown): void {
+  res.write(`event: ${type}\n`);
+  res.write(`data: ${JSON.stringify(data)}\n\n`);
+}
+
+function writeDashboardSnapshot(type: string): void {
+  if (dashboardClients.size === 0) {
+    return;
+  }
+  const payload = buildDashboardLivePayload();
+  for (const [, client] of dashboardClients) {
+    writeDashboardEvent(client, type, payload);
+  }
+}
+
+subscribeDashboardEvents((type) => {
+  writeDashboardSnapshot(type);
+});
 
 // Health check
 app.get("/status", (_req: Request, res: Response) => {
@@ -193,6 +215,7 @@ app.get("/sessions", (_req: Request, res: Response) => {
 });
 
 app.get("/dashboard/bootstrap", (_req: Request, res: Response) => {
+  const livePayload = buildDashboardLivePayload();
   const workers = Array.from(getWorkers().values()).map((worker) => ({
     name: worker.name,
     workingDir: worker.workingDir,
@@ -225,12 +248,32 @@ app.get("/dashboard/bootstrap", (_req: Request, res: Response) => {
       count: 0,
       servers: [],
     },
-    workflows: listScheduledWorkflows(),
-    proposals: listAutomationProposals(undefined, 20),
-    runs: listWorkflowRuns({ limit: 12 }),
+    workflows: livePayload.workflows,
+    proposals: livePayload.proposals,
+    decisionHistory: livePayload.decisionHistory,
+    runs: livePayload.runs,
     skills: listSkills(),
-    generatedAt: new Date().toISOString(),
+    today: livePayload.today,
+    context: livePayload.context,
+    people: livePayload.people,
+    generatedAt: livePayload.generatedAt,
   });
+});
+
+app.get("/dashboard/people/:id", (req: Request, res: Response) => {
+  const contactId = Number(req.params.id);
+  if (!Number.isInteger(contactId) || contactId <= 0) {
+    res.status(400).json({ error: "Contact ID must be a positive integer." });
+    return;
+  }
+
+  const detail = buildPeopleDetailData(contactId);
+  if (!detail) {
+    res.status(404).json({ error: `Contact #${contactId} not found.` });
+    return;
+  }
+
+  res.json(detail);
 });
 
 // Decision timeline: enriched proposal + run events for the causal-chain view
@@ -398,6 +441,34 @@ app.get("/stream", (req: Request, res: Response) => {
   });
 });
 
+app.get("/stream/dashboard", (req: Request, res: Response) => {
+  const connectionId = `dash-${++connectionCounter}`;
+
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+  });
+  writeDashboardEvent(res, "connected", {
+    connectionId,
+    generatedAt: new Date().toISOString(),
+  });
+  writeDashboardEvent(res, "health_update", buildDashboardLivePayload());
+
+  dashboardClients.set(connectionId, res);
+
+  const heartbeat = setInterval(() => {
+    res.write(`:ping\n\n`);
+  }, 20_000);
+
+  res.flushHeaders?.();
+
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    dashboardClients.delete(connectionId);
+  });
+});
+
 // Send a message to the orchestrator
 app.post("/message", (req: Request, res: Response) => {
   const { prompt, connectionId } = req.body as { prompt?: string; connectionId?: string };
@@ -507,6 +578,9 @@ app.post("/auto", (req: Request, res: Response) => {
 
   const updated = updateRouterConfig(body);
   console.log(`[max] Auto-routing ${updated.enabled ? "enabled" : "disabled"}`);
+  broadcastDashboardEvent("workflow_update", {
+    autoRoutingEnabled: updated.enabled,
+  });
 
   res.json(updated);
 });
@@ -536,6 +610,10 @@ app.post("/workflows/:slug", (req: Request, res: Response) => {
   }
 
   refreshChiefOfStaffScheduler();
+  broadcastDashboardEvent("workflow_update", {
+    workflow: slug,
+    enabled,
+  });
   res.json({
     ok: true,
     workflow: listScheduledWorkflows().find((workflow) => workflow.slug === slug) ?? null,
@@ -608,6 +686,9 @@ app.post("/autopilot", (req: Request, res: Response) => {
   }
   updateRouterConfig({ enabled: definition.autoRoutingEnabled });
   refreshChiefOfStaffScheduler();
+  broadcastDashboardEvent("workflow_update", {
+    mode: definition.slug,
+  });
 
   res.json({
     ok: true,
@@ -883,4 +964,8 @@ export function broadcastToSSE(text: string): void {
       `data: ${JSON.stringify({ type: "message", content: text })}\n\n`
     );
   }
+}
+
+export function broadcastDashboardEvent(type: string, data: unknown): void {
+  publishDashboardEvent(type, data);
 }

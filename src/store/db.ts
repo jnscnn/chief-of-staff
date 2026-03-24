@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { DB_PATH, ensureMaxHome } from "../paths.js";
 import { recordRecall } from "../memory/recall-tracker.js";
+import { publishDashboardEvent } from "../api/dashboard-stream.js";
 
 let db: Database.Database | undefined;
 let logInsertCount = 0;
@@ -1673,6 +1674,10 @@ export function createWorkflowRun(run: {
     eventKind: "queued",
     message: scheduleMessage,
   });
+  publishDashboardEvent("workflow_update", {
+    runId,
+    status: "pending",
+  });
   return runId;
 }
 
@@ -1703,6 +1708,10 @@ export function startWorkflowRun(
       message: args?.startedAt
         ? `Workflow execution started at ${args.startedAt}.`
         : "Workflow execution started.",
+    });
+    publishDashboardEvent("workflow_update", {
+      runId: id,
+      status: "running",
     });
     return true;
   }
@@ -1771,6 +1780,10 @@ export function completeWorkflowRun(
       eventKind: "completed",
       message: normalizeExecutionTraceMessage(args?.resultSummary ?? "Workflow completed successfully."),
     });
+    publishDashboardEvent("workflow_update", {
+      runId: id,
+      status: "completed",
+    });
     return true;
   }
   return false;
@@ -1806,6 +1819,10 @@ export function failWorkflowRun(
       workflowRunId: id,
       eventKind: "failed",
       message: normalizeExecutionTraceMessage(args?.errorMessage ?? args?.resultSummary ?? "Workflow failed."),
+    });
+    publishDashboardEvent("workflow_update", {
+      runId: id,
+      status: "failed",
     });
     return true;
   }
@@ -2092,6 +2109,10 @@ export function createAutomationProposal(proposal: {
     message: proposal.sourceWorkflow
       ? `Proposal staged from ${proposal.sourceWorkflow}: ${proposal.title}.`
       : `Proposal staged: ${proposal.title}.`,
+  });
+  publishDashboardEvent("proposal_update", {
+    proposalId,
+    status: "pending",
   });
   return proposalId;
 }
@@ -3500,6 +3521,11 @@ export function claimAutomationProposalExecution(id: number): boolean {
       eventKind: "execution_started",
       message: "Automatic execution started.",
     });
+    publishDashboardEvent("proposal_update", {
+      proposalId: id,
+      status: "approved",
+      execution: "started",
+    });
     return true;
   }
   return false;
@@ -3527,6 +3553,10 @@ export function decideAutomationProposal(
       message: note?.trim()
         ? `Operator ${status === "approved" ? "approved" : "rejected"} this proposal. Note: ${note.trim()}`
         : `Operator ${status === "approved" ? "approved" : "rejected"} this proposal.`,
+    });
+    publishDashboardEvent("proposal_update", {
+      proposalId: id,
+      status,
     });
     return true;
   }
@@ -3558,6 +3588,10 @@ export function completeAutomationProposal(
         : status === "applied"
           ? "Automatic execution completed successfully."
           : "Automatic execution failed.",
+    });
+    publishDashboardEvent("proposal_update", {
+      proposalId: id,
+      status,
     });
     return true;
   }
@@ -3651,6 +3685,10 @@ export function expirePendingAutomationProposals(options: {
       proposalId: row.id,
       eventKind: "expired",
       message: note,
+    });
+    publishDashboardEvent("proposal_update", {
+      proposalId: row.id,
+      status: "expired",
     });
     expired.push(
       mapAutomationProposalRecord({

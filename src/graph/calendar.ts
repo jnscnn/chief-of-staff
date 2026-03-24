@@ -1,5 +1,6 @@
 import { getDb } from "../store/db.js";
 import { getAccessToken } from "./auth.js";
+import { publishDashboardEvent } from "../api/dashboard-stream.js";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 const CALENDAR_CACHE_KEY = "today-and-7days";
@@ -101,6 +102,9 @@ export function cacheCalendarEvents(events: CalendarEvent[]): void {
   db.prepare(
     `INSERT OR REPLACE INTO graph_calendar_cache (id, data, fetched_at) VALUES (?, ?, ?)`,
   ).run(CALENDAR_CACHE_KEY, JSON.stringify(events), Date.now());
+  publishDashboardEvent("calendar_update", {
+    eventCount: events.length,
+  });
 }
 
 export function getCachedCalendarEvents(): CalendarEvent[] | null {
