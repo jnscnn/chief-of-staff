@@ -11,7 +11,13 @@
 
 <!-- Append learnings below -->
 
-### Native workflow API bypass + double-execution fix (2026-07-29)
+### .env preservation fix in setup.ts (2026-07-29)
+- `max setup` was silently destroying user-added .env keys (GRAPH_CLIENT_ID, GRAPH_TENANT_ID, OBSIDIAN_VAULT_PATH, CHIEF_OF_STAFF_INBOX_AUTO_FLAG, etc.) by rebuilding the file from only the four keys setup manages.
+- Fixed by defining a managed-key set (TELEGRAM_BOT_TOKEN, AUTHORIZED_USER_ID, API_PORT, COPILOT_MODEL), merging updates into the existing parsed record, and writing all keys back — managed first, then preserved user keys.
+- The `existing` object already contained all parsed keys from the file; the old code simply ignored them at write time.
+- Graph API keys (GRAPH_CLIENT_ID, GRAPH_TENANT_ID) and graph_tokens DB rows were already empty at time of fix — user needs to re-run `max graph-login` and re-add GRAPH_CLIENT_ID/GRAPH_TENANT_ID to ~/.max/.env manually.
+
+### Native workflow API bypass+ double-execution fix (2026-07-29)
 - Fixed `src/api/server.ts` POST `/workflows/:slug/run` — added native bypass cases for `graph-refresh`, `health-refresh`, `people-notes-sync`, and `vault-health-check` so they call their native functions directly instead of falling through to the LLM orchestrator (which fails because workers lack Graph API tools). Modeled after the existing `overnight-consolidation` bypass.
 - Fixed double-execution of graph-refresh by removing `startGraphRefreshLoop()` from `src/daemon.ts`. The scheduler already handles graph-refresh via `runScheduledWorkflowWithHealing`, so the standalone interval loop was redundant. Cleaned up the now-unused import; kept `stopGraphRefreshLoop` for shutdown safety and left the function definition in `graph/index.ts` intact.
 - Pattern: native workflows (those that call native TypeScript functions rather than LLM-orchestrated prompts) must be bypassed in BOTH the scheduler path (`daemon.ts:runScheduledWorkflowWithHealing`) AND the API path (`server.ts:POST /workflows/:slug/run`).

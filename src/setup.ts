@@ -271,11 +271,28 @@ ${BOLD}╔═══════════════════════�
 
   // ── Write config ─────────────────────────────────────────
   const apiPort = existing.API_PORT || "7777";
+
+  // Build managed key set — only these are touched by setup
+  const managed: Record<string, string> = {};
+  if (telegramToken) managed.TELEGRAM_BOT_TOKEN = telegramToken;
+  if (userId) managed.AUTHORIZED_USER_ID = userId;
+  managed.API_PORT = apiPort;
+  managed.COPILOT_MODEL = model;
+
+  const managedKeys = new Set(Object.keys(managed));
   const lines: string[] = [];
-  if (telegramToken) lines.push(`TELEGRAM_BOT_TOKEN=${telegramToken}`);
-  if (userId) lines.push(`AUTHORIZED_USER_ID=${userId}`);
-  lines.push(`API_PORT=${apiPort}`);
-  lines.push(`COPILOT_MODEL=${model}`);
+
+  // Managed keys first
+  for (const [key, value] of Object.entries(managed)) {
+    lines.push(`${key}=${value}`);
+  }
+
+  // Preserve all user-added keys
+  for (const [key, value] of Object.entries(existing)) {
+    if (!managedKeys.has(key)) {
+      lines.push(`${key}=${value}`);
+    }
+  }
 
   writeFileSync(ENV_PATH, lines.join("\n") + "\n");
 
