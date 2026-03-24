@@ -147,9 +147,9 @@ if (parsedActiveHoursEnd <= parsedActiveHoursStart) {
 export const DEFAULT_MODEL = "claude-sonnet-4.6";
 const DEFAULT_TODOIST_SECTIONS = ["🔥 This Week", "📋 Backlog", "⏸️ Waiting"];
 const DEFAULT_QMD_COLLECTIONS = ["inbox", "daily-notes", "projects", "areas", "reference", "people", "archive"];
-const DEFAULT_TODOIST_AUTONOMOUS_SCOPES = ["hygiene"];
-const DEFAULT_TODOIST_PROPOSAL_REQUIRED_SCOPES = ["major_changes"];
-const DEFAULT_OBSIDIAN_APPROVED_COLLECTIONS = ["inbox", "daily-notes"];
+const DEFAULT_TODOIST_AUTONOMOUS_SCOPES = ["hygiene", "task_creation", "task_update", "task_comment", "task_completion_managed"];
+const DEFAULT_TODOIST_PROPOSAL_REQUIRED_SCOPES = ["task_completion_user", "task_deletion"];
+const DEFAULT_OBSIDIAN_APPROVED_COLLECTIONS = ["inbox", "daily-notes", "projects", "areas", "people", "resources"];
 const DEFAULT_DESTRUCTIVE_ACTION_SCOPES = ["delete", "archive", "move", "rename"];
 
 export const chiefOfStaffProfile = {

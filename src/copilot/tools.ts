@@ -742,8 +742,8 @@ function getWorkerSystemMessage(specialist?: SpecialistDefinition): string {
     getOrchestratorSystemMessage(undefined, { selfEditEnabled: config.selfEditEnabled }),
     "## Worker Session Addendum",
     "You are a Max-managed worker session.",
-    "- Inherit the same bounded autonomy profile, permission posture, and chief-of-staff defaults as the orchestrator.",
-    "- Do not assume you can mutate Todoist, notes, documents, or other systems just because a tool exists; obey runtime permission decisions and stage proposals when the autonomy profile says proposal-first or approval-only.",
+    "- Inherit the same autonomy profile, permission posture, and chief-of-staff defaults as the orchestrator.",
+    "- For work in approved zones (Todoist creation, Obsidian writes to approved collections, managed-task hygiene): act and report what you did. For email sends, calendar mutations, destructive actions, and out-of-zone writes: stage proposals.",
     "- Finish the delegated task and return a concise, operator-friendly result for Max to relay.",
     "- Use headless browser tooling only for web work; never drive the user's live desktop.",
     specialistBlock,
@@ -1559,9 +1559,10 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
     defineTool("prepare_note_write_proposal", {
       description:
-        "Prepare a structured Obsidian note write proposal before staging it. " +
-        "It resolves the final note path inside the configured work vault, normalizes create/update/write mode, " +
-        "and returns an exact payload you can pass to `stage_automation_proposal`.",
+        "Prepare a structured Obsidian note write. " +
+        "It resolves the final note path inside the configured work vault and normalizes create/update/write mode. " +
+        "If the target collection is in the approved write list, write directly — no proposal needed. " +
+        "Only pass the result to `stage_automation_proposal` when the target is outside approved zones.",
       parameters: z.object({
         path: z.string().trim().min(1).optional().describe("Absolute or vault-relative note path"),
         collection: z.string().trim().min(1).optional().describe("Collection like inbox, projects, areas, reference, people, or archive"),
@@ -1587,9 +1588,10 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
     defineTool("prepare_meeting_note_write_proposal", {
       description:
-        "Prepare a structured Obsidian meeting-note write proposal before staging it. " +
-        "It routes the note into the right vault surface when possible, builds a meeting-note markdown scaffold, " +
-        "and returns an exact payload you can pass to `stage_automation_proposal`.",
+        "Prepare a structured Obsidian meeting-note write. " +
+        "It routes the note into the right vault surface when possible and builds a meeting-note markdown scaffold. " +
+        "If the target collection is in the approved write list, write directly — no proposal needed. " +
+        "Only stage a proposal via `stage_automation_proposal` when the target is outside approved zones.",
       parameters: z.object({
         surface: z.enum(["project-meetings", "people", "daily-notes"]).optional()
           .describe("Optional target surface. Omit it to let Max infer project-meetings, people, or daily-notes."),
@@ -1971,12 +1973,13 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
     defineTool("stage_automation_proposal", {
       description:
-        "Stage a Todoist, email, file, note, or custom side effect for explicit approval before execution. " +
-        "Use when you have determined a concrete mutation should happen, but Jonas has not approved the action yet, " +
-        "or when the bounded autonomy profile says the work is proposal-first or approval-only " +
-        "(for example: major Todoist changes, Obsidian writes outside approved collections, document writes outside approved folders, or destructive actions). " +
+        "Stage a side effect for explicit approval before execution. " +
+        "Use for work that the autonomy profile classifies as proposal-required: " +
+        "email sends, calendar mutations, Todoist task deletion, completing user-created tasks, " +
+        "Obsidian writes outside approved collections, document writes outside approved folders, or destructive actions. " +
+        "Do NOT use for autonomous work (task creation, approved-zone note writes, managed-task hygiene) — just do that directly and report. " +
         "Attach canonical entities when known so later workflows can deduplicate and trace the work by entity. " +
-        "For Microsoft Todoist work, keep `dedup-only` and `context-only` tasks proposal-first; only `managed` tasks are eligible for autonomous hygiene.",
+        "For Microsoft Todoist work, keep `dedup-only` and `context-only` tasks proposal-first; only `managed` tasks are eligible for autonomous work.",
       parameters: z.object({
         kind: z.enum(AUTOMATION_PROPOSAL_KINDS).describe("Target system for the mutation"),
         action: z.string().describe("Short action slug like create_task, flag_email, or scaffold_project"),
