@@ -76,12 +76,20 @@ function fingerprintText(content: string): string {
 }
 
 export function buildReflectionPrompt(workflowSlug: string): string {
-  return [
+  const lines = [
     `After completing the main ${workflowSlug} workflow work, extract 1-3 durable reflections from this run.`,
     "For each reflection, call `store_reflection` with `reflection_type`, `content`, optional `confidence`, and any related `entity_ids`.",
     "Only capture stable learnings, preferences, patterns, or judgment calls that would help future runs.",
     "Skip generic status updates, one-off noise, and anything already obvious from the final summary.",
-  ].join(" ");
+  ];
+
+  if (workflowSlug === "weekly-review-draft") {
+    lines.push(
+      "For weekly reviews, prioritize relationship patterns, movement between stakeholders, and commitment follow-through themes that would sharpen future reviews.",
+    );
+  }
+
+  return lines.join(" ");
 }
 
 export function storeReflection(input: StoreReflectionInput): SessionReflectionRecord {

@@ -1,4 +1,5 @@
 import type { CalendarEvent } from "../graph/calendar.js";
+import { computeHealthScore } from "../relationships/index.js";
 import { getContacts } from "../store/work-context.js";
 import {
   generateStakeholderBriefing,
@@ -52,7 +53,10 @@ export function buildMeetingPacket(event: CalendarEvent): MeetingPacket {
 
     const briefing = generateStakeholderBriefing({ contact_id: contact.id });
     if (!briefing) continue;
-    briefings.push(briefing);
+    briefings.push({
+      ...briefing,
+      healthScore: briefing.healthScore ?? contact.health_score ?? computeHealthScore(contact.id).score,
+    });
 
     // Aggregate open and overdue commitments
     for (const c of [...briefing.commitments.open, ...briefing.commitments.overdue]) {

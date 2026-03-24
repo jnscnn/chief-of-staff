@@ -14,8 +14,10 @@ import {
 import { chiefOfStaffProfile } from "../config.js";
 import { isWorkIqHealthy } from "../copilot/workiq.js";
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
-import { markOverdueCommitments } from "../store/stakeholder-memory.js";
+import { getRiskFlags, markOverdueCommitments } from "../store/stakeholder-memory.js";
 import { buildReflectionPrompt } from "../store/session-reflections.js";
+import { getOverdueCommitmentsSection, getPeopleRadar, getWeeklyRelationshipDelta } from "../relationships/index.js";
+import { getAccounts } from "../store/work-context.js";
 
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt"> & { runId?: number }) => void | Promise<void>;
 const TELEGRAM_SUMMARY_STYLE_GUIDANCE =
@@ -138,8 +140,30 @@ export function getDayShape(now = new Date(), events: CalendarEvent[] | null = g
   return "normal";
 }
 
+function formatPeopleRadarSection(topN = 5): string {
+  const peopleRadar = getPeopleRadar(topN);
+  if (peopleRadar.length === 0) {
+    return "";
+  }
+
+  const lines = [
+    "## 🫂 People Radar",
+    "",
+    "| Contact | Health | Trend | Last contact | Status |",
+    "| --- | --- | --- | --- | --- |",
+    ...peopleRadar.map((score) =>
+      `| ${score.contactName} | ${score.score}/100 | ${score.trend} | ${score.daysSinceLastInteraction}d ago | ${score.isStale ? `stale +${score.staleDays}d` : "in cadence"} |`
+    ),
+  ];
+
+  return lines.join("\n");
+}
+
 export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): string {
   markOverdueCommitments();
+  const peopleRadarSection = formatPeopleRadarSection(5);
+  const overdueCommitmentsSection = getOverdueCommitmentsSection();
+  const relationshipRiskFlags = getRiskFlags();
   const dayShape = getDayShape();
   const lines = [
     "Run the morning briefing using the `briefings` skill.",
@@ -207,6 +231,24 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     " Include any high/medium risk flags in the `Risk flags` section." +
     " If no flags are present, say the day is low-risk instead of inventing issues.",
   );
+  lines.push(
+    "Review the People Radar after `Risk flags` and before `Priority alignment`. Use it to highlight the 5 weakest relationship-health signals and who most needs attention.",
+  );
+  if (relationshipRiskFlags.length > 0) {
+    lines.push(
+      `Use this current relationship risk context as additional evidence in \`Risk flags\`:\n${relationshipRiskFlags.join("\n")}`,
+    );
+  }
+  if (peopleRadarSection) {
+    lines.push(
+      `Use this precomputed People Radar block after the \`Risk flags\` discussion and before \`Priority alignment\` when it adds signal:\n${peopleRadarSection}`,
+    );
+  }
+  if (overdueCommitmentsSection) {
+    lines.push(
+      `Use this overdue commitments escalation block in \`Open items\` when relevant:\n${overdueCommitmentsSection}`,
+    );
+  }
   lines.push(
     "Call `get_overnight_delta` for the overnight comparison, then combine it with `get_recent_mail` so `Timeline` and `Email highlights` show actual calendar and mail deltas, not generic summaries." +
     " In `Email highlights`, name new mail from key contacts, identify threads that still need response, and note why each item matters." +
@@ -386,7 +428,72 @@ export function buildMeetingPrepScanPrompt(opts?: { userInitiated?: boolean }): 
   return lines.join(" ");
 }
 
+function formatRelationshipScore(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, "");
+}
+
+function formatRelationshipDelta(value: number): string {
+  const formatted = formatRelationshipScore(Math.abs(value));
+  return value > 0 ? `+${formatted}` : `-${formatted}`;
+}
+
+function buildWeeklyRelationshipMovementSection(): string | null {
+  try {
+    const delta = getWeeklyRelationshipDelta();
+    const hasMovements = delta.strengthened.length > 0 || delta.weakened.length > 0 || delta.newContacts.length > 0;
+    if (!hasMovements) {
+      return null;
+    }
+
+    const accountNames = new Map(getAccounts({ limit: 1000 }).map((account) => [account.id, account.name]));
+    const lines = [
+      "## 🫂 Relationship Movement This Week",
+      "Use this precomputed relationship delta as factual source material only; preserve the numbers and do not embellish.",
+      "",
+    ];
+
+    if (delta.strengthened.length > 0) {
+      lines.push("### Strengthened (+5 or more)");
+      for (const entry of delta.strengthened) {
+        lines.push(
+          `- ↗ ${entry.contact.name}: ${formatRelationshipScore(entry.from)} → ${formatRelationshipScore(entry.to)} (${formatRelationshipDelta(entry.delta)}) — ${entry.context}`,
+        );
+      }
+      lines.push("");
+    }
+
+    if (delta.weakened.length > 0) {
+      lines.push("### Weakened (-5 or more)");
+      for (const entry of delta.weakened) {
+        lines.push(
+          `- ↘ ${entry.contact.name}: ${formatRelationshipScore(entry.from)} → ${formatRelationshipScore(entry.to)} (${formatRelationshipDelta(entry.delta)}) — ${entry.context}`,
+        );
+      }
+      lines.push("");
+    }
+
+    if (delta.newContacts.length > 0) {
+      lines.push(`### New Contacts (${delta.newContacts.length})`);
+      for (const contact of delta.newContacts) {
+        const accountName = contact.account_id != null ? accountNames.get(contact.account_id) ?? "Independent" : "Independent";
+        lines.push(`- ${contact.name} (${accountName}, ${contact.role ?? "unknown"})`);
+      }
+      lines.push("");
+    }
+
+    lines.push("### Commitment Health");
+    lines.push(`- ✅ ${delta.commitmentChanges.fulfilled} fulfilled this week`);
+    lines.push(`- 🔴 ${delta.commitmentChanges.newOverdue} newly overdue`);
+    lines.push(`- 📝 ${delta.commitmentChanges.created} created`);
+
+    return lines.join("\n");
+  } catch {
+    return null;
+  }
+}
+
 export function buildWeeklyReviewDraftPrompt(): string {
+  const relationshipMovementSection = buildWeeklyRelationshipMovementSection();
   const lines = [
     "This is the weekly review draft workflow for the Friday 16:30 local-time review window.",
     "If today is not Friday in local time, return exactly `No weekly review due.` and do not write any note.",
@@ -397,6 +504,7 @@ export function buildWeeklyReviewDraftPrompt(): string {
     "Call `get_workstreams` with status=active to load active workstreams, then convert them into `project_scan_rows`." +
       " Put the workstream or project name in `project`, summarize health score and current status in `signal`, and put the strongest factual open item or next follow-up in `next_move`." +
       " Keep `archive_flag` as `no` unless the source explicitly supports archiving or downgrade.",
+    relationshipMovementSection,
     "Call `get_commitments` with status=open and again with status=overdue." +
       " Surface stale and overdue commitments as factual open items, including stakeholder and deadline where available." +
       " Do not invent owners, dates, or next steps.",
@@ -499,6 +607,15 @@ export function buildDailySummaryPrompt(): string {
 export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
   return [
     {
+      slug: "health-refresh",
+      description: "Refresh relationship health scores and snapshot history for all active contacts.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 0,
+      enabled: true,
+    },
+    {
       slug: "memory-promotion",
       description: "Run recall-frequency promotion and refresh the Tier 1 core context cache.",
       prompt: buildMemoryPromotionPrompt(),
@@ -517,12 +634,21 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       enabled: true,
     },
     {
+      slug: "people-notes-sync",
+      description: "Sync refreshed relationship health fields into Obsidian people notes.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 15,
+      enabled: true,
+    },
+    {
       slug: "morning-brief",
       description: "Prepare a morning chief-of-staff briefing across mail, meetings, tasks, and notes.",
       prompt: buildMorningBriefPrompt(),
       scheduleKind: "daily",
-      hour: 8,
-      minute: 0,
+      hour: 7,
+      minute: 30,
       enabled: true,
     },
     {
@@ -781,7 +907,9 @@ function scheduleWorkflow(workflow: ScheduledWorkflowRecord): void {
     try {
       const prompt = workflow.slug === "inbox-delta"
         ? buildInboxDeltaPrompt({ graphFallback: !isWorkIqHealthy() })
-        : workflow.prompt;
+        : workflow.slug === "morning-brief"
+          ? buildMorningBriefPrompt()
+          : workflow.prompt;
       await Promise.resolve().then(() => trigger({ slug: workflow.slug, prompt, runId }));
     } catch (err) {
       if (runId) {

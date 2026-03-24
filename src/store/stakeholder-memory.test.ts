@@ -81,6 +81,13 @@ describe("Decision CRUD", () => {
     assert.equal(decisions[0].decision, "Extend Contoso contract by 6 months");
     assert.equal(decisions[0].rationale, "Strong pipeline, good relationship");
     assert.equal(decisions[0].status, "active");
+    const interactions = storeDb.getDb().prepare(`
+      SELECT interaction_type
+      FROM contact_interactions
+      WHERE contact_id = ?
+      ORDER BY occurred_at DESC
+    `).all(contactId) as Array<{ interaction_type: string }>;
+    assert.equal(interactions[0]?.interaction_type, "decision_recorded");
   });
 
   test("getDecisions filters by account_id", () => {
@@ -171,10 +178,19 @@ describe("Commitment CRUD and status transitions", () => {
     assert.equal(commitments[0].commitment, "Send proposal by Friday");
     assert.equal(commitments[0].status, "open");
     assert.equal(commitments[0].deadline, "2099-12-31T17:00:00.000Z");
+    const interactions = storeDb.getDb().prepare(`
+      SELECT interaction_type
+      FROM contact_interactions
+      WHERE contact_id = ?
+      ORDER BY occurred_at DESC
+    `).all(contactId) as Array<{ interaction_type: string }>;
+    assert.equal(interactions[0]?.interaction_type, "commitment_made");
   });
 
   test("fulfillCommitment transitions open → fulfilled with evidence", () => {
+    const contactId = seedContact("Delivery Owner");
     const id = stakeholderMemory.recordCommitment({
+      contact_id: contactId,
       commitment: "Deliver quarterly report",
     });
 
@@ -186,6 +202,13 @@ describe("Commitment CRUD and status transitions", () => {
     const commitments = stakeholderMemory.getCommitments({ status: "fulfilled" });
     assert.equal(commitments.length, 1);
     assert.equal(commitments[0].evidence, "Report sent via email on 2026-01-15");
+    const interactions = storeDb.getDb().prepare(`
+      SELECT interaction_type
+      FROM contact_interactions
+      WHERE contact_id = ?
+      ORDER BY occurred_at DESC
+    `).all(contactId) as Array<{ interaction_type: string }>;
+    assert.equal(interactions[0]?.interaction_type, "commitment_fulfilled");
   });
 
   test("fulfillCommitment transitions overdue → fulfilled", () => {
@@ -372,6 +395,20 @@ describe("Stakeholder briefing assembly", () => {
     assert.ok(briefing.riskFlags.some(f => f.includes("overdue")));
   });
 
+  test("generateStakeholderBriefing includes contact health score from contacts table", () => {
+    const contactId = seedContact("Healthy Person");
+    storeDb.getDb().prepare(`
+      UPDATE contacts
+      SET health_score = 72
+      WHERE id = ?
+    `).run(contactId);
+
+    const briefing = stakeholderMemory.generateStakeholderBriefing({ contact_id: contactId });
+
+    assert.equal(briefing?.healthScore, 72);
+    assert.match(stakeholderMemory.formatStakeholderBriefing(briefing!), /Health: 72\/100/);
+  });
+
   test("generateStakeholderBriefing assembles account briefing with all contacts' data", () => {
     const acctId = seedAccount("Fabrikam");
     seedContact("Alice A", acctId);
@@ -444,5 +481,41 @@ describe("Stakeholder briefing assembly", () => {
     const briefing = stakeholderMemory.generateStakeholderBriefing({ contact_id: contactId });
     assert.ok(briefing);
     assert.ok(briefing.riskFlags.some(f => f.includes("due within 48h")));
+  });
+
+  test("getRiskFlags includes stale relationship alerts", () => {
+    seedContact("Stale Person");
+    storeDb.getDb().prepare(`
+      UPDATE contacts
+      SET last_interaction = '2020-01-01T00:00:00.000Z'
+      WHERE email = 'stale.person@contoso.com'
+    `).run();
+
+    const flags = stakeholderMemory.getRiskFlags();
+
+    assert.ok(flags.some((flag) => flag.includes("🫂 Stale: Stale Person")));
+  });
+
+  test("upsertContact logs a mention when last interaction changes", () => {
+    const contactId = seedContact("Mention Person");
+    workContext.upsertContact({
+      name: "Mention Person",
+      email: "mention.person@contoso.com",
+      account_id: null,
+      role: "customer",
+      relationship: "champion",
+      priority: "high",
+      last_interaction: "2026-01-01T00:00:00.000Z",
+      notes: null,
+      metadata_json: null,
+    });
+
+    const interactions = storeDb.getDb().prepare(`
+      SELECT interaction_type
+      FROM contact_interactions
+      WHERE contact_id = ?
+      ORDER BY occurred_at DESC
+    `).all(contactId) as Array<{ interaction_type: string }>;
+    assert.equal(interactions[0]?.interaction_type, "mention");
   });
 });

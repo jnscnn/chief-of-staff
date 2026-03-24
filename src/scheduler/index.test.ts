@@ -120,6 +120,7 @@ test("morning brief prompt prioritizes Graph cache and fixed section order", () 
   assert.match(prompt, /Start with Graph cache for speed/i);
   assert.match(prompt, /call `get_calendar_events` with days_ahead=1/i);
   assert.match(prompt, /call `get_recent_mail`/i);
+  assert.match(prompt, /People Radar/i);
   assert.match(
     prompt,
     /exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Priority alignment`, `Risk flags`, and `Health`/i,
@@ -229,7 +230,9 @@ test("morning brief prompt calls out stale pending proposals", () => {
 
 test("default workflow seeds match the core cadence plus optional follow-through lanes", () => {
   const workflows = buildDefaultWorkflows();
+  const healthRefresh = workflows.find((workflow) => workflow.slug === "health-refresh");
   const memoryPromotion = workflows.find((workflow) => workflow.slug === "memory-promotion");
+  const peopleNotesSync = workflows.find((workflow) => workflow.slug === "people-notes-sync");
   const inboxDelta = workflows.find((workflow) => workflow.slug === "inbox-delta");
   const taskSync = workflows.find((workflow) => workflow.slug === "task-sync");
   const dailySummary = workflows.find((workflow) => workflow.slug === "daily-summary");
@@ -238,11 +241,39 @@ test("default workflow seeds match the core cadence plus optional follow-through
   const weeklyReview = workflows.find((workflow) => workflow.slug === "weekly-review-draft");
 
   assert.deepEqual(
+    healthRefresh && {
+      scheduleKind: healthRefresh.scheduleKind,
+      hour: healthRefresh.hour,
+      minute: healthRefresh.minute,
+      enabled: healthRefresh.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 0,
+      enabled: true,
+    },
+  );
+  assert.deepEqual(
     memoryPromotion && {
       scheduleKind: memoryPromotion.scheduleKind,
       hour: memoryPromotion.hour,
       minute: memoryPromotion.minute,
       enabled: memoryPromotion.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 15,
+      enabled: true,
+    },
+  );
+  assert.deepEqual(
+    peopleNotesSync && {
+      scheduleKind: peopleNotesSync.scheduleKind,
+      hour: peopleNotesSync.hour,
+      minute: peopleNotesSync.minute,
+      enabled: peopleNotesSync.enabled,
     },
     {
       scheduleKind: "daily",
@@ -313,6 +344,21 @@ test("default workflow seeds match the core cadence plus optional follow-through
   assert.equal(meetingPrep?.intervalMinutes, 120);
   assert.equal(meetingPrep?.activeStartHour, 8);
   assert.equal(meetingPrep?.activeEndHour, 18);
+  const morningBrief = workflows.find((workflow) => workflow.slug === "morning-brief");
+  assert.deepEqual(
+    morningBrief && {
+      scheduleKind: morningBrief.scheduleKind,
+      hour: morningBrief.hour,
+      minute: morningBrief.minute,
+      enabled: morningBrief.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 30,
+      enabled: true,
+    },
+  );
   assert.deepEqual(
     weeklyReview && {
       scheduleKind: weeklyReview.scheduleKind,

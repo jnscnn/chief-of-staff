@@ -878,6 +878,26 @@ export function getDb(): Database.Database {
         updated_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     `);
+    try {
+      db.exec(`ALTER TABLE contacts ADD COLUMN health_score REAL CHECK(health_score BETWEEN 0 AND 100)`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE contacts ADD COLUMN health_updated_at DATETIME`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE contacts ADD COLUMN cadence_days INTEGER`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
+    try {
+      db.exec(`ALTER TABLE contacts ADD COLUMN staleness_threshold_days INTEGER`);
+    } catch {
+      // Column already exists on upgraded databases.
+    }
     db.exec(`
       CREATE TABLE IF NOT EXISTS workstreams (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -975,6 +995,33 @@ export function getDb(): Database.Database {
       )
     `);
     db.exec(`
+      CREATE TABLE IF NOT EXISTS contact_interactions (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        contact_id       INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+        interaction_type TEXT NOT NULL CHECK(interaction_type IN (
+          'meeting_1on1', 'meeting_group', 'email_sent', 'email_received',
+          'commitment_made', 'commitment_fulfilled', 'decision_recorded',
+          'mention', 'meeting_prep'
+        )),
+        source           TEXT NOT NULL CHECK(source IN ('graph_calendar', 'graph_mail', 'manual', 'workflow', 'recall')),
+        direction        TEXT CHECK(direction IN ('inbound', 'outbound', 'bilateral')),
+        depth_weight     REAL NOT NULL DEFAULT 1.0,
+        metadata_json    TEXT,
+        occurred_at      DATETIME NOT NULL,
+        recorded_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS relationship_health_history (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        contact_id    INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+        health_score  REAL NOT NULL CHECK(health_score BETWEEN 0 AND 100),
+        signals_json  TEXT NOT NULL,
+        snapshot_date DATE NOT NULL,
+        UNIQUE(contact_id, snapshot_date)
+      )
+    `);
+    db.exec(`
       CREATE INDEX IF NOT EXISTS idx_stakeholder_decisions_contact
       ON stakeholder_decisions (contact_id, created_at DESC)
     `);
@@ -997,6 +1044,26 @@ export function getDb(): Database.Database {
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_commitments_proposal
       ON commitments (created_from_proposal_id)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_contact_interactions_contact_date
+      ON contact_interactions(contact_id, occurred_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_contact_interactions_type
+      ON contact_interactions(interaction_type, occurred_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_contact_interactions_occurred
+      ON contact_interactions(occurred_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_health_history_contact_date
+      ON relationship_health_history(contact_id, snapshot_date DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_health_history_date
+      ON relationship_health_history(snapshot_date DESC)
     `);
   }
   return db;

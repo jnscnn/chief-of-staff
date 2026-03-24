@@ -100,12 +100,14 @@ import {
 import {
   recordDecision,
   getDecisions,
+  getRiskFlags as getRelationshipRiskFlags,
   recordCommitment,
   getCommitments,
   fulfillCommitment,
   generateStakeholderBriefing,
   formatStakeholderBriefing,
 } from "../store/stakeholder-memory.js";
+import { computeAllHealthScores, computeHealthScore } from "../relationships/health-scorer.js";
 import { getRecentReflections, storeReflection } from "../store/session-reflections.js";
 import { getCachedCoreContext, refreshCoreContext, runPromotionCycle, searchAllMemoryTiers } from "../memory/index.js";
 import { buildMeetingPacket, formatMeetingPacket } from "../proactive/meeting-packet.js";
@@ -680,6 +682,7 @@ const CORE_ORCHESTRATOR_TOOL_NAMES = new Set([
   "record_decision",
   "record_commitment",
   "get_stakeholder_briefing",
+  "get_relationship_health",
   "get_meeting_packet",
   "get_commitments",
   "fulfill_commitment",
@@ -3130,12 +3133,14 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         const events = getCachedCalendarEvents();
         const messages = getCachedMailMessages();
         const flags = runAllRiskDetectors(events, messages);
-        if (flags.length === 0) return "No risk flags detected.";
+        const relationshipFlags = getRelationshipRiskFlags();
         const lines = flags.map((f) => {
           const icon = f.severity === "high" ? "🔴" : f.severity === "medium" ? "🟡" : "⚪";
           return `${icon} [${f.type}] ${f.summary}`;
         });
-        return `${flags.length} risk flag(s):\n${lines.join("\n")}`;
+        const combinedLines = [...lines, ...relationshipFlags];
+        if (combinedLines.length === 0) return "No risk flags detected.";
+        return `${combinedLines.length} risk flag(s):\n${combinedLines.join("\n")}`;
       },
     }),
 
@@ -3301,6 +3306,46 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         });
         if (!briefing) return "Stakeholder not found.";
         return formatStakeholderBriefing(briefing);
+      },
+    }),
+
+    defineTool("get_relationship_health", {
+      description:
+        "Get relationship health scores, signals breakdown, and staleness status for contacts. " +
+        "Returns scored contacts sorted by health (worst first). Use to identify at-risk relationships or check health of specific contacts.",
+      parameters: z.object({
+        contact_id: z.number().int().optional().describe("Specific contact ID. Omit for all scored contacts."),
+        account_id: z.number().int().optional().describe("Filter by account."),
+        stale_only: z.boolean().optional().describe("Only return contacts past their staleness threshold."),
+        limit: z.number().int().optional().default(20).describe("Max results (default: 20)."),
+      }),
+      handler: async (args) => {
+        if (args.contact_id != null) {
+          const score = computeHealthScore(args.contact_id);
+          if (args.account_id != null) {
+            const contact = getContacts({ account_id: args.account_id, limit: 1000 }).find((entry) => entry.id === args.contact_id);
+            if (!contact) {
+              return "Contact not found for the requested account.";
+            }
+          }
+          if (args.stale_only && !score.isStale) {
+            return "Contact is not currently stale.";
+          }
+          return score;
+        }
+
+        const accountContactIds = args.account_id != null
+          ? new Set(getContacts({ account_id: args.account_id, limit: 1000 }).map((contact) => contact.id))
+          : null;
+        const limit = Math.min(Math.max(args.limit ?? 20, 1), 100);
+        let scores = computeAllHealthScores();
+        if (accountContactIds) {
+          scores = scores.filter((score) => accountContactIds.has(score.contactId));
+        }
+        if (args.stale_only) {
+          scores = scores.filter((score) => score.isStale);
+        }
+        return scores.slice(0, limit);
       },
     }),
 

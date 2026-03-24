@@ -36,6 +36,15 @@ import {
 } from "./proactive/meeting-prep.js";
 import { detectEndedMeetings, markMeetingsProcessed, buildPostMeetingPrompt, ensurePostMeetingTable } from "./proactive/post-meeting.js";
 import {
+  detectStaleContacts,
+  formatStalenessAlert,
+  formatCommitmentNudge,
+  runHealthRefreshCycle,
+  scanCommitmentDeadlines,
+  syncHealthToVault,
+} from "./relationships/index.js";
+import { recordPushEvent } from "./store/work-context.js";
+import {
   getScheduledWorkflowRetryDelayMs,
   SCHEDULED_WORKFLOW_DEGRADED_FAILURE_THRESHOLD,
   SCHEDULED_WORKFLOW_FAILURE_WINDOW_MS,
@@ -205,6 +214,22 @@ async function runScheduledWorkflowWithHealing(workflow: {
             resultSummary: `Graph refresh completed with ${changes.length} change(s).`,
           });
         }
+      } else if (workflow.slug === "health-refresh") {
+        const scored = runHealthRefreshCycle();
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: `Relationship health refresh completed for ${scored} contact(s).`,
+          });
+        }
+      } else if (workflow.slug === "people-notes-sync") {
+        const updated = await syncHealthToVault();
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: `People note health sync updated ${updated} note(s).`,
+          });
+        }
       } else if (workflow.slug === "vault-health-check") {
         const { toolRunVaultHealthCheck } = await import("./obsidian/index.js");
         await toolRunVaultHealthCheck();
@@ -332,6 +357,30 @@ async function runDaemonMaintenance(reason: string): Promise<void> {
   await recoverStuckProposals(reason);
   await expireStalePendingProposals();
   await reapZombieWorkers();
+  if (config.telegramEnabled) {
+    for (const nudge of scanCommitmentDeadlines()) {
+      const { text, replyMarkup } = formatCommitmentNudge(nudge);
+      await sendProactiveMessage(text, replyMarkup).catch(() => {});
+      recordPushEvent({
+        rule_slug: "commitment_nudge",
+        entity_id: `commitment:${nudge.commitmentId}`,
+        pushed_at: new Date().toISOString(),
+        channel: "telegram_commitment_alert",
+        suppressed: 0,
+      });
+    }
+    for (const alert of detectStaleContacts()) {
+      const { text, replyMarkup } = formatStalenessAlert(alert);
+      await sendProactiveMessage(text, replyMarkup).catch(() => {});
+      recordPushEvent({
+        rule_slug: "staleness_alert",
+        entity_id: `contact:${alert.contactId}`,
+        pushed_at: new Date().toISOString(),
+        channel: "telegram_stale_alert",
+        suppressed: 0,
+      });
+    }
+  }
   const orchestratorHealth = await selfCheckOrchestratorSession();
   if (orchestratorHealth.restarted) {
     console.warn(`[max] ${orchestratorHealth.message}`);

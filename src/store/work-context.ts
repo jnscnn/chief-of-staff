@@ -1,5 +1,6 @@
 import { getDb } from "./db.js";
 import { recordRecall } from "../memory/recall-tracker.js";
+import { logInteraction } from "../relationships/health-scorer.js";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,10 @@ export interface ContactRecord {
   last_interaction: string | null;
   notes: string | null;
   metadata_json: string | null;
+  health_score?: number | null;
+  health_updated_at?: string | null;
+  cadence_days?: number | null;
+  staleness_threshold_days?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -129,6 +134,12 @@ export function upsertContact(
 ): number {
   const db = getDb();
   if (data.email) {
+    const existing = db.prepare(`
+      SELECT id, last_interaction
+      FROM contacts
+      WHERE email = ?
+      LIMIT 1
+    `).get(data.email) as { id: number; last_interaction: string | null } | undefined;
     const result = db.prepare(`
       INSERT INTO contacts (name, email, account_id, role, relationship, priority, last_interaction, notes, metadata_json)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -149,11 +160,25 @@ export function upsertContact(
       data.role ?? null,
       data.relationship ?? null,
       data.priority,
-      data.last_interaction ?? null,
-      data.notes ?? null,
-      data.metadata_json ?? null,
-    );
-    return result.lastInsertRowid as number;
+        data.last_interaction ?? null,
+        data.notes ?? null,
+        data.metadata_json ?? null,
+      );
+    const contactId = existing?.id ?? (result.lastInsertRowid as number);
+    if (existing && existing.last_interaction !== (data.last_interaction ?? null)) {
+      try {
+        logInteraction({
+          contactId,
+          type: "mention",
+          source: "manual",
+          direction: "bilateral",
+          occurredAt: new Date(),
+        });
+      } catch {
+        // Interaction logging must never block the primary contact update.
+      }
+    }
+    return contactId;
   }
 
   const result = db.prepare(`
@@ -202,7 +227,9 @@ export function getContacts(opts?: {
   params.push(limit);
 
   const rows = db.prepare(`
-    SELECT id, name, email, account_id, role, relationship, priority, last_interaction, notes, metadata_json, created_at, updated_at
+    SELECT id, name, email, account_id, role, relationship, priority, last_interaction, notes,
+           metadata_json, health_score, health_updated_at, cadence_days, staleness_threshold_days,
+           created_at, updated_at
     FROM contacts
     ${where}
     ORDER BY priority, name

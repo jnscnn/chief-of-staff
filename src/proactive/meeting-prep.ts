@@ -2,6 +2,7 @@ import { getDb } from "../store/db.js";
 import type { CalendarEvent } from "../graph/calendar.js";
 import { getContacts } from "../store/work-context.js";
 import { getCommitments } from "../store/stakeholder-memory.js";
+import { computeHealthScore } from "../relationships/index.js";
 import { buildMeetingPacket, formatMeetingPacket, type MeetingPacket } from "./meeting-packet.js";
 import { getExternalAttendees, hasExternalAttendees, isInternalOnlyMeeting, isUserCreatedMeeting } from "./meeting-eligibility.js";
 
@@ -40,6 +41,19 @@ interface AttendeePrepContext {
   email: string;
   lastInteraction: string | null;
   openItems: number;
+  healthScore: number | null;
+  trend: "rising" | "stable" | "declining" | null;
+}
+
+function formatTrendEmoji(trend: AttendeePrepContext["trend"]): string {
+  switch (trend) {
+    case "rising":
+      return "↗";
+    case "declining":
+      return "↘";
+    default:
+      return "→";
+  }
 }
 
 export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNudge[] {
@@ -84,7 +98,7 @@ export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNu
 }
 
 function buildAttendeePrepContext(attendees: Array<{ name: string; email: string }>): AttendeePrepContext[] {
-  return attendees.flatMap((attendee) => {
+  return attendees.flatMap<AttendeePrepContext>((attendee) => {
     const email = attendee.email.trim();
     if (!email) {
       return [];
@@ -97,17 +111,22 @@ function buildAttendeePrepContext(attendees: Array<{ name: string; email: string
         email,
         lastInteraction: null,
         openItems: 0,
+        healthScore: null,
+        trend: null,
       }];
     }
 
     const openItems = getCommitments({ contact_id: contact.id, status: "open" }).length
       + getCommitments({ contact_id: contact.id, status: "overdue" }).length;
+    const computedHealth = computeHealthScore(contact.id);
 
     return [{
       name: contact.name || attendee.name || email,
       email,
       lastInteraction: contact.last_interaction,
       openItems,
+      healthScore: contact.health_score ?? computedHealth.score,
+      trend: computedHealth.trend,
     }];
   });
 }
@@ -120,7 +139,10 @@ function formatAttendeePrepContext(context: AttendeePrepContext[]): string {
   const lines = ["", "🧠 Context"];
   for (const attendee of context.slice(0, 4)) {
     const lastInteraction = attendee.lastInteraction ? `last touch ${attendee.lastInteraction}` : "no recorded last touch";
-    lines.push(`• ${attendee.name} — ${lastInteraction}; open items ${attendee.openItems}`);
+    const health = attendee.healthScore != null
+      ? `; Health: ${Math.round(attendee.healthScore)}/100 ${formatTrendEmoji(attendee.trend)}`
+      : "";
+    lines.push(`• ${attendee.name} — ${lastInteraction}; open items ${attendee.openItems}${health}`);
   }
   return lines.join("\n");
 }

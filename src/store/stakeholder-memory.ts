@@ -1,6 +1,8 @@
 import { getDb } from "./db.js";
 import { getContacts, getWorkstreams } from "./work-context.js";
 import { recordRecall } from "../memory/recall-tracker.js";
+import { logInteraction } from "../relationships/health-scorer.js";
+import { detectStaleContacts } from "../relationships/staleness-detector.js";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -65,6 +67,19 @@ export function recordDecision(data: {
     data.outcome ?? null,
     data.proposal_id ?? null,
   );
+  if (data.contact_id != null) {
+    try {
+      logInteraction({
+        contactId: data.contact_id,
+        type: "decision_recorded",
+        source: "workflow",
+        direction: "bilateral",
+        occurredAt: new Date(),
+      });
+    } catch {
+      // Interaction logging must never block the primary workflow write.
+    }
+  }
   return result.lastInsertRowid as number;
 }
 
@@ -155,6 +170,19 @@ export function recordCommitment(data: {
     data.deadline ?? null,
     data.created_from_proposal_id ?? null,
   );
+  if (data.contact_id != null) {
+    try {
+      logInteraction({
+        contactId: data.contact_id,
+        type: "commitment_made",
+        source: "workflow",
+        direction: "outbound",
+        occurredAt: new Date(),
+      });
+    } catch {
+      // Interaction logging must never block the primary workflow write.
+    }
+  }
   return result.lastInsertRowid as number;
 }
 
@@ -216,6 +244,12 @@ export function fulfillCommitment(id: number, data?: {
   fulfilled_by_proposal_id?: number;
 }): boolean {
   const db = getDb();
+  const commitment = db.prepare(`
+    SELECT contact_id
+    FROM commitments
+    WHERE id = ?
+    LIMIT 1
+  `).get(id) as { contact_id: number | null } | undefined;
   const result = db.prepare(`
     UPDATE commitments
     SET status = 'fulfilled',
@@ -228,6 +262,19 @@ export function fulfillCommitment(id: number, data?: {
     data?.fulfilled_by_proposal_id ?? null,
     id,
   );
+  if (result.changes > 0 && commitment?.contact_id != null) {
+    try {
+      logInteraction({
+        contactId: commitment.contact_id,
+        type: "commitment_fulfilled",
+        source: "workflow",
+        direction: "bilateral",
+        occurredAt: new Date(),
+      });
+    } catch {
+      // Interaction logging must never block the primary workflow write.
+    }
+  }
   return result.changes > 0;
 }
 
@@ -297,6 +344,7 @@ export interface StakeholderBriefing {
     id: number;
     name: string;
   };
+  healthScore: number | null;
   decisions: StakeholderDecisionRecord[];
   commitments: {
     open: CommitmentRecord[];
@@ -340,8 +388,13 @@ export function generateStakeholderBriefing(opts: {
 
   if (opts.contact_id != null) {
     const contact = db.prepare(
-      `SELECT id, name, account_id FROM contacts WHERE id = ?`,
-    ).get(opts.contact_id) as { id: number; name: string; account_id: number | null } | undefined;
+      `SELECT id, name, account_id, health_score FROM contacts WHERE id = ?`,
+    ).get(opts.contact_id) as {
+      id: number;
+      name: string;
+      account_id: number | null;
+      health_score: number | null;
+    } | undefined;
     if (!contact) return null;
     stakeholder = { type: "contact", id: contact.id, name: contact.name };
     contactIds = [contact.id];
@@ -358,6 +411,14 @@ export function generateStakeholderBriefing(opts: {
   }
 
   if (!stakeholder) return null;
+  const healthScore = opts.contact_id != null
+    ? db.prepare(`
+      SELECT health_score
+      FROM contacts
+      WHERE id = ?
+      LIMIT 1
+    `).get(opts.contact_id) as { health_score: number | null } | undefined
+    : undefined;
 
   // For contact briefings, query decisions/commitments by contact_id only.
   // For account briefings, query by account_id only.
@@ -428,9 +489,24 @@ export function generateStakeholderBriefing(opts: {
       riskFlags.push(`⏰ ${soon.length} commitment(s) due within 48h`);
     }
   }
+  for (const alert of detectStaleContacts()) {
+    if (opts.contact_id != null && alert.contactId !== opts.contact_id) {
+      continue;
+    }
+    if (opts.account_id != null) {
+      const belongsToAccount = contactIds.includes(alert.contactId);
+      if (!belongsToAccount) {
+        continue;
+      }
+    }
+    riskFlags.push(
+      `🫂 Stale: ${alert.contactName} — ${alert.daysSinceLastInteraction}d since last contact (threshold: ${alert.stalenessThreshold}d)`,
+    );
+  }
 
   return {
     stakeholder,
+    healthScore: healthScore?.health_score ?? null,
     decisions,
     commitments: {
       open: openCommitments,
@@ -443,6 +519,12 @@ export function generateStakeholderBriefing(opts: {
   };
 }
 
+export function getRiskFlags(): string[] {
+  return detectStaleContacts().map((alert) =>
+    `🫂 Stale: ${alert.contactName} — ${alert.daysSinceLastInteraction}d since last contact (threshold: ${alert.stalenessThreshold}d)`
+  );
+}
+
 /**
  * Format a stakeholder briefing into a readable text summary.
  */
@@ -451,6 +533,9 @@ export function formatStakeholderBriefing(briefing: StakeholderBriefing): string
 
   lines.push(`📋 Stakeholder Briefing: ${briefing.stakeholder.name}`);
   lines.push(`   (${briefing.stakeholder.type} #${briefing.stakeholder.id})`);
+  if (briefing.healthScore != null) {
+    lines.push(`   Health: ${briefing.healthScore}/100`);
+  }
   lines.push("");
 
   // Risk flags

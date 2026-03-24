@@ -10,6 +10,12 @@
 
 <!-- Append learnings below -->
 
+### M2 Batch 4 — Weekly review delta, meeting prep health polish, live cutover (2026-03-24)
+
+- `buildWeeklyReviewDraftPrompt()` now injects a precomputed `## 🫂 Relationship Movement This Week` block only when there are strengthened, weakened, or newly created contacts; strengthened/weakened entries carry lightweight context from recent interaction and commitment signals.
+- `getWeeklyRelationshipDelta()` now treats `newContacts` as current-workweek additions, not a rolling 7-day window, so Friday review movement matches the weekly cadence instead of drifting by time of day.
+- Meeting prep now enriches attendee context with `Health: {score}/100 {trend_emoji}`, and meeting packets defensively preserve attendee `healthScore` even when the contact row has not yet been hydrated by a fresh scheduler run.
+
 ### M2 Batch 3 — Integration hooks, relationship tool, scheduler wiring (2026-03-23)
 
 - `recordDecision()`, `recordCommitment()`, `fulfillCommitment()`, and `upsertContact()` now emit best-effort `logInteraction()` hooks; the `upsertContact()` mention hook only fires on existing-email updates when `last_interaction` actually changes.

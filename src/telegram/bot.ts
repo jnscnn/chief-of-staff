@@ -64,6 +64,10 @@ import {
   buildFastTaskList,
   parseFastTaskListFilter,
 } from "./fast-path.js";
+import {
+  handleCommitmentAction,
+  handleStalenessAction,
+} from "../relationships/index.js";
 import { queueApprovedProposalExecution as scheduleApprovedProposalExecution } from "../automation/execution.js";
 import {
   formatHumanizedTelegramMessage,
@@ -78,6 +82,32 @@ const TELEGRAM_REPLY_STYLE_GUIDANCE =
   "Lead with the answer. Use short sections, short bullets, and blank lines so the reply is easy to scan on mobile. Keep metadata light.";
 const TELEGRAM_COMPACT_STYLE_HINT =
   "Respond in Telegram card format: ## TL;DR (3 bullets max), then ## Details. Keep TL;DR under 500 chars.";
+
+type RelationshipCallbackAction =
+  | { type: "stale"; action: "action" | "defer" | "dismiss"; contactId: number }
+  | { type: "commit"; action: "action" | "fulfill" | "snooze"; commitmentId: number };
+
+function parseRelationshipCallbackData(data: string): RelationshipCallbackAction | null {
+  const parts = data.split(":");
+  if (parts[0] !== "rel" || parts.length !== 4) {
+    return null;
+  }
+
+  const id = Number.parseInt(parts[3] ?? "", 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    return null;
+  }
+
+  if (parts[1] === "stale" && (parts[2] === "action" || parts[2] === "defer" || parts[2] === "dismiss")) {
+    return { type: "stale", action: parts[2], contactId: id };
+  }
+
+  if (parts[1] === "commit" && (parts[2] === "action" || parts[2] === "fulfill" || parts[2] === "snooze")) {
+    return { type: "commit", action: parts[2], commitmentId: id };
+  }
+
+  return null;
+}
 
 async function replyWithFormattedMessage(
   ctx: Context,
@@ -1194,6 +1224,46 @@ export function createBot(): Bot {
       }
     }
 
+    const relationshipAction = parseRelationshipCallbackData(data);
+    if (relationshipAction) {
+      try {
+        const replyParams = ctx.callbackQuery?.message?.message_id != null
+          ? { message_id: ctx.callbackQuery.message.message_id }
+          : undefined;
+
+        if (relationshipAction.type === "stale") {
+          handleStalenessAction(relationshipAction.action, relationshipAction.contactId);
+          const confirmation = relationshipAction.action === "action"
+            ? `Queued a reach-out nudge for contact #${relationshipAction.contactId}.`
+            : relationshipAction.action === "defer"
+              ? `Deferred that relationship alert for 3 days.`
+              : `Dismissed that relationship alert for now.`;
+          await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(confirmation) }).catch(() => {});
+          await replyWithHumanizedText(ctx, confirmation, replyParams);
+          return;
+        }
+
+        handleCommitmentAction(relationshipAction.action, relationshipAction.commitmentId);
+        const confirmation = relationshipAction.action === "action"
+          ? `Queued a follow-up draft for commitment #${relationshipAction.commitmentId}.`
+          : relationshipAction.action === "fulfill"
+            ? `Marked commitment #${relationshipAction.commitmentId} done.`
+            : `Snoozed commitment #${relationshipAction.commitmentId} by 24 hours.`;
+        await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(confirmation) }).catch(() => {});
+        await replyWithHumanizedText(ctx, confirmation, replyParams);
+        return;
+      } catch (error) {
+        console.error("[max] Telegram relationship interaction failed:", error);
+        await sendFriendlyError(
+          ctx,
+          "Something went wrong updating that relationship item.",
+          "I'm leaving the current card alone while I retry.",
+          "Please tap again in a bit if you still need it.",
+        );
+        return;
+      }
+    }
+
     // Route proposal callbacks
     const action = parseProposalCallbackData(data);
     if (!action) {
@@ -1276,20 +1346,20 @@ export async function stopBot(): Promise<void> {
 }
 
 /** Send an unsolicited message to the authorized user (for background task completions). */
-export async function sendProactiveMessage(text: string): Promise<void> {
+export async function sendProactiveMessage(text: string, replyMarkup?: InlineKeyboard): Promise<void> {
   if (!bot || config.authorizedUserId === undefined) return;
   const chunks = formatHumanizedTelegramMessage(text, undefined, { variant: "notification" });
-  const replyMarkup = mergeQuickActionKeyboards(text);
+  const effectiveReplyMarkup = replyMarkup ?? mergeQuickActionKeyboards(text);
   for (let i = 0; i < chunks.length; i++) {
     try {
       await bot.api.sendMessage(config.authorizedUserId, chunks[i].formatted, {
         parse_mode: "HTML",
-        ...(i === 0 && replyMarkup ? { reply_markup: replyMarkup } : {}),
+        ...(i === 0 && effectiveReplyMarkup ? { reply_markup: effectiveReplyMarkup } : {}),
       });
     } catch {
       try {
         await bot.api.sendMessage(config.authorizedUserId, chunks[i].fallback, {
-          ...(i === 0 && replyMarkup ? { reply_markup: replyMarkup } : {}),
+          ...(i === 0 && effectiveReplyMarkup ? { reply_markup: effectiveReplyMarkup } : {}),
         });
       } catch {
         // Bot may not be connected yet
