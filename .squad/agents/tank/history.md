@@ -11,6 +11,53 @@
 
 <!-- Append learnings below -->
 
+### E1 M365 Copilot headless feasibility spike (2026-07-30)
+- M365 Copilot is fully accessible via headless Edge using the OneAuth WebView2 profile. The working URL is `https://www.microsoft365.com/chat` which redirects to `m365.cloud.microsoft/chat?fromCode=CsrToSSR`. Direct navigation to `m365.cloud.microsoft/chat` triggers an OAuth flow the headless profile can't complete. `copilot.microsoft.com` is geo-restricted.
+- The chat input is a `<span id="m365-chat-editor-target-element" contenteditable="true">`. React contenteditable requires `document.execCommand("insertText", false, text)` — direct `textContent` assignment is overwritten by React reconciliation. Regular `dispatchEvent(new Event("input"))` also doesn't work.
+- The Send button (`button[aria-label="Send"]`) only appears after text is entered in the input. Must poll for it after typing.
+- Responses render in `<div role="article">` elements. User messages start with "You said:", Copilot responses start with "Copilot said:". Streaming completion can be detected by polling text length for stabilization (2+ consecutive stable reads at 2s intervals).
+- M365 Copilot in Work mode has access to Calendar, Email, Teams Chats, Teams Channels, Files (OneDrive/SharePoint), People, and Sites — exactly the data Max can't access via Graph API due to Conditional Access policies.
+- End-to-end test confirmed: typed "What meetings do I have today?", got back 13 real calendar meetings with times, titles, and organizer names. ~6 second latency from send to stable response.
+- Full spike report at `docs/e1-copilot-headless-spike.md`. Recommendation: proceed to E2 (build `copilot-bridge.ts` module).
+
+### C5 Proactive aging commitment reminders (2026-07-30)
+- Added `aging-reminders` as a native scheduled workflow (no LLM call). Registered in `buildDefaultWorkflows()` with `scheduleKind: "daily"` at 15:00, since the scheduler has no day-of-week field. The Wed/Fri gate is enforced in the daemon handler via `new Date().getDay()` check (3=Wed, 5=Fri). Non-target days complete with a "Skipped" summary.
+- The workflow reads `stale_work_summary` from `max_state` (persisted by C3 overnight + C4 context-refresh), parses it as `StaleWorkSummary`, and formats a coworker-tone Telegram nudge via `sendProactiveMessage()`. If nothing is stale, it skips silently (no "all clear" spam).
+- Native workflow bypass added in both `daemon.ts` (scheduler path) and `api/server.ts` (manual trigger path), following the established decision that native workflows must be handled in both execution paths. The API path intentionally skips the day-of-week gate so manual triggers always run.
+- Pattern: when a workflow needs day-of-week scheduling but the scheduler only supports `daily`/`interval`, register as daily and gate on day-of-week inside the native handler. This avoids extending the `ScheduledWorkflowSeed` schema for a single use case.
+- The `formatAgingReminder()` helper is duplicated across daemon.ts and server.ts (as `formatAgingReminderForApi`). Both produce identical output. If more native workflows need formatting, consider extracting to a shared utility.
+
+### C3 Overnight stale work detection phase (2026-07-30)
+- Added `stale_work_detection` as the 4th phase in the overnight cycle (after `intelligence_synthesis`, before `tomorrow_prep`). This ensures stale work data is available for tomorrow prep and the overnight report.
+- Created `src/overnight/stale-work-detector.ts` — a pure query-and-persist module with zero LLM calls. Queries three data sources: (1) overdue commitments via `getCommitments()`, (2) stale Todoist managed tasks via `entity_catalog` SQL with `json_extract` filtering, (3) aging proposals via `listAutomationProposals("pending")`.
+- Persists results to `max_state` key `stale_work_summary` as a JSON object with `detectedAt`, counts, and a human-readable `summary` field. Uses `setState()` from `src/store/db.ts` which does `INSERT OR REPLACE INTO max_state`.
+- The `OvernightPhase` union type in `types.ts` must be updated in three places when adding a new phase: the type itself, `PHASE_TIME_BUDGETS_MS`, and the `createSkippedPhases()` function in the orchestrator.
+- Time budget set to 1 minute — this phase runs pure SQLite queries with no external API calls, so it should complete in seconds. All other phases have budgets of 2–8 minutes.
+- The detector reuses the same query patterns already established in `core-context.ts:buildPendingWorkSection()` but with higher limits (20 vs 5 for commitments, 20 vs 5 for tasks) and richer detail in the persisted summary.
+
+### C4 Context refresh stale Todoist tasks (2026-07-30)
+- Created `src/store/stale-work.ts` with `scanAndPersistStaleWork()` — a reusable native function that queries stale managed Todoist tasks (7+ days no activity), overdue commitments, and aging proposals (48h+), then persists the result to `max_state` key `stale_work_summary` as structured JSON.
+- The entity_catalog query pattern mirrors C1's `buildPendingWorkSection()` in `core-context.ts`: `json_extract(metadata_json, '$.managedBy') = 'max' AND json_extract(metadata_json, '$.scopeClass') = 'managed' AND updated_at < ?` with 7-day threshold.
+- Wired as a native pre-step in `context-refresh` workflow: both `daemon.ts` (scheduler path) and `server.ts` (API path) now intercept `context-refresh`, run the native stale scan, then continue with the existing LLM workflow for contact/workstream refresh. This follows the decision that native workflows must be bypassed in both execution paths.
+- The function is designed to be reusable by C3 (overnight stale_work_detection phase) — same key, same schema, so there's a single source of truth for stale work data.
+- Pattern: hybrid workflows (native pre-step + LLM) add a specific `else if` branch in the daemon/server that runs the native code first, then calls `runScheduledWorkflow` for the LLM part. The native step is best-effort in server.ts (try/catch) so a scan failure doesn't block the LLM refresh.
+
+### C2 Morning briefing "Still open from last week" (2026-07-30)
+- The morning briefing prompt is built by `buildMorningBriefPrompt()` in `src/scheduler/index.ts`. It assembles precomputed data sections (overdue commitments, people radar, compound risks, work pulse) and LLM tool-call instructions into a single prompt string.
+- Precomputed sections (queried at prompt-build time from SQLite) are injected as markdown blocks with instructions like "Use this block in section X". LLM tool-call instructions tell the model to call tools at runtime for dynamic data. Both patterns coexist in the same prompt.
+- Added `getAgingCommitmentsSection()` in `commitment-watchdog.ts` — queries commitments open/overdue for 7+ days using the existing `created_at` column, hydrates with contact/account names, and formats as a markdown list sorted oldest-first.
+- The "Still open from last week" sub-section lives inside `Open items` and combines precomputed aging commitments with a runtime `scan_actionable_tasks` call for stale Todoist tasks. This keeps commitment data fast (SQLite) while Todoist staleness uses the existing tool.
+- Pattern: when adding a new data dimension to the morning briefing, add a precomputed section helper in the appropriate module, import it in `scheduler/index.ts`, compute it alongside existing sections, and inject it with an instruction line. Then add a separate prompt instruction line for LLM-side tool calls.
+
+### Autonomy calibration A1–A6 (2026-07-30)
+- Autonomy boundaries live in three files: `src/config.ts` (scope defaults), `src/copilot/system-message.ts` (prompt language), and `src/copilot/tools.ts` (tool descriptions that guide the LLM).
+- The LLM decides whether to stage a proposal based on system message instructions and tool descriptions — the `prepare_*_write_proposal` tools only prepare payloads, they don't enforce gating. So changing the gating behavior is primarily a prompt-engineering task, not a code-logic task.
+- Config scopes propagate into the system message via template literals, so changing defaults in `config.ts` automatically updates what the LLM sees. No separate sync step needed.
+- Todoist autonomous scopes expanded: `hygiene` → `hygiene, task_creation, task_update, task_comment, task_completion_managed`. Proposal-required scopes changed from `major_changes` → `task_completion_user, task_deletion`. Task deletion is NEVER autonomous per user directive.
+- Obsidian approved collections expanded: `inbox, daily-notes` → `inbox, daily-notes, projects, areas, people, resources`. This lets meeting notes, person notes, and project updates write directly without proposals.
+- The "done" reporting pattern ("I did X") vs. the "approval" pattern ("Should I do X?") is enforced purely through system message language. Added explicit examples of each to make the distinction clear.
+- Internal email follow-up drafts (same-org, reply context) are now instructed as auto-approve, while external emails remain gated. This is a prompt-level distinction — no code logic gates internal vs. external.
+
 ### Edge session reliability hardening (2026-07-30)
 - Headless Edge processes spawned by the edge-headless-session skill script leak when runs fail or the script doesn't clean up. Added `cleanupOrphanedEdgeProcesses()` in `src/graph/edge-session.ts` that runs at the START of every `fetchGraphDataViaEdge()` call — kills msedge.exe processes with no MainWindowHandle (headless) using `execSync` + PowerShell. Best-effort with try/catch so it never blocks the actual fetch.
 - The `notifyGraphAuthFailure()` in `src/graph/index.ts` was sending Telegram alerts on the FIRST edge-session failure, but edge-session mode has a startup race where the first attempt sometimes fails and the retry succeeds. Added `graphConsecutiveFailures` counter — Telegram notification only fires after 2+ consecutive failures. Counter resets to 0 on any successful auth path (PKCE or edge-session).
@@ -136,3 +183,16 @@
 - Wired `daily-meeting-prep` as a native-bypass workflow in both `daemon.ts` and `server.ts` (following the established pattern for `graph-refresh`, `vault-health-check`, etc.). Added scheduler seed at 07:15 daily.
 - Added `daily_note_processing` as a new overnight phase in `src/overnight/orchestrator.ts` and `types.ts`, slotted after `vault_consolidation` and before `report`. 3-minute time budget.
 - Pattern: daily note section parsing uses line-based H2/H3 boundary detection — `## Meetings` to next `## ` is the section, `### ` within it starts meeting blocks. This is resilient to the user's mixed German/English content.
+
+### C1 — Pending Work section in core context (2026-07-30)
+- Added 7th section "Pending Work" to `buildCoreContextSnapshot()` in `src/memory/core-context.ts` with a 200-token budget.
+- Three data sources: (1) overdue commitments via `getCommitments()` from `src/store/stakeholder-memory.ts`, (2) stale Todoist managed tasks via raw SQL on `entity_catalog` with `json_extract` to filter `managedBy=max` and `scopeClass=managed` with `updated_at < 7 days ago`, (3) aging pending proposals via `listAutomationProposals("pending")` filtered to `createdAt < 48h ago`.
+- `getCommitments()` auto-marks open commitments with past deadlines as `status='overdue'` via an UPDATE before SELECT, so querying `status='overdue'` after that call catches them. Queried both `overdue` and `open` with past deadline to be safe, then deduplicated by `id`.
+- The `CoreContextSnapshot["sections"]` interface now includes `pendingWork: string`. The `CoreContextBlock` in `tiered-memory.ts` uses its own separate 3-field interface and is unaffected.
+- Section renders counts + top items for each category, capped at 3 overdue commitments, 2 stale tasks, 2 aging proposals. When nothing is pending, a single "all clear" line keeps the section minimal.
+
+### Demo memory stack bring-up (2026-03-24)
+- QMD 2.0.1 uses `qmd collection add` and `qmd context add qmd://<collection>/ ...` rather than the older shorthand examples. For Jonas's work vault, the required demo collections are `inbox`, `daily-notes`, `projects`, `areas`, `reference`, `people`, and `archive`.
+- `qmd embed` completed successfully after indexing the vault and the HTTP daemon came up cleanly on `localhost:8181`; `qmd status` is the fastest verification because it reports both document/vector counts and `MCP: running (PID ...)`.
+- `~/.max/.env` needed `OBSIDIAN_VAULT_PATH=G:\My Drive\2 Work\Obsidian\jc-microsoft` appended without disturbing existing keys. `~/.copilot/mcp-config.json` also needed an explicit `workiq` entry using `C:\Program Files\nodejs\npx.cmd -y @microsoft/workiq mcp`, even though a plugin-provided WorkIQ config already existed.
+- After restarting Max, the API port was not immediately ready at the first 3-second check even though the daemon process had started. A follow-up status probe succeeded once orchestrator session creation finished, with `/status` returning `{\"status\":\"ok\",\"workers\":[]}`.
