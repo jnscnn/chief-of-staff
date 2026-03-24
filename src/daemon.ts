@@ -48,6 +48,7 @@ import {
 } from "./relationships/index.js";
 import { runOvernightCycle } from "./overnight/index.js";
 import { recordPushEvent } from "./store/work-context.js";
+import { scanAndPersistStaleWork } from "./store/stale-work.js";
 import {
   getScheduledWorkflowRetryDelayMs,
   SCHEDULED_WORKFLOW_DEGRADED_FAILURE_THRESHOLD,
@@ -263,6 +264,15 @@ async function runScheduledWorkflowWithHealing(workflow: {
             resultSummary: result.summary,
           });
         }
+      } else if (workflow.slug === "context-refresh") {
+        // Native pre-step: scan stale tasks and persist to max_state
+        const staleResult = scanAndPersistStaleWork();
+        console.log(`[max] Stale work scan: ${staleResult.summary}`);
+        // Then run the LLM workflow for contact/workstream refresh
+        await runScheduledWorkflow(workflow.slug, workflow.prompt, {
+          runId,
+          finalizeFailure: false,
+        });
       } else {
         await runScheduledWorkflow(workflow.slug, workflow.prompt, {
           runId,

@@ -61,6 +61,7 @@ import {
   type CommitmentStatus,
 } from "../store/stakeholder-memory.js";
 import { getContacts, getAccounts } from "../store/work-context.js";
+import { scanAndPersistStaleWork } from "../store/stale-work.js";
 
 // Ensure token file exists (generate on first run)
 let apiToken: string | null = null;
@@ -737,6 +738,17 @@ app.post("/workflows/:slug/run", (req: Request, res: Response) => {
         });
         console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
       });
+  } else if (workflow.slug === "context-refresh") {
+    // Native pre-step: scan stale tasks and persist to max_state
+    try {
+      const staleResult = scanAndPersistStaleWork();
+      console.log(`[max] Stale work scan: ${staleResult.summary}`);
+    } catch (err) {
+      console.error("[max] Stale work scan failed (continuing with LLM refresh):", err);
+    }
+    void runScheduledWorkflow(workflow.slug, workflow.prompt, { runId }).catch((err) => {
+      console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+    });
   } else {
     void runScheduledWorkflow(workflow.slug, workflow.prompt, { runId }).catch((err) => {
       console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);

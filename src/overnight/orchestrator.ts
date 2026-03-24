@@ -7,6 +7,7 @@ import { getDb, setState } from "../store/db.js";
 import { discoverConnections } from "./connection-discoverer.js";
 import { consolidateMemory } from "./memory-consolidator.js";
 import { buildOvernightReport } from "./overnight-report.js";
+import { detectStaleWork } from "./stale-work-detector.js";
 import { prepareTomorrow } from "./tomorrow-prep.js";
 import { consolidateVault } from "./vault-consolidator.js";
 import { postprocessMeetingNotes } from "../obsidian/meeting-postprocess.js";
@@ -20,6 +21,7 @@ import {
   type OvernightCycleRunRow,
   type OvernightReport,
   type PhaseResult,
+  type StaleWorkDetectionResult,
   type TomorrowPrepResult,
   type VaultConsolidationResult,
 } from "./types.js";
@@ -30,6 +32,7 @@ const PHASE_ORDER: OvernightPhase[] = [
   "memory_consolidation",
   "connection_discovery",
   "intelligence_synthesis",
+  "stale_work_detection",
   "tomorrow_prep",
   "vault_consolidation",
   "daily_note_processing",
@@ -53,6 +56,10 @@ const PHASE_EXECUTORS: Partial<Record<OvernightPhase, PhaseExecutor>> = {
     throwIfAborted(signal);
     const risks = detectCompoundRisks({ cycleRunId: runId });
     return intelligenceSynthesisStatsToRecord(workstreams.length, pulse.score, risks.length);
+  },
+  stale_work_detection: async (_runId, signal) => {
+    const result = detectStaleWork(signal);
+    return staleWorkStatsToRecord(result);
   },
   tomorrow_prep: async (runId, signal) => {
     const result = await prepareTomorrow(runId, signal);
@@ -254,6 +261,7 @@ function createSkippedPhases(error?: string): Record<OvernightPhase, PhaseResult
       memory_consolidation: createPhaseResult("skipped", error),
       connection_discovery: createPhaseResult("skipped", error),
       intelligence_synthesis: createPhaseResult("skipped", error),
+      stale_work_detection: createPhaseResult("skipped", error),
       tomorrow_prep: createPhaseResult("skipped", error),
       vault_consolidation: createPhaseResult("skipped", error),
       daily_note_processing: createPhaseResult("skipped", error),
@@ -373,6 +381,14 @@ function vaultConsolidationStatsToRecord(result: VaultConsolidationResult): Reco
     notesUpdated: result.notesUpdated,
     orphansFound: result.orphansFound,
     interactionUpdates: result.interactionUpdates,
+  };
+}
+
+function staleWorkStatsToRecord(result: StaleWorkDetectionResult): Record<string, number> {
+  return {
+    overdueCommitments: result.overdueCommitments,
+    staleTodoistTasks: result.staleTodoistTasks,
+    agingProposals: result.agingProposals,
   };
 }
 

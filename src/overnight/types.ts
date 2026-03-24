@@ -13,6 +13,7 @@ export type OvernightPhase =
   | "memory_consolidation"
   | "connection_discovery"
   | "intelligence_synthesis"
+  | "stale_work_detection"
   | "tomorrow_prep"
   | "vault_consolidation"
   | "daily_note_processing"
@@ -82,6 +83,13 @@ export interface OvernightReport {
   risksFound: number;
 }
 
+export interface StaleWorkDetectionResult {
+  overdueCommitments: number;
+  staleTodoistTasks: number;
+  agingProposals: number;
+  summaryText: string;
+}
+
 export interface OvernightCycleRunRow {
   id: number;
   started_at: string;
@@ -96,6 +104,7 @@ export const PHASE_TIME_BUDGETS_MS: Record<OvernightPhase, number> = {
   memory_consolidation: 8 * 60_000,
   connection_discovery: 7 * 60_000,
   intelligence_synthesis: 6 * 60_000,
+  stale_work_detection: 1 * 60_000,
   tomorrow_prep: 8 * 60_000,
   vault_consolidation: 5 * 60_000,
   daily_note_processing: 3 * 60_000,
