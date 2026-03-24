@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { toTelegramHtml, toTelegramText, formatCompactCard } from "./formatter.js";
+import { toTelegramHtml, toTelegramText, formatCompactCard, renderCard, renderProgressBar } from "./formatter.js";
 
 test("telegram HTML renders markdown links as inline anchors", () => {
   const html = toTelegramHtml("See the [design doc](https://example.com/path/to/doc) before rollout.");
@@ -72,4 +72,40 @@ test("formatCompactCard includes footer when provided", () => {
   assert.match(card, /Title/);
   assert.match(card, /Bullet/);
   assert.match(card, /Tap for details/);
+});
+
+test("renderProgressBar clamps values into a 10-block bar", () => {
+  assert.equal(renderProgressBar(72), "▓▓▓▓▓▓▓░░░ 72%");
+  assert.equal(renderProgressBar(120), "▓▓▓▓▓▓▓▓▓▓ 100%");
+});
+
+test("renderCard builds a compact card with collapse and mode controls", () => {
+  const screen = renderCard({
+    icon: "📊",
+    title: "Today at a glance",
+    sections: [
+      {
+        type: "kv",
+        content: [
+          { key: "Tasks", value: "4" },
+          { key: "Overdue", value: "1" },
+          { key: "Proposals", value: "2" },
+        ],
+      },
+      {
+        id: "signals",
+        title: "signals",
+        type: "bullets",
+        content: ["Recency: 82%", "Frequency: 68%", "Depth: 74%"],
+        collapsible: true,
+      },
+    ],
+  });
+
+  assert.match(screen.formatted, /📊 <b>Today at a glance<\/b>/);
+  assert.match(screen.fallback, /Today at a glance/);
+  const buttons = screen.replyMarkup.inline_keyboard.flat();
+  assert.ok(buttons.some((button) => "callback_data" in button && button.callback_data === "card:mode:compact"));
+  assert.ok(buttons.some((button) => "callback_data" in button && button.callback_data === "card:mode:detail"));
+  assert.ok(buttons.some((button) => "callback_data" in button && button.callback_data === "card:expand:signals"));
 });

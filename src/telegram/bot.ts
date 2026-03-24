@@ -33,6 +33,12 @@ import {
   type TelegramInlineScreen,
 } from "./proposal-surface.js";
 import {
+  buildDashboardScreen,
+  parseDashboardCallbackData,
+  type DashboardTab,
+  type PeopleFilter,
+} from "./dashboard-surface.js";
+import {
   buildRunDetailScreen,
   buildRunListScreen,
   buildRunNotFoundScreen,
@@ -56,14 +62,31 @@ import {
 } from "./decision-surface.js";
 import {
   buildCommandPalette,
+  buildContextualPalette,
+  mergeInlineKeyboards,
   parseCommandCallbackData,
 } from "./command-palette.js";
 import {
   buildFastNextCard,
+  buildPersonHealthCard,
   buildFastStatusResponse,
   buildFastTaskList,
+  buildTodaySummaryCard,
   parseFastTaskListFilter,
 } from "./fast-path.js";
+import {
+  addTurn,
+  getSessionContext,
+  setLastAction,
+} from "./conversation-context.js";
+import { classifyIntent, type RoutedIntent } from "./intent-router.js";
+import {
+  applyCardCallback,
+  getRenderedCard,
+  parseCardCallbackData,
+  rememberRenderedCard,
+  renderCard,
+} from "./formatter.js";
 import {
   handleCommitmentAction,
   handleStalenessAction,
@@ -357,12 +380,18 @@ async function replyWithInlineScreen(
     const options = replyParams
       ? { parse_mode: "HTML" as const, reply_parameters: replyParams, reply_markup: screen.replyMarkup }
       : { parse_mode: "HTML" as const, reply_markup: screen.replyMarkup };
-    await ctx.reply(screen.formatted, options);
+    const message = await ctx.reply(screen.formatted, options);
+    if (ctx.chat?.id && screen.cardState) {
+      rememberRenderedCard(ctx.chat.id, message.message_id, screen.cardState);
+    }
   } catch {
     const fallbackOptions = replyParams
       ? { reply_parameters: replyParams, reply_markup: screen.replyMarkup }
       : { reply_markup: screen.replyMarkup };
-    await ctx.reply(screen.fallback, fallbackOptions);
+    const message = await ctx.reply(screen.fallback, fallbackOptions);
+    if (ctx.chat?.id && screen.cardState) {
+      rememberRenderedCard(ctx.chat.id, message.message_id, screen.cardState);
+    }
   }
 }
 
@@ -379,6 +408,9 @@ async function editOrReplyWithInlineScreen(ctx: Context, screen: TelegramInlineS
       parse_mode: "HTML",
       reply_markup: screen.replyMarkup,
     });
+    if (screen.cardState) {
+      rememberRenderedCard(chatId, messageId, screen.cardState);
+    }
     return;
   } catch (error) {
     if (isMessageNotModified(error)) {
@@ -390,6 +422,9 @@ async function editOrReplyWithInlineScreen(ctx: Context, screen: TelegramInlineS
     await ctx.api.editMessageText(chatId, messageId, screen.fallback, {
       reply_markup: screen.replyMarkup,
     });
+    if (screen.cardState) {
+      rememberRenderedCard(chatId, messageId, screen.cardState);
+    }
   } catch (error) {
     if (isMessageNotModified(error)) {
       return;
@@ -432,6 +467,22 @@ async function showProposalDetail(
     return;
   }
 
+  const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
+  await replyWithInlineScreen(ctx, screen, replyParams);
+}
+
+async function showDashboard(
+  ctx: Context,
+  tab: DashboardTab,
+  page: number,
+  peopleFilter?: PeopleFilter,
+  mode: "reply" | "edit" = "reply",
+): Promise<void> {
+  const screen = buildDashboardScreen(tab, page, peopleFilter ?? "stale");
+  if (mode === "edit") {
+    await editOrReplyWithInlineScreen(ctx, screen);
+    return;
+  }
   const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
   await replyWithInlineScreen(ctx, screen, replyParams);
 }
@@ -562,10 +613,66 @@ function mergeQuickActionKeyboards(text: string): InlineKeyboard | undefined {
   return proposalKb ?? runKb;
 }
 
+function buildPromptWithConversationContext(prompt: string, chatId: number): string {
+  const sessionContext = getSessionContext(chatId);
+  if (!sessionContext) {
+    return prompt;
+  }
+
+  return [
+    prompt,
+    "Use the recent Telegram conversation to resolve references like \"that\", \"more\", or implied follow-ups.",
+    sessionContext,
+  ].join("\n\n");
+}
+
+async function handleFastPathIntent(routedIntent: RoutedIntent): Promise<TelegramInlineScreen | null> {
+  switch (routedIntent.intent) {
+    case "relationship_health": {
+      const contactId = Number.parseInt(routedIntent.entities.contactId ?? "", 10);
+      return Number.isInteger(contactId) && contactId > 0 ? buildPersonHealthCard(contactId) : null;
+    }
+    case "today_summary":
+      return buildTodaySummaryCard();
+    case "task_query":
+      return buildFastTaskList();
+    case "proposal_query": {
+      const screen = buildProposalListScreen("pending", 0);
+      return {
+        ...screen,
+        replyMarkup: mergeInlineKeyboards(screen.replyMarkup, buildContextualPalette("proposal_query")) ?? screen.replyMarkup,
+      };
+    }
+    case "system_status":
+      return buildFastStatusResponse();
+    default:
+      return null;
+  }
+}
+
+function buildFollowUpPrompt(text: string): string {
+  return [
+    TELEGRAM_COMPACT_STYLE_HINT,
+    `The user said: "${text}"`,
+    "Use the recent conversation context to expand the last relevant answer with more detail. Resolve pronouns and references explicitly.",
+    TELEGRAM_REPLY_STYLE_GUIDANCE,
+  ].join("\n\n");
+}
+
+function buildMeetingPrepIntentPrompt(meetingScope?: string): string {
+  const scope = meetingScope?.trim();
+  return buildTelegramCommandPrompt(
+    "prep",
+    buildMeetingPrepScanPrompt({ userInitiated: true }),
+    scope ? `Focus this reply on: ${scope}` : undefined,
+  );
+}
+
 async function dispatchTelegramPrompt(
   ctx: Context,
   prompt: string,
   commandName?: string,
+  recordAssistantTurn = false,
 ): Promise<void> {
   if (!ctx.chat || !ctx.message) {
     await replyWithHumanizedText(ctx, "This command is only available from a chat message.");
@@ -620,7 +727,7 @@ async function dispatchTelegramPrompt(
 
   try {
     const result = await runOrchestratorPromptWithRetry(
-      prompt,
+      buildPromptWithConversationContext(prompt, chatId),
       { type: "telegram", chatId, messageId: userMessageId },
     );
 
@@ -661,6 +768,13 @@ async function dispatchTelegramPrompt(
       keyboard,
       replyParams,
     );
+    if (recordAssistantTurn) {
+      addTurn(chatId, {
+        role: "assistant",
+        text: result.text,
+        timestamp: Date.now(),
+      });
+    }
   } catch (error) {
     clearLoadingTimer();
     stopTyping();
@@ -814,6 +928,7 @@ export function createBot(): Bot {
       "",
       "**Control**",
       "• /next — Top priorities with actions",
+      "• /dashboard — Interactive dashboard",
       "• /status — Quick dashboard",
       "• /proposals — Automation proposals",
       "• /runs — Workflow runs",
@@ -953,6 +1068,9 @@ export function createBot(): Bot {
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
     await replyWithInlineScreen(ctx, screen, replyParams);
   });
+  bot.command("dashboard", async (ctx) => {
+    await showDashboard(ctx, "today", 0);
+  });
   bot.command("status", async (ctx) => {
     const replyParams = ctx.message ? { message_id: ctx.message.message_id } : undefined;
     await replyWithInlineScreen(ctx, buildFastStatusResponse(), replyParams);
@@ -1002,6 +1120,31 @@ export function createBot(): Bot {
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;
 
+    const cardAction = parseCardCallbackData(data);
+    if (cardAction) {
+      const chatId = ctx.chat?.id;
+      const messageId = ctx.callbackQuery.message?.message_id;
+      if (!chatId || !messageId) {
+        await ctx.answerCallbackQuery().catch(() => {});
+        return;
+      }
+
+      const current = getRenderedCard(chatId, messageId);
+      if (!current) {
+        await ctx.answerCallbackQuery({ text: sanitizeUserFacingText("That card is no longer active.") }).catch(() => {});
+        return;
+      }
+
+      const nextState = applyCardCallback(current, cardAction);
+      await editOrReplyWithInlineScreen(ctx, renderCard({
+        ...nextState.template,
+        mode: nextState.mode,
+        expandedSections: nextState.expandedSections,
+      }));
+      await ctx.answerCallbackQuery().catch(() => {});
+      return;
+    }
+
     // Route command palette callbacks
     const cmdAction = parseCommandCallbackData(data);
     if (cmdAction) {
@@ -1035,6 +1178,10 @@ export function createBot(): Bot {
             return;
           case "runs":
             await showRunList(ctx, "recent", 0);
+            await ctx.answerCallbackQuery().catch(() => {});
+            return;
+          case "status":
+            await editOrReplyWithInlineScreen(ctx, buildFastStatusResponse());
             await ctx.answerCallbackQuery().catch(() => {});
             return;
           case "next": {
@@ -1143,6 +1290,14 @@ export function createBot(): Bot {
         }
         if (taskAction.kind === "task_done") {
           await ctx.answerCallbackQuery({ text: sanitizeUserFacingText("⏳ Completing task…") }).catch(() => {});
+          if (ctx.chat?.id) {
+            setLastAction(ctx.chat.id, {
+              type: "task_done",
+              entityId: taskAction.taskId,
+              timestamp: Date.now(),
+              reversible: true,
+            });
+          }
           void sendToOrchestrator(
             `Complete (close) Todoist task with ID "${taskAction.taskId}" using the Todoist MCP tools. Just close it, no other changes. Confirm with a one-line reply.`,
             { type: "background" },
@@ -1161,6 +1316,14 @@ export function createBot(): Bot {
         if (taskAction.kind === "task_snooze") {
           const tomorrow = getTomorrowDateString();
           await ctx.answerCallbackQuery({ text: sanitizeUserFacingText(`⏳ Rescheduling to ${tomorrow}…`) }).catch(() => {});
+          if (ctx.chat?.id) {
+            setLastAction(ctx.chat.id, {
+              type: "task_snooze",
+              entityId: taskAction.taskId,
+              timestamp: Date.now(),
+              reversible: true,
+            });
+          }
           void sendToOrchestrator(
             `Reschedule Todoist task with ID "${taskAction.taskId}" to tomorrow (${tomorrow}) using the Todoist MCP tools. Just change the due date, no other changes. Confirm with a one-line reply.`,
             { type: "background" },
@@ -1219,6 +1382,32 @@ export function createBot(): Bot {
           "Something went wrong opening that decision.",
           "I'm keeping the current view in place while I retry.",
           "If it still does not load, try /decisions again.",
+        );
+        return;
+      }
+    }
+
+    // Route dashboard callbacks
+    const dashAction = parseDashboardCallbackData(data);
+    if (dashAction) {
+      try {
+        if (dashAction.kind === "tab" || dashAction.kind === "refresh") {
+          await showDashboard(ctx, dashAction.tab, dashAction.page, undefined, "edit");
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+        if (dashAction.kind === "people_filter") {
+          await showDashboard(ctx, "people", dashAction.page, dashAction.filter, "edit");
+          await ctx.answerCallbackQuery().catch(() => {});
+          return;
+        }
+      } catch (error) {
+        console.error("[max] Telegram dashboard interaction failed:", error);
+        await sendFriendlyError(
+          ctx,
+          "Something went wrong loading the dashboard.",
+          "I'll keep the current view in place.",
+          "Try /dashboard again to reload.",
         );
         return;
       }
@@ -1286,6 +1475,14 @@ export function createBot(): Bot {
 
       const decision = action.kind === "approve" ? "approved" : "rejected";
       const changed = decideAutomationProposal(action.proposalId, decision);
+      if (ctx.chat?.id) {
+        setLastAction(ctx.chat.id, {
+          type: action.kind === "approve" ? "proposal_approve" : "proposal_reject",
+          entityId: String(action.proposalId),
+          timestamp: Date.now(),
+          reversible: action.kind !== "approve",
+        });
+      }
       if (changed && decision === "approved") {
         queueApprovedProposalExecution(action.proposalId);
       }
@@ -1316,7 +1513,48 @@ export function createBot(): Bot {
 
   // Handle all text messages
   bot.on("message:text", async (ctx) => {
-    await dispatchTelegramPrompt(ctx, ctx.message.text);
+    const text = ctx.message.text.trim();
+    if (!ctx.chat || text.startsWith("/")) {
+      return;
+    }
+
+    const priorContext = getSessionContext(ctx.chat.id);
+    const routedIntent = classifyIntent(text, priorContext);
+    addTurn(ctx.chat.id, {
+      role: "user",
+      text,
+      timestamp: Date.now(),
+      intent: routedIntent?.intent,
+      entities: routedIntent?.entities,
+    });
+
+    if (routedIntent && routedIntent.fastPath && routedIntent.confidence >= 0.7) {
+      const screen = await handleFastPathIntent(routedIntent);
+      if (screen) {
+        const replyParams = { message_id: ctx.message.message_id };
+        await replyWithInlineScreen(ctx, screen, replyParams);
+        addTurn(ctx.chat.id, {
+          role: "assistant",
+          text: screen.fallback,
+          timestamp: Date.now(),
+          intent: routedIntent.intent,
+          entities: routedIntent.entities,
+        });
+        return;
+      }
+    }
+
+    if (routedIntent?.intent === "meeting_prep") {
+      await dispatchTelegramPrompt(ctx, buildMeetingPrepIntentPrompt(routedIntent.entities.meeting), undefined, true);
+      return;
+    }
+
+    if (routedIntent?.intent === "follow_up" && routedIntent.confidence >= 0.7) {
+      await dispatchTelegramPrompt(ctx, buildFollowUpPrompt(text), undefined, true);
+      return;
+    }
+
+    await dispatchTelegramPrompt(ctx, text, undefined, true);
   });
 
   return bot;

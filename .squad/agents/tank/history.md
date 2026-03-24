@@ -11,6 +11,18 @@
 
 <!-- Append learnings below -->
 
+### M4 Batch 2 — Dashboard Surface & Notification Queue (2026-03-24)
+- Implemented `dashboard-surface.ts` with 4-tab inline keyboard UI (today/people/tasks/health). Tab callbacks use `dash:tab:{tab}:{page}` pattern; refresh uses `dash:refresh:{tab}:{page}`. Active tab wrapped in `[brackets]`.
+- Notification queue (`notification-queue.ts`) with urgent/normal/info priority tiers. Urgent bypasses quiet hours; normal batches every 15 min; info batches hourly. Dedup by `dedupKey` replaces older queued item. Morning digest flushes at quiet-hours-end.
+- Wired `queueNotification` into orchestrator/daemon proactive sends; restart/back-online remain immediate.
+- `TELEGRAM_QUIET_HOURS=HH:MM-HH:MM` env var added to config (default 23:00–07:00).
+
+### M4 Batch 1 — Rich cards, conversation context, intent routing (2026-03-24)
+
+- Extended `src/telegram/formatter.ts` with typed card templates/sections, standardized Telegram emoji constants, progress-bar rendering, compact/detail toggles, collapsible section callbacks, and in-memory rendered-card tracking so callbacks can edit existing cards in place.
+- Added `src/telegram/conversation-context.ts` plus `telegram_sessions` schema support in `src/store/db.ts`, giving Telegram chats a 30-minute sliding session with persisted recent turns, prompt-injection formatting, and 5-minute last-action tracking for undo-capable interactions.
+- Added `src/telegram/intent-router.ts` and wired `src/telegram/bot.ts`/`src/telegram/fast-path.ts` so natural-language Telegram messages can fast-path to local relationship, today, tasks, proposals, and status surfaces before falling back to the orchestrator, while follow-ups and meeting-prep asks now carry recent conversation context forward.
+
 ### M3 Batch 2 — Tomorrow prep + connection discovery (2026-03-24)
 
 - Added `src/overnight/connection-discoverer.ts` to derive topic bridges, recurring person clusters, shared-workstream dependency signals, and health-plus-overdue relationship risks from SQLite-only overnight reads, with 14-day duplicate suppression before insert into `connection_insights`.

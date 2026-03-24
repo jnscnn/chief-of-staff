@@ -1,4 +1,5 @@
 import { InlineKeyboard } from "grammy";
+import type { CardRenderState } from "./formatter.js";
 import {
   getAutomationProposal,
   listAutomationProposals,
@@ -69,6 +70,7 @@ export interface TelegramInlineScreen {
   formatted: string;
   fallback: string;
   replyMarkup: InlineKeyboard;
+  cardState?: CardRenderState;
 }
 
 export type ProposalCallbackAction =

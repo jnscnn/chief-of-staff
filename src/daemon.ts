@@ -10,6 +10,11 @@ import {
 import { startApiServer, broadcastToSSE } from "./api/server.js";
 import { createBot, startBot, stopBot, sendProactiveMessage } from "./telegram/bot.js";
 import {
+  initNotificationQueue,
+  queueNotification,
+  stopNotificationQueue,
+} from "./telegram/notification-queue.js";
+import {
   appendExecutionTrace,
   completeWorkflowRun,
   expirePendingAutomationProposals,
@@ -372,7 +377,7 @@ async function runDaemonMaintenance(reason: string): Promise<void> {
   if (config.telegramEnabled) {
     for (const nudge of scanCommitmentDeadlines()) {
       const { text, replyMarkup } = formatCommitmentNudge(nudge);
-      await sendProactiveMessage(text, replyMarkup).catch(() => {});
+      queueNotification({ text, priority: "normal", replyMarkup, category: "Commitment nudge", dedupKey: `commitment:${nudge.commitmentId}` });
       recordPushEvent({
         rule_slug: "commitment_nudge",
         entity_id: `commitment:${nudge.commitmentId}`,
@@ -383,7 +388,7 @@ async function runDaemonMaintenance(reason: string): Promise<void> {
     }
     for (const alert of detectStaleContacts()) {
       const { text, replyMarkup } = formatStalenessAlert(alert);
-      await sendProactiveMessage(text, replyMarkup).catch(() => {});
+      queueNotification({ text, priority: "normal", replyMarkup, category: "Relationship alert", dedupKey: `stale:${alert.contactId}` });
       recordPushEvent({
         rule_slug: "staleness_alert",
         entity_id: `contact:${alert.contactId}`,
@@ -426,7 +431,7 @@ async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {
     const summary = breaking.map((c) => c.summary).join("\n");
     const text = `📡 <b>Context update</b>\n${summary}`;
     if (config.telegramEnabled) {
-      sendProactiveMessage(text);
+      queueNotification({ text, priority: "info", category: "Context update" });
     }
   }
 
@@ -436,7 +441,8 @@ async function processGraphChanges(changes: GraphChangeEvent[]): Promise<void> {
     const nudges = scanForMeetingPrepNudges(events);
     for (const nudge of nudges) {
       if (config.telegramEnabled) {
-        await sendProactiveMessage(formatMeetingPrepNotification(nudge)).catch(() => {});
+        const nudgeText = formatMeetingPrepNotification(nudge);
+        queueNotification({ text: nudgeText, priority: "normal", category: "Meeting prep", dedupKey: `prep:${nudge.event.id ?? nudge.event.subject}` });
       }
     }
     if (nudges.length > 0) {
@@ -500,7 +506,9 @@ async function main(): Promise<void> {
   setProactiveNotify((text, channel) => {
     console.log(`[max] bg-notify (${channel ?? "all"}) ⟵  ${truncate(text)}`);
     if (!channel || channel === "telegram") {
-      if (config.telegramEnabled && !isNoDeltaMessage(text)) sendProactiveMessage(text);
+      if (config.telegramEnabled && !isNoDeltaMessage(text)) {
+        queueNotification({ text, priority: "normal", category: "Max" });
+      }
     }
     if (!channel || channel === "tui") {
       broadcastToSSE(text);
@@ -515,6 +523,10 @@ async function main(): Promise<void> {
   // Start Telegram bot (if configured)
   if (config.telegramEnabled) {
     createBot();
+    initNotificationQueue(
+      (text, replyMarkup) => sendProactiveMessage(text, replyMarkup),
+      config.telegramQuietHours,
+    );
     await startBot();
   } else if (!config.telegramBotToken && config.authorizedUserId === undefined) {
     console.log("[max] Telegram not configured — skipping bot. Run 'max setup' to configure.");
@@ -583,6 +595,7 @@ async function shutdown(): Promise<void> {
 
   if (config.telegramEnabled) {
     try { await stopBot(); } catch { /* best effort */ }
+    stopNotificationQueue();
   }
   stopChiefOfStaffScheduler();
   stopGraphRefreshLoop();

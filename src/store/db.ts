@@ -1038,6 +1038,15 @@ export function getDb(): Database.Database {
       )
     `);
     db.exec(`
+      CREATE TABLE IF NOT EXISTS telegram_sessions (
+        chat_id INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        turns_json TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        last_activity_at TEXT NOT NULL
+      )
+    `);
+    db.exec(`
       CREATE TABLE IF NOT EXISTS stakeholder_decisions (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
         contact_id  INTEGER REFERENCES contacts(id) ON DELETE SET NULL,

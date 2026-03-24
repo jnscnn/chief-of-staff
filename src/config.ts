@@ -35,6 +35,7 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_GOALS_PATH: z.string().optional(),
   GRAPH_CLIENT_ID: z.string().min(1).optional(),
   GRAPH_TENANT_ID: z.string().optional(),
+  TELEGRAM_QUIET_HOURS: z.string().optional(),
 });
 
 const raw = configSchema.parse(process.env);
@@ -84,6 +85,29 @@ if (parsedUserId !== undefined && (Number.isNaN(parsedUserId) || parsedUserId <=
 if (Number.isNaN(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
   throw new Error(`API_PORT must be 1-65535, got: "${raw.API_PORT}"`);
 }
+
+function parseQuietHours(
+  value: string | undefined,
+): { start: string; end: string } {
+  const DEFAULT = { start: "23:00", end: "07:00" };
+  if (!value) return DEFAULT;
+  const match = /^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/.exec(value.trim());
+  if (!match) {
+    throw new Error(
+      `TELEGRAM_QUIET_HOURS must be in HH:MM-HH:MM format, got: "${value}"`,
+    );
+  }
+  const [startHour, startMinute] = match[1].split(":").map((part) => Number(part));
+  const [endHour, endMinute] = match[2].split(":").map((part) => Number(part));
+  const isValidTime = (hours: number, minutes: number): boolean =>
+    Number.isInteger(hours) && Number.isInteger(minutes) && hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59;
+  if (!isValidTime(startHour, startMinute) || !isValidTime(endHour, endMinute)) {
+    throw new Error(`TELEGRAM_QUIET_HOURS contains an invalid time, got: "${value}"`);
+  }
+  return { start: match[1] as string, end: match[2] as string };
+}
+
+const parsedQuietHours = parseQuietHours(raw.TELEGRAM_QUIET_HOURS);
 
 const DEFAULT_WORKER_TIMEOUT_MS = 600_000; // 10 minutes
 const parsedWorkerTimeout = raw.WORKER_TIMEOUT
@@ -176,6 +200,7 @@ export const config = {
   authorizedUserId: parsedUserId,
   apiPort: parsedPort,
   workerTimeoutMs: parsedWorkerTimeout,
+  telegramQuietHours: parsedQuietHours,
   get copilotModel(): string {
     return _copilotModel;
   },

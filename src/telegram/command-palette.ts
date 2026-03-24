@@ -17,6 +17,15 @@ export interface WorkflowHealthSummary {
   totalRuns: number;
 }
 
+export type ContextualIntent =
+  | "relationship_health"
+  | "today_summary"
+  | "task_query"
+  | "proposal_query"
+  | "system_status"
+  | "follow_up"
+  | "meeting_prep";
+
 const PALETTE_DEFS: Record<string, CommandAction[][]> = {
   briefing: [
     [
@@ -176,4 +185,88 @@ export function buildStatusCard(
   keyboard.text("▶️ Ops", "trigger:ops");
 
   return { text: lines.join("\n"), keyboard };
+}
+
+export function buildContextualPalette(intent: ContextualIntent): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+
+  switch (intent) {
+    case "relationship_health":
+      keyboard
+        .text("📅 Today", "cmd:next")
+        .text("📋 Tasks", "task:list:today:0")
+        .row()
+        .text("📊 Status", "cmd:status");
+      break;
+    case "today_summary":
+      keyboard
+        .text("📋 Tasks", "task:list:today:0")
+        .text("📝 Proposals", "proposal:list:pending:0")
+        .row()
+        .text("📊 Status", "cmd:status");
+      break;
+    case "task_query":
+      keyboard
+        .text("📋 Today", "task:list:today:0")
+        .text("⏰ Overdue", "task:list:overdue:0")
+        .row()
+        .text("📝 Proposals", "proposal:list:pending:0");
+      break;
+    case "proposal_query":
+      keyboard
+        .text("📝 Pending", "proposal:list:pending:0")
+        .text("✅ Approved", "proposal:list:approved:0")
+        .row()
+        .text("📋 Tasks", "task:list:today:0");
+      break;
+    case "system_status":
+      keyboard
+        .text("⚡ Next", "cmd:next")
+        .text("📊 Runs", "cmd:runs")
+        .row()
+        .text("👷 Workers", "cmd:workers");
+      break;
+    case "follow_up":
+      keyboard
+        .text("📅 Today", "cmd:next")
+        .text("📊 Status", "cmd:status");
+      break;
+    case "meeting_prep":
+      keyboard
+        .text("▶️ Prep", "trigger:meeting-prep-scan")
+        .text("📅 Today", "cmd:next")
+        .row()
+        .text("📋 Tasks", "task:list:today:0");
+      break;
+  }
+
+  return keyboard;
+}
+
+export function mergeInlineKeyboards(...keyboards: Array<InlineKeyboard | undefined>): InlineKeyboard | undefined {
+  const rows = keyboards
+    .filter((keyboard): keyboard is InlineKeyboard => Boolean(keyboard))
+    .flatMap((keyboard) =>
+      keyboard.inline_keyboard.filter((row) =>
+        row.some((button) => "callback_data" in button && typeof button.callback_data === "string")
+      )
+    );
+
+  if (rows.length === 0) {
+    return undefined;
+  }
+
+  const merged = new InlineKeyboard();
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+    for (const button of rows[rowIndex]) {
+      if ("callback_data" in button && typeof button.callback_data === "string") {
+        merged.text(button.text, button.callback_data);
+      }
+    }
+    if (rowIndex < rows.length - 1) {
+      merged.row();
+    }
+  }
+
+  return merged;
 }
