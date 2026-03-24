@@ -19,3 +19,29 @@
 ### M6 Decision Intelligence complete (2026-03-24)
 - ROADMAP COMPLETE recorded after the M6 decision merge and final history sync.
 - The team’s work now ends with Max as a complete OS layer.
+
+### Wave 1 Dashboard Improvements (2025-07-30)
+- Implemented three high-impact, low-risk improvements inspired by Mission Control patterns:
+
+**1. Enhanced Activity Feed (Today tab)**
+- Richer event rendering with type-specific badges (workflow/proposal/decision/execution/outcome)
+- Two-line layout: headline + detail preview per event
+- pushActivityEvent() enables live SSE-driven updates with amber flash animation
+- Live activity injection from applyLivePayload() when workflow runs arrive via SSE
+- Client-side activityBuffer (25 events) with de-duplication
+
+**2. Workflow Run Inspector (Ops tab)**
+- Expandable run-item cards with status indicator, slug, trigger, status badge, duration
+- Click-to-expand: timing grid, timing bar visualization, result summary, error display, execution traces
+- loadRunTraces(id) fetches /runs/:id and renders traces inline
+- state.expandedRunIds preserves expansion state across renders
+
+**3. Quick Actions Bar (Today tab)**
+- Four workflow trigger buttons: Run Briefing, Triage Inbox, Sync Tasks, Graph Refresh
+- Direct POST to /workflows/{slug}/run with loading/success/failure states
+- Each trigger pushes live activity event and refreshes dashboard
+- Styled distinctly using workflow-trigger class (indigo vs amber)
+
+**Technical notes:**
+- All changes in src/api/dashboard.ts only; no new files, no new dependencies
+- All 11 existing dashboard tests pass unchanged

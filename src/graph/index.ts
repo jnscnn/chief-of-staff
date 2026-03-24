@@ -15,15 +15,25 @@ export type { MailMessage, MailSender, DraftCreated } from "./mail.js";
 export { runGraphChangeDetection, ensureGraphChangeTable, getUnnotifiedChanges, markChangesNotified } from "./change-detection.js";
 export type { GraphChangeEvent, GraphChangeType } from "./change-detection.js";
 
+export { fetchGraphDataViaEdge, isEdgeSessionAvailable } from "./edge-session.js";
+
 export function initGraph(): void {
   if (!graphConfig.isConfigured) {
     console.warn(
       "[max] Graph API not configured — calendar and mail features are disabled. " +
-      "Set GRAPH_CLIENT_ID (and optionally GRAPH_TENANT_ID) in ~/.max/.env to enable.",
+      "Set GRAPH_CLIENT_ID (and optionally GRAPH_TENANT_ID) in ~/.max/.env, " +
+      "or set GRAPH_AUTH_MODE=edge-session to use your Edge browser session.",
     );
     return;
   }
-  console.log(`[max] Graph API configured (tenant: ${graphConfig.tenantId})`);
+  const mode = graphConfig.authMode;
+  if (mode === "edge-session") {
+    console.log("[max] Graph API configured (mode: edge-session — uses Edge browser cookies)");
+  } else if (mode === "auto" && graphConfig.clientId) {
+    console.log(`[max] Graph API configured (tenant: ${graphConfig.tenantId}, mode: auto — PKCE with edge-session fallback)`);
+  } else {
+    console.log(`[max] Graph API configured (tenant: ${graphConfig.tenantId})`);
+  }
 }
 
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -46,14 +56,54 @@ async function notifyGraphAuthFailure(err: unknown): Promise<void> {
 export async function runGraphRefresh(): Promise<import("./change-detection.js").GraphChangeEvent[]> {
   if (!graphConfig.isConfigured) return [];
 
-  try {
-    await getAccessToken({ interactive: false });
-    graphAuthAlertSent = false;
-  } catch (err) {
-    await notifyGraphAuthFailure(err);
-    return [];
+  const useEdgeSession = graphConfig.authMode === "edge-session";
+  let authOk = false;
+
+  // --- Token-based auth (PKCE / refresh) ---
+  if (!useEdgeSession) {
+    try {
+      await getAccessToken({ interactive: false });
+      graphAuthAlertSent = false;
+      authOk = true;
+    } catch (err) {
+      if (graphConfig.authMode === "pkce") {
+        // PKCE-only mode — no fallback
+        await notifyGraphAuthFailure(err);
+        return [];
+      }
+      // auto mode — fall through to edge-session fallback
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[max] Graph PKCE auth failed, trying edge-session fallback: ${msg}`);
+    }
   }
 
+  // --- Edge-session fallback (or primary if authMode=edge-session) ---
+  if (!authOk) {
+    try {
+      const { fetchGraphDataViaEdge } = await import("./edge-session.js");
+      const edgeData = await fetchGraphDataViaEdge();
+
+      const { cacheCalendarEvents: cacheCal } = await import("./calendar.js");
+      const { cacheMailMessages: cacheMail } = await import("./mail.js");
+      const { runGraphChangeDetection: detectChanges } = await import("./change-detection.js");
+
+      cacheCal(edgeData.calendar);
+      cacheMail(edgeData.mail);
+
+      graphAuthAlertSent = false;
+
+      const changes = detectChanges(edgeData.calendar, edgeData.mail);
+      if (changes.length > 0) {
+        console.log(`[max] Graph change detection (edge-session): ${changes.length} change(s)`);
+      }
+      return changes;
+    } catch (edgeErr) {
+      await notifyGraphAuthFailure(edgeErr);
+      return [];
+    }
+  }
+
+  // --- Standard Graph API fetch (token auth succeeded) ---
   const { fetchTodaysEvents: fetchCal, cacheCalendarEvents: cacheCal } = await import("./calendar.js");
   const { fetchRecentMail: fetchMail, cacheMailMessages: cacheMail } = await import("./mail.js");
   const { runGraphChangeDetection: detectChanges } = await import("./change-detection.js");

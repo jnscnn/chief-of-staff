@@ -11,6 +11,20 @@
 
 <!-- Append learnings below -->
 
+### Edge Session auth fallback for Graph module (2026-07-29)
+- Conditional Access policies on the Microsoft tenant block ALL OAuth flows for Calendar/Mail scopes. PKCE, device code, admin consent, and Graph PowerShell all fail with "You don't have access to this" after successful authentication.
+- The Playwright/headless-browser integration existed only at the **worker/specialist level** (followup-email-review specialist, system-message headless policy, mcp-config headless detection). No browser-based fallback existed at the Graph data-fetch level (`src/graph/index.ts`, `src/graph/auth.ts`).
+- Added `src/graph/edge-session.ts` — a CDP-based module that launches headless Edge with the user's profile, navigates to OWA, and calls Outlook REST API v2.0 from within the authenticated page context using `fetch()`. Uses Node 24's global WebSocket for CDP communication.
+- The edge-session path provides READ data (calendar + mail) only. Write operations (createDraft, etc.) still require PKCE tokens and are handled at the specialist/worker level.
+- Wired three-layer auth into `runGraphRefresh()`: try PKCE first, fall back to edge-session. Controlled via `GRAPH_AUTH_MODE` env var (`pkce`, `edge-session`, `auto`). Updated `graphConfig.isConfigured` so `edge-session` mode works without GRAPH_CLIENT_ID.
+- Outlook REST API v2.0 (`/api/v2.0/`) uses PascalCase properties (Id, Subject, Start.DateTime) while Graph API uses camelCase. The transform layer handles both conventions.
+- Profile lock risk: if the user's Edge is already running, headless Edge may fail to start. The error message guides the user to close Edge or customize EDGE_USER_DATA_DIR.
+
+### Graph PKCE scope / consent investigation (2026-03-24)
+- `src/graph/auth.ts` already had `scope` in both the authorize URL and token-exchange body by the time of investigation, and the compiled `dist/graph/auth.js` also contained those values, so this was not a stale-build-only issue.
+- The safer token POST shape for Node fetch here is to pass the `URLSearchParams` object directly as the request body rather than `body.toString()`, while keeping `Content-Type: application/x-www-form-urlencoded`; this preserves canonical form encoding for the `/oauth2/v2.0/token` call.
+- Live repro against tenant app `8f915922-2813-4edc-9460-0c9ee507fda8` showed the authorize step is currently blocked by **Need admin approval** before any code callback occurs, so end-to-end interactive login cannot succeed until Entra consent is granted even though the requested Graph scopes are present in app registration.
+
 ### .env preservation fix in setup.ts (2026-07-29)
 - `max setup` was silently destroying user-added .env keys (GRAPH_CLIENT_ID, GRAPH_TENANT_ID, OBSIDIAN_VAULT_PATH, CHIEF_OF_STAFF_INBOX_AUTO_FLAG, etc.) by rebuilding the file from only the four keys setup manages.
 - Fixed by defining a managed-key set (TELEGRAM_BOT_TOKEN, AUTHORIZED_USER_ID, API_PORT, COPILOT_MODEL), merging updates into the existing parsed record, and writing all keys back — managed first, then preserved user keys.

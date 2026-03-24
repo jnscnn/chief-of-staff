@@ -685,7 +685,7 @@ export function renderDashboardPage(): string {
       /* ── Activity feed ── */
       .activity-feed {
         display: grid;
-        gap: 6px;
+        gap: 4px;
         max-height: calc(100vh - var(--rail-height) - 120px);
         overflow-y: auto;
         padding-right: 4px;
@@ -694,15 +694,22 @@ export function renderDashboardPage(): string {
         display: grid;
         grid-template-columns: 10px 1fr auto;
         gap: 10px;
-        align-items: center;
-        padding: 8px 10px;
+        align-items: start;
+        padding: 10px 12px;
         border-radius: var(--radius-sm);
         background: var(--bg-subtle);
         border: 1px solid var(--border-subtle);
         cursor: pointer;
         font-size: 13px;
         line-height: 1.4;
-        transition: background var(--duration-fast) ease;
+        transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+      }
+      .activity-item.fresh {
+        animation: activityFlash 1.2s ease-out;
+      }
+      @keyframes activityFlash {
+        0% { background: var(--accent-muted); border-color: var(--accent); }
+        100% { background: var(--bg-subtle); border-color: var(--border-subtle); }
       }
       .activity-item:hover {
         background: var(--accent-glow);
@@ -713,6 +720,7 @@ export function renderDashboardPage(): string {
         height: 8px;
         border-radius: 999px;
         background: var(--text-tertiary);
+        margin-top: 4px;
       }
       .activity-dot.accent { background: var(--accent); }
       .activity-dot.good { background: var(--good); }
@@ -720,15 +728,47 @@ export function renderDashboardPage(): string {
       .activity-dot.bad { background: var(--bad); }
       .activity-body {
         min-width: 0;
+        display: grid;
+        gap: 3px;
+      }
+      .activity-headline {
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      .activity-detail {
+        color: var(--text-secondary);
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .activity-kind-badge {
+        display: inline-flex;
+        font-size: 9px;
+        font-family: var(--font-mono);
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        padding: 1px 5px;
+        border-radius: 3px;
+        background: var(--accent-glow);
+        color: var(--text-secondary);
+        border: 1px solid var(--border);
+        margin-right: 6px;
+        vertical-align: 1px;
+      }
+      .activity-kind-badge.workflow { color: var(--info); border-color: var(--info-muted); background: var(--info-muted); }
+      .activity-kind-badge.proposal { color: var(--accent); border-color: var(--accent-muted); background: var(--accent-glow); }
+      .activity-kind-badge.decision { color: var(--good); border-color: var(--good-muted); background: var(--good-muted); }
+      .activity-kind-badge.execution { color: var(--warn); border-color: var(--warn-muted); background: var(--warn-muted); }
+      .activity-kind-badge.outcome { color: var(--text-secondary); }
       .activity-time {
         color: var(--text-tertiary);
         font-size: 11px;
         font-family: var(--font-mono);
         white-space: nowrap;
+        margin-top: 3px;
       }
 
       /* ── Decisions view ── */
@@ -1063,6 +1103,214 @@ export function renderDashboardPage(): string {
       }
       @media (max-width: 900px) {
         .ops-layout { grid-template-columns: 1fr; }
+      }
+
+      /* ── Run inspector ── */
+      .run-item {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-subtle);
+        overflow: hidden;
+        transition: border-color var(--duration-fast) ease;
+      }
+      .run-item:hover { border-color: rgba(148, 163, 184, 0.18); }
+      .run-item-header {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 12px;
+        align-items: center;
+        padding: 12px 14px;
+        cursor: pointer;
+      }
+      .run-item-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .run-status-indicator {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        flex-shrink: 0;
+      }
+      .run-status-indicator.completed { background: var(--good); }
+      .run-status-indicator.running { background: var(--warn); animation: pulse 1.5s infinite; }
+      .run-status-indicator.failed { background: var(--bad); }
+      .run-status-indicator.pending { background: var(--text-tertiary); }
+      @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.4; }
+      }
+      .run-item-title {
+        font-weight: 600;
+        font-size: 14px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .run-item-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+      .run-status-badge {
+        display: inline-flex;
+        font-size: 10px;
+        font-family: var(--font-mono);
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 2px 8px;
+        border-radius: 4px;
+      }
+      .run-status-badge.completed { background: var(--good-muted); color: var(--good); }
+      .run-status-badge.running { background: var(--warn-muted); color: var(--warn); }
+      .run-status-badge.failed { background: var(--bad-muted); color: var(--bad); }
+      .run-status-badge.pending { background: rgba(148, 163, 184, 0.10); color: var(--text-secondary); }
+      .run-item-meta {
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-family: var(--font-mono);
+      }
+      .run-expand-icon {
+        color: var(--text-tertiary);
+        font-size: 12px;
+        transition: transform var(--duration-fast) ease;
+      }
+      .run-item.expanded .run-expand-icon { transform: rotate(90deg); }
+      .run-detail-body {
+        display: none;
+        border-top: 1px solid var(--border);
+        padding: 14px;
+        background: var(--surface);
+      }
+      .run-item.expanded .run-detail-body { display: block; }
+      .run-detail-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .run-detail-stat {
+        display: grid;
+        gap: 2px;
+      }
+      .run-detail-stat-label {
+        font-size: 10px;
+        font-family: var(--font-mono);
+        color: var(--text-tertiary);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .run-detail-stat-value {
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .run-timing-bar {
+        height: 4px;
+        border-radius: 2px;
+        background: var(--border);
+        margin: 10px 0;
+        overflow: hidden;
+      }
+      .run-timing-fill {
+        height: 100%;
+        border-radius: 2px;
+        transition: width var(--duration-slow) var(--ease-out);
+      }
+      .run-timing-fill.good { background: var(--good); }
+      .run-timing-fill.warn { background: var(--warn); }
+      .run-timing-fill.bad { background: var(--bad); }
+      .run-traces {
+        display: grid;
+        gap: 6px;
+        margin-top: 12px;
+      }
+      .run-traces-header {
+        font-size: 10px;
+        font-family: var(--font-mono);
+        color: var(--text-tertiary);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        margin-bottom: 4px;
+      }
+      .run-trace-item {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        gap: 8px;
+        align-items: start;
+        font-size: 12px;
+        line-height: 1.4;
+        padding: 6px 8px;
+        border-radius: 4px;
+        background: var(--bg-subtle);
+        border: 1px solid var(--border-subtle);
+      }
+      .run-trace-kind {
+        font-family: var(--font-mono);
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        padding: 1px 4px;
+        border-radius: 3px;
+        background: var(--accent-glow);
+        border: 1px solid var(--border);
+        white-space: nowrap;
+        margin-top: 1px;
+      }
+      .run-trace-message {
+        color: var(--text);
+        word-break: break-word;
+      }
+      .run-trace-time {
+        color: var(--text-tertiary);
+        font-family: var(--font-mono);
+        font-size: 10px;
+        white-space: nowrap;
+        margin-top: 1px;
+      }
+
+      /* ── Workflow trigger buttons ── */
+      .workflow-triggers {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .workflow-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--info-muted);
+        color: var(--text);
+        border: 1px solid rgba(99, 102, 241, 0.25);
+        font-size: 12px;
+        font-weight: 500;
+        padding: 6px 12px;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+        transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease, transform var(--duration-fast) ease;
+      }
+      .workflow-trigger:hover {
+        background: rgba(99, 102, 241, 0.22);
+        border-color: var(--info);
+        transform: translateY(-1px);
+      }
+      .workflow-trigger:active { transform: scale(0.97); }
+      .workflow-trigger:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+        transform: none;
+      }
+      .workflow-trigger .trigger-icon {
+        font-size: 13px;
+      }
+      .workflow-trigger.running {
+        border-color: var(--warn);
+        background: var(--warn-muted);
       }
 
       .autopilot-grid {
@@ -1687,8 +1935,22 @@ export function renderDashboardPage(): string {
                   <div class="panel-header">
                     <div>
                       <h3>Quick actions</h3>
-                      <p>Briefing, inbox, prep, and tab jumps without losing context.</p>
+                      <p>Run workflows directly or jump to common tasks.</p>
                     </div>
+                  </div>
+                  <div id="today-workflow-triggers" class="workflow-triggers">
+                    <button type="button" class="workflow-trigger" data-action="run-workflow" data-slug="morning-briefing" title="Run morning briefing workflow">
+                      <span class="trigger-icon">📋</span> Run Briefing
+                    </button>
+                    <button type="button" class="workflow-trigger" data-action="run-workflow" data-slug="inbox-triage" title="Triage today's inbox">
+                      <span class="trigger-icon">📬</span> Triage Inbox
+                    </button>
+                    <button type="button" class="workflow-trigger" data-action="run-workflow" data-slug="task-sync" title="Sync tasks from Todoist">
+                      <span class="trigger-icon">🔄</span> Sync Tasks
+                    </button>
+                    <button type="button" class="workflow-trigger" data-action="run-workflow" data-slug="graph-refresh" title="Refresh Microsoft Graph data">
+                      <span class="trigger-icon">📊</span> Graph Refresh
+                    </button>
                   </div>
                   <div id="today-quick-actions" class="today-actions-row">
                     <div class="empty">Loading actions...</div>
@@ -1914,10 +2176,10 @@ export function renderDashboardPage(): string {
               <div class="panel-header">
                 <div>
                   <h2>Recent runs</h2>
-                  <p>See what the daemon just did.</p>
+                  <p>Workflow execution history. Click a run to inspect traces and timing.</p>
                 </div>
               </div>
-              <div id="runs-list" class="list"></div>
+              <div id="runs-list" class="list" style="display:grid;gap:8px"></div>
             </div>
             <div class="panel">
               <div class="panel-header">
@@ -2120,7 +2382,9 @@ export function renderDashboardPage(): string {
           commandPaletteItems: [],
           commandPaletteIndex: 0,
           todayData: null,
-          contextData: null
+          contextData: null,
+          activityBuffer: [],
+          expandedRunIds: {}
         };
         var VIEW_ORDER = ['today', 'context', 'decisions', 'comms', 'ops', 'people', 'system'];
 
@@ -2629,6 +2893,19 @@ export function renderDashboardPage(): string {
           }
           if (Array.isArray(payload.runs)) {
             renderRuns(payload.runs);
+            // Push the most recent run as a live activity event
+            var latestRun = payload.runs[0];
+            if (latestRun) {
+              pushActivityEvent({
+                timestamp: latestRun.completedAt || latestRun.startedAt || latestRun.createdAt || new Date().toISOString(),
+                kind: 'workflow',
+                event: latestRun.status === 'failed' ? 'failed' : latestRun.status === 'completed' ? 'completed' : 'started',
+                title: latestRun.workflowSlug || 'workflow',
+                detail: latestRun.errorMessage || latestRun.resultSummary || latestRun.triggerKind + ' run',
+                refKind: 'run',
+                refId: latestRun.id
+              });
+            }
           }
           if (Array.isArray(payload.workflows)) {
             renderWorkflows(payload.workflows);
@@ -2894,16 +3171,56 @@ export function renderDashboardPage(): string {
           }
 
           $('runs-list').innerHTML = runs.map(function (run) {
+            var statusClass = run.status === 'completed' ? 'completed'
+              : run.status === 'failed' ? 'failed'
+              : run.status === 'running' ? 'running'
+              : 'pending';
+            var isExpanded = state.expandedRunIds[run.id] ? ' expanded' : '';
+            var duration = '';
+            var durationSec = 0;
+            if (run.startedAt && run.completedAt) {
+              durationSec = Math.max(0, Math.floor((new Date(run.completedAt).getTime() - new Date(run.startedAt).getTime()) / 1000));
+              if (durationSec < 60) duration = durationSec + 's';
+              else if (durationSec < 3600) duration = Math.floor(durationSec / 60) + 'm ' + (durationSec % 60) + 's';
+              else duration = Math.floor(durationSec / 3600) + 'h ' + Math.floor((durationSec % 3600) / 60) + 'm';
+            } else if (run.startedAt && run.status === 'running') {
+              duration = 'running\u2026';
+            }
+            var timingBarClass = durationSec < 30 ? 'good' : durationSec < 120 ? 'warn' : 'bad';
+            var timingWidth = Math.min(100, Math.max(5, (durationSec / 300) * 100));
+
             return '' +
-              '<div class="list-item">' +
-                '<div class="list-item-header">' +
-                  '<div><div class="list-item-title">' + escapeHtml(run.workflowSlug || 'workflow') + '</div>' +
-                  '<div class="list-item-meta">' + escapeHtml(run.triggerKind || 'unknown trigger') + '</div></div>' +
-                  '<div class="list-item-meta">#' + escapeHtml(String(run.id)) + ' | ' + escapeHtml(run.status || 'unknown') + '</div>' +
+              '<div class="run-item' + isExpanded + '" data-run-id="' + escapeHtml(String(run.id)) + '">' +
+                '<div class="run-item-header" data-action="toggle-run" data-id="' + escapeHtml(String(run.id)) + '">' +
+                  '<div class="run-item-left">' +
+                    '<div class="run-status-indicator ' + statusClass + '"></div>' +
+                    '<div>' +
+                      '<div class="run-item-title">' + escapeHtml(run.workflowSlug || 'workflow') + '</div>' +
+                      '<div class="run-item-meta">' + escapeHtml(run.triggerKind || 'trigger') + ' \u00b7 #' + escapeHtml(String(run.id)) + '</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="run-item-right">' +
+                    (duration ? '<div class="run-item-meta">' + escapeHtml(duration) + '</div>' : '') +
+                    '<div class="run-status-badge ' + statusClass + '">' + escapeHtml(run.status || 'unknown') + '</div>' +
+                    '<div class="run-expand-icon">\u25B6</div>' +
+                  '</div>' +
                 '</div>' +
-                '<div class="list-item-meta">Started: ' + escapeHtml(formatDate(run.startedAt || run.createdAt)) + '</div>' +
-                (run.errorMessage ? '<div class="list-item-summary" style="margin-top: 8px">' + escapeHtml(run.errorMessage) + '</div>' : '') +
-                '<div class="list-item-actions"><button type="button" class="ghost-button" data-action="run-detail" data-id="' + escapeHtml(String(run.id)) + '">View details</button></div>' +
+                '<div class="run-detail-body">' +
+                  '<div class="run-detail-grid">' +
+                    '<div class="run-detail-stat"><div class="run-detail-stat-label">Started</div><div class="run-detail-stat-value">' + escapeHtml(formatDate(run.startedAt || run.createdAt)) + '</div></div>' +
+                    '<div class="run-detail-stat"><div class="run-detail-stat-label">Completed</div><div class="run-detail-stat-value">' + escapeHtml(run.completedAt ? formatDate(run.completedAt) : '\u2014') + '</div></div>' +
+                    '<div class="run-detail-stat"><div class="run-detail-stat-label">Duration</div><div class="run-detail-stat-value">' + escapeHtml(duration || '\u2014') + '</div></div>' +
+                    '<div class="run-detail-stat"><div class="run-detail-stat-label">Trigger</div><div class="run-detail-stat-value">' + escapeHtml(run.triggerKind || 'unknown') + '</div></div>' +
+                  '</div>' +
+                  (duration && run.completedAt ? '<div class="run-timing-bar"><div class="run-timing-fill ' + timingBarClass + '" style="width: ' + timingWidth + '%"></div></div>' : '') +
+                  (run.resultSummary ? '<div style="margin-bottom:10px;font-size:13px;color:var(--text-secondary)">' + escapeHtml(run.resultSummary) + '</div>' : '') +
+                  (run.errorMessage ? '<div style="margin-bottom:10px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--bad-muted);border:1px solid rgba(239,68,68,0.25);font-size:13px;color:var(--bad)">' + escapeHtml(run.errorMessage) + '</div>' : '') +
+                  '<div class="run-traces" id="run-traces-' + escapeHtml(String(run.id)) + '">' +
+                    '<div class="run-traces-header">Execution traces</div>' +
+                    '<div class="empty" style="font-size:12px">Click to load traces\u2026</div>' +
+                  '</div>' +
+                  '<div class="list-item-actions" style="margin-top: 12px"><button type="button" class="ghost-button" data-action="run-detail" data-id="' + escapeHtml(String(run.id)) + '">Full detail view</button></div>' +
+                '</div>' +
               '</div>';
           }).join('');
         }
@@ -3058,22 +3375,44 @@ export function renderDashboardPage(): string {
           }).join('');
         }
 
-        function renderActivityFeed(events) {
+        function renderActivityFeed(events, isFresh) {
           if (!Array.isArray(events) || events.length === 0) {
             $('activity-feed').innerHTML = '<div class="empty">No recent activity.</div>';
             return;
           }
 
-          $('activity-feed').innerHTML = events.slice(0, 15).map(function (ev) {
+          state.activityBuffer = events.slice(0, 25);
+          $('activity-feed').innerHTML = state.activityBuffer.map(function (ev, i) {
             var colorClass = timelineDotClass(ev);
             var verb = activityVerb(ev);
+            var kindClass = ev.kind || '';
+            var detailText = ev.detail ? String(ev.detail).substring(0, 100) : '';
+            var freshClass = isFresh && i === 0 ? ' fresh' : '';
             return '' +
-              '<div class="activity-item" data-action="activity-detail" data-ref-kind="' + escapeHtml(ev.refKind) + '" data-ref-id="' + escapeHtml(String(ev.refId)) + '">' +
+              '<div class="activity-item' + freshClass + '" data-action="activity-detail" data-ref-kind="' + escapeHtml(ev.refKind) + '" data-ref-id="' + escapeHtml(String(ev.refId)) + '">' +
                 '<div class="activity-dot ' + colorClass + '"></div>' +
-                '<div class="activity-body"><strong>' + escapeHtml(verb) + '</strong> ' + escapeHtml(ev.title) + '</div>' +
+                '<div class="activity-body">' +
+                  '<div class="activity-headline">' +
+                    '<span class="activity-kind-badge ' + escapeHtml(kindClass) + '">' + escapeHtml(ev.kind || 'event') + '</span>' +
+                    '<strong>' + escapeHtml(verb) + '</strong> ' + escapeHtml(ev.title) +
+                  '</div>' +
+                  (detailText ? '<div class="activity-detail">' + escapeHtml(detailText) + '</div>' : '') +
+                '</div>' +
                 '<div class="activity-time">' + escapeHtml(relativeTime(ev.timestamp)) + '</div>' +
               '</div>';
           }).join('');
+        }
+
+        function pushActivityEvent(ev) {
+          if (!ev || !ev.timestamp) return;
+          var existing = state.activityBuffer || [];
+          var isDupe = existing.some(function (e) {
+            return e.refKind === ev.refKind && e.refId === ev.refId && e.event === ev.event;
+          });
+          if (isDupe) return;
+          existing.unshift(ev);
+          if (existing.length > 25) existing.length = 25;
+          renderActivityFeed(existing, true);
         }
 
         /* ── API actions ── */
@@ -3096,6 +3435,30 @@ export function renderDashboardPage(): string {
             renderDetail({ kind: 'run', id: String(id), data: data });
           } catch (err) {
             appendMessage('system', 'Run detail', err instanceof Error ? err.message : String(err), '');
+          }
+        }
+
+        async function loadRunTraces(id) {
+          var container = $('run-traces-' + id);
+          if (!container) return;
+          container.innerHTML = '<div class="run-traces-header">Execution traces</div><div class="empty" style="font-size:12px">Loading\u2026</div>';
+          try {
+            var data = await apiFetch('/runs/' + encodeURIComponent(id));
+            var traces = Array.isArray(data.traces) ? data.traces : [];
+            if (traces.length === 0) {
+              container.innerHTML = '<div class="run-traces-header">Execution traces</div><div class="empty" style="font-size:12px">No traces recorded for this run.</div>';
+              return;
+            }
+            container.innerHTML = '<div class="run-traces-header">Execution traces (' + traces.length + ')</div>' +
+              traces.map(function (trace) {
+                return '<div class="run-trace-item">' +
+                  '<div class="run-trace-kind">' + escapeHtml(trace.eventKind || 'event') + '</div>' +
+                  '<div class="run-trace-message">' + escapeHtml(trace.message || '') + '</div>' +
+                  '<div class="run-trace-time">' + escapeHtml(relativeTime(trace.createdAt || trace.created_at)) + '</div>' +
+                '</div>';
+              }).join('');
+          } catch (err) {
+            container.innerHTML = '<div class="run-traces-header">Execution traces</div><div class="empty" style="font-size:12px">Failed to load traces.</div>';
           }
         }
 
@@ -4027,6 +4390,46 @@ export function renderDashboardPage(): string {
             }
           });
 
+          $('today-workflow-triggers').addEventListener('click', async function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLElement)) return;
+            var btn = target.closest ? target.closest('[data-action="run-workflow"]') : null;
+            if (!btn) return;
+            var slug = btn.dataset.slug;
+            if (!slug || btn.disabled) return;
+            btn.disabled = true;
+            btn.classList.add('running');
+            var origText = btn.textContent;
+            btn.textContent = '\u23F3 Running\u2026';
+            try {
+              var result = await apiFetch('/workflows/' + encodeURIComponent(slug) + '/run', { method: 'POST' });
+              btn.textContent = '\u2705 Triggered';
+              pushActivityEvent({
+                timestamp: new Date().toISOString(),
+                kind: 'workflow',
+                event: 'started',
+                title: slug,
+                detail: 'Manual run triggered from Today quick actions (run #' + (result.runId || '?') + ')',
+                refKind: 'run',
+                refId: result.runId || 0
+              });
+              setTimeout(function () {
+                btn.disabled = false;
+                btn.classList.remove('running');
+                btn.textContent = origText;
+              }, 3000);
+              await refreshDashboard();
+            } catch (err) {
+              btn.textContent = '\u274C Failed';
+              setTimeout(function () {
+                btn.disabled = false;
+                btn.classList.remove('running');
+                btn.textContent = origText;
+              }, 3000);
+              appendMessage('system', 'Workflow', err instanceof Error ? err.message : String(err), '');
+            }
+          });
+
           $('proposals-list').addEventListener('click', function (event) {
             var target = event.target;
             if (!(target instanceof HTMLElement)) {
@@ -4081,8 +4484,25 @@ export function renderDashboardPage(): string {
             if (!(target instanceof HTMLElement)) {
               return;
             }
-            if (target.dataset.action === 'run-detail') {
-              loadRunDetail(target.dataset.id);
+            var actionEl = target.closest ? target.closest('[data-action]') : target;
+            if (!actionEl) return;
+            var action = actionEl.dataset.action;
+            var id = actionEl.dataset.id;
+
+            if (action === 'toggle-run' && id) {
+              var runItem = actionEl.closest('.run-item');
+              if (runItem) {
+                var wasExpanded = runItem.classList.contains('expanded');
+                runItem.classList.toggle('expanded');
+                state.expandedRunIds[id] = !wasExpanded;
+                if (!wasExpanded) {
+                  loadRunTraces(id);
+                }
+              }
+              return;
+            }
+            if (action === 'run-detail' && id) {
+              loadRunDetail(id);
             }
           });
 

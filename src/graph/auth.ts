@@ -6,7 +6,8 @@ import { graphConfig } from "../config.js";
 
 const GRAPH_AUTH_BASE = "https://login.microsoftonline.com";
 export const GRAPH_SCOPES = ["Calendars.Read", "Mail.Read", "Mail.ReadWrite", "offline_access"];
-const REDIRECT_URI = "http://localhost:9877/oauth/callback";
+const GRAPH_SCOPE = GRAPH_SCOPES.join(" ");
+const REDIRECT_URI = "http://localhost:9877";
 const TOKEN_EXPIRY_BUFFER_MS = 5 * 60_000;
 const PKCE_TIMEOUT_MS = 5 * 60_000;
 
@@ -67,6 +68,16 @@ function parseTokenResponse(raw: unknown): TokenApiResponse {
   };
 }
 
+function logOAuthRequestBody(body: URLSearchParams): void {
+  const sanitized = new URLSearchParams(body);
+  for (const key of ["code", "code_verifier", "refresh_token"]) {
+    if (sanitized.has(key)) {
+      sanitized.set(key, "<redacted>");
+    }
+  }
+  console.log(`[max] Graph auth exchange body: ${sanitized.toString()}`);
+}
+
 export async function refreshAccessToken(refreshToken: string): Promise<StoredToken> {
   if (!graphConfig.clientId) {
     throw new Error("Graph API not configured: GRAPH_CLIENT_ID is required");
@@ -75,12 +86,12 @@ export async function refreshAccessToken(refreshToken: string): Promise<StoredTo
     grant_type: "refresh_token",
     client_id: graphConfig.clientId,
     refresh_token: refreshToken,
-    scope: GRAPH_SCOPES.join(" "),
+    scope: GRAPH_SCOPE,
   });
   const resp = await fetch(`${GRAPH_AUTH_BASE}/${graphConfig.tenantId}/oauth2/v2.0/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: body.toString(),
+    body,
   });
   if (!resp.ok) {
     throw new Error(`Token refresh failed: HTTP ${resp.status}`);
@@ -102,11 +113,13 @@ async function exchangeCodeForToken(code: string, codeVerifier: string): Promise
     code,
     redirect_uri: REDIRECT_URI,
     code_verifier: codeVerifier,
+    scope: GRAPH_SCOPE,
   });
+  logOAuthRequestBody(body);
   const resp = await fetch(`${GRAPH_AUTH_BASE}/${graphConfig.tenantId}/oauth2/v2.0/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: body.toString(),
+    body,
   });
   if (!resp.ok) {
     const text = await resp.text();
@@ -142,18 +155,14 @@ async function startPkceFlow(): Promise<StoredToken> {
   authUrl.searchParams.set("client_id", graphConfig.clientId);
   authUrl.searchParams.set("response_type", "code");
   authUrl.searchParams.set("redirect_uri", REDIRECT_URI);
-  authUrl.searchParams.set("scope", GRAPH_SCOPES.join(" "));
+  authUrl.searchParams.set("scope", GRAPH_SCOPE);
   authUrl.searchParams.set("code_challenge", codeChallenge);
   authUrl.searchParams.set("code_challenge_method", "S256");
   authUrl.searchParams.set("response_mode", "query");
 
   return new Promise((resolve, reject) => {
-    const server = createServer(async (req, res) => {
-      if (!req.url?.startsWith("/oauth/callback")) {
-        res.writeHead(404).end();
-        return;
-      }
-      const url = new URL(req.url, "http://localhost:9877");
+   const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost:9877");
       const code = url.searchParams.get("code");
       const error = url.searchParams.get("error");
       const html = (msg: string) =>

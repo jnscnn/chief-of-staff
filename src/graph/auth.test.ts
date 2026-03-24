@@ -98,7 +98,7 @@ test("refreshAccessToken sends correct grant_type and client_id in body", async 
     assert.equal(params.get("grant_type"), "refresh_token");
     assert.equal(params.get("client_id"), "test-client-id");
     assert.equal(params.get("refresh_token"), "old-refresh-token");
-    assert.ok(params.get("scope")?.includes("Calendars.Read"));
+    assert.equal(params.get("scope"), authModule.GRAPH_SCOPES.join(" "));
   } finally {
     globalThis.fetch = originalFetch;
   }

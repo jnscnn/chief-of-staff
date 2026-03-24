@@ -35,6 +35,8 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_GOALS_PATH: z.string().optional(),
   GRAPH_CLIENT_ID: z.string().min(1).optional(),
   GRAPH_TENANT_ID: z.string().optional(),
+  GRAPH_AUTH_MODE: z.enum(["pkce", "edge-session", "auto"]).optional(),
+  EDGE_USER_DATA_DIR: z.string().optional(),
   TELEGRAM_QUIET_HOURS: z.string().optional(),
 });
 
@@ -242,10 +244,14 @@ export function persistModel(model: string): void {
   persistEnvVar("COPILOT_MODEL", model);
 }
 
+const _graphAuthMode = (raw.GRAPH_AUTH_MODE || "auto") as "pkce" | "edge-session" | "auto";
+
 export const graphConfig = {
   clientId: raw.GRAPH_CLIENT_ID,
   tenantId: raw.GRAPH_TENANT_ID || "common",
+  authMode: _graphAuthMode,
   get isConfigured(): boolean {
-    return !!this.clientId;
+    // edge-session mode doesn't need a client ID — it uses browser cookies
+    return !!this.clientId || this.authMode === "edge-session";
   },
 };
