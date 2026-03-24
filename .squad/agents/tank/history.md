@@ -21,6 +21,10 @@
 - Upgraded the Decisions surface with inline entity context, inline reject-reason capture, and a recent decision-history rail while keeping SSE-driven queue updates intact.
 - Added keyboard-first polish: `Ctrl+K` or `/` opens a command palette across contacts/workstreams/proposals, `1-7` switches views, `n` stages next-meeting prep, `r` refreshes, and `j/k/a/r/e` drive proposal triage without touching the mouse.
 
+### M5 Calm Command Center shipped (2026-03-24)
+- Neo's Calm Command Center architecture was merged and the shipped implementation landed as commit `79e6874`.
+- The dashboard now ships with Today, Context, People, proposal keyboard navigation, and live SSE updates.
+
 ### M4 Batch 2 — Dashboard Surface & Notification Queue (2026-03-24)
 - Implemented `dashboard-surface.ts` with 4-tab inline keyboard UI (today/people/tasks/health). Tab callbacks use `dash:tab:{tab}:{page}` pattern; refresh uses `dash:refresh:{tab}:{page}`. Active tab wrapped in `[brackets]`.
 - Notification queue (`notification-queue.ts`) with urgent/normal/info priority tiers. Urgent bypasses quiet hours; normal batches every 15 min; info batches hourly. Dedup by `dedupKey` replaces older queued item. Morning digest flushes at quiet-hours-end.

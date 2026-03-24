@@ -2,6 +2,17 @@
 
 ## Active Decisions
 
+### 2026-07-28: Neo — M5 Calm Command Center architecture
+
+**By:** Neo  
+**Date:** 2026-07-28  
+**Status:** Finalized for implementation  
+**What:** M5 turns the existing dashboard into a calm command center by extending `renderDashboardPage()` instead of rebuilding it. It replaces the rail with `Today | Context | Decisions | Comms | Ops | People | System`, adds a second SSE channel at `/stream/dashboard` for structured live updates, and exposes `/dashboard/today`, `/dashboard/context`, and `/dashboard/briefing` while keeping zero new tools and zero new npm dependencies. Today centers calendar, next-up, and briefing replay; Context becomes the live co-work surface with workstreams, tasks, flagged emails, risks, People Radar, and Obsidian quick-linking. Keyboard-first navigation uses `t/c/d/m/o/p/s`, `j/k`, `a/r/e`, and `Ctrl+K`.
+**Why:** Keeps the dashboard dense but restrained, with real-time co-work data and no framework or tool sprawl.
+**Reference:** `.squad/decisions/inbox/neo-m5-architecture.md`
+
+---
+
 ### 2026-07-25: Neo — M1 Remembering Machine architecture locked
 
 **By:** Neo  
