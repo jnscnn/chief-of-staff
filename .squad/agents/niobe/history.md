@@ -45,3 +45,33 @@
 **Technical notes:**
 - All changes in src/api/dashboard.ts only; no new files, no new dependencies
 - All 11 existing dashboard tests pass unchanged
+
+### Wave 1 Batch 2 — Kanban, Badges, Commitment Countdown (2025-07-30)
+- Continued Wave 1 features from Neo's dashboard-evolution roadmap (W1.1, W1.3, W1.7)
+
+**1. Proposal Kanban View (W1.1 — Decisions tab)**
+- Replaced flat proposal list with 3-column CSS grid kanban: Pending → Approved → Rejected
+- Compact kanban-card components with title, kind, urgency badge, approve/reject actions
+- Applied/failed proposals grouped into Approved/Rejected columns with status annotations
+- Column headers show item count; each column is its own `.kanban-column` container
+- Decisions layout restructured from 3-column (list/detail/timeline) to 2-column (kanban+history | detail+timeline sidebar)
+- Removed proposal-filter bar (spatial layout replaces the flat status filter)
+- Proposal-filter event listener guarded with null check for backward compatibility
+
+**2. Tab Badge Counts (W1.7 — rail navigation)**
+- Added `#ops-badge` to Ops tab button (`.rail-badge` red pill, hidden when empty)
+- Ops badge shows failed workflow run count, updated via both `renderChiefOfStaffView()` (initial) and `applyLivePayload()` (SSE)
+- Decisions badge (`#decisions-badge`) and People badge (`#people-badge`) were already implemented
+
+**3. Commitment Countdown (W1.3 — Context tab)**
+- Added `atRiskCommitments` field to `DashboardContextData` interface and `buildContextPanelData()`
+- Computes top-3 nearest-deadline open/overdue commitments with days-until-deadline, contact name, and email
+- New "At-risk commitments" panel in Context tab right column (above Risk flags)
+- Countdown pill: green for >3 days, amber for ≤3 days (`.urgent`), red for overdue (`.overdue`)
+- Owner shown as mailto: link when email is available
+- Data sourced from `getCommitments()` joined with contacts for name/email
+
+**Technical notes:**
+- Changes in `src/api/dashboard.ts` (CSS, HTML, JS) and `src/api/dashboard-data.ts` (interface + data computation)
+- All 525 existing tests pass unchanged
+- Kanban cards preserve all existing interaction patterns: click-to-detail, approve/reject with rejection reason composer, j/k keyboard navigation

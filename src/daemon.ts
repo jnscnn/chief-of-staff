@@ -244,6 +244,16 @@ async function runScheduledWorkflowWithHealing(workflow: {
             resultSummary: "Vault health check completed successfully.",
           });
         }
+      } else if (workflow.slug === "daily-meeting-prep") {
+        const { prepareDailyMeetingSections } = await import("./obsidian/index.js");
+        const vaultPath = process.env.OBSIDIAN_VAULT_PATH ?? "";
+        const result = await prepareDailyMeetingSections(vaultPath);
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: `Daily meeting prep completed: ${result.meetingCount} meeting(s) prepared.`,
+          });
+        }
       } else if (workflow.slug === "overnight-consolidation") {
         const result = await runOvernightCycle();
         console.log(`[max] Overnight cycle ${result.status}: ${result.summary}`);

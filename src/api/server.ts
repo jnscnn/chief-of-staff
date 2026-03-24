@@ -719,6 +719,24 @@ app.post("/workflows/:slug/run", (req: Request, res: Response) => {
         });
         console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
       });
+  } else if (workflow.slug === "daily-meeting-prep") {
+    void import("../obsidian/index.js")
+      .then(({ prepareDailyMeetingSections }) =>
+        prepareDailyMeetingSections(process.env.OBSIDIAN_VAULT_PATH ?? ""),
+      )
+      .then((result) => {
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: `Daily meeting prep completed: ${result.meetingCount} meeting(s) prepared.`,
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
   } else {
     void runScheduledWorkflow(workflow.slug, workflow.prompt, { runId }).catch((err) => {
       console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);

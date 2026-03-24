@@ -128,3 +128,11 @@
 - Added `bot.api.setMyCommands()` call in `startBot()` (src/telegram/bot.ts) so Telegram's `/` command menu shows all 18 commands matching the `/help` handler output.
 - The call is made before `bot.start()` with a `.catch()` wrapper so a failed registration doesn't prevent the bot from starting.
 - `setMyCommands` is a one-time API call that persists on Telegram's side until explicitly changed.
+
+### Daily note meeting prep & overnight post-processing (2026-03-25)
+- Implemented Neo's meeting-notes-workflow spec: two new modules in `src/obsidian/`.
+- `daily-meeting-prep.ts` — reads cached calendar events, filters out all-day/cancelled events, resolves attendee wikilinks via `resolvePersonNotePath()`, and populates the daily note `## Meetings` section with structured `### HH:MM — Subject` placeholders. Never overwrites user content; only appends placeholders for new meetings. Creates the daily note from template if missing.
+- `meeting-postprocess.ts` — parses the `## Meetings` section to extract `#### Action Items` (checkbox lines), `#### Decisions`, and attendee names. Returns structured `MeetingPostProcessResult` for downstream processing (Todoist, relationship scoring). Supports both `**Attendees:**` and `**Teilnehmer:**` patterns.
+- Wired `daily-meeting-prep` as a native-bypass workflow in both `daemon.ts` and `server.ts` (following the established pattern for `graph-refresh`, `vault-health-check`, etc.). Added scheduler seed at 07:15 daily.
+- Added `daily_note_processing` as a new overnight phase in `src/overnight/orchestrator.ts` and `types.ts`, slotted after `vault_consolidation` and before `report`. 3-minute time budget.
+- Pattern: daily note section parsing uses line-based H2/H3 boundary detection — `## Meetings` to next `## ` is the section, `### ` within it starts meeting blocks. This is resilient to the user's mixed German/English content.

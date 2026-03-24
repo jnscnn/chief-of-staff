@@ -15,6 +15,7 @@ export type OvernightPhase =
   | "intelligence_synthesis"
   | "tomorrow_prep"
   | "vault_consolidation"
+  | "daily_note_processing"
   | "report";
 
 export interface OvernightCycleResult {
@@ -97,5 +98,6 @@ export const PHASE_TIME_BUDGETS_MS: Record<OvernightPhase, number> = {
   intelligence_synthesis: 6 * 60_000,
   tomorrow_prep: 8 * 60_000,
   vault_consolidation: 5 * 60_000,
+  daily_note_processing: 3 * 60_000,
   report: 2 * 60_000,
 };

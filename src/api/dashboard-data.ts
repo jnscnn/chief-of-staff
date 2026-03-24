@@ -233,12 +233,22 @@ export interface DashboardObsidianLink {
   }>;
 }
 
+export interface DashboardAtRiskCommitment {
+  id: number;
+  commitment: string;
+  deadline: string;
+  daysUntil: number;
+  contactName: string | null;
+  contactEmail: string | null;
+}
+
 export interface DashboardContextData {
   workstreams: DashboardWorkstreamCard[];
   tasksDueToday: DashboardTaskItem[];
   riskFlags: DashboardRiskFlag[];
   peopleRadar: DashboardPeopleRadarEntry[];
   obsidianQuickLink: DashboardObsidianLink | null;
+  atRiskCommitments: DashboardAtRiskCommitment[];
 }
 
 export interface DashboardPeopleListEntry {
@@ -1399,6 +1409,25 @@ export function buildContextPanelData(todayData?: DashboardTodayData): Dashboard
   )).length;
   const atRiskWorkstreams = workstreams.filter((workstream) => workstream.health_score <= 3).length;
 
+  const contactsById = new Map(contacts.map((c) => [c.id, c]));
+  const nowMs = new Date(today).getTime();
+  const atRiskCommitments: DashboardAtRiskCommitment[] = rawCommitments
+    .filter((c) => (c.status === "open" || c.status === "overdue") && c.deadline != null)
+    .map((c) => {
+      const daysUntil = Math.ceil((new Date(c.deadline!).getTime() - nowMs) / (1000 * 60 * 60 * 24));
+      const contact = c.contact_id != null ? contactsById.get(c.contact_id) : undefined;
+      return {
+        id: c.id,
+        commitment: c.commitment,
+        deadline: c.deadline!,
+        daysUntil,
+        contactName: contact?.name ?? null,
+        contactEmail: contact?.email ?? null,
+      };
+    })
+    .sort((a, b) => a.daysUntil - b.daysUntil)
+    .slice(0, 3);
+
   const riskFlags: DashboardRiskFlag[] = [];
   if (overdueCommitments > 0) {
     riskFlags.push({
@@ -1451,6 +1480,7 @@ export function buildContextPanelData(todayData?: DashboardTodayData): Dashboard
     riskFlags: riskFlags.slice(0, 8),
     peopleRadar,
     obsidianQuickLink,
+    atRiskCommitments,
   };
 }
 

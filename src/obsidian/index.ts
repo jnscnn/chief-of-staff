@@ -7,12 +7,18 @@ import { createOrUpdateMeetingNote, syncMeetingNotesForWindow, type MeetingNoteI
 import { updateLastContact, findPersonNote } from "./people.js";
 import { createWeeklyReviewDraft, createCurrentWeekReviewDraft, type WeeklyReviewInput } from "./weekly-review.js";
 import { runVaultHealthCheck, type VaultHealthReport } from "./vault-health.js";
+import { prepareDailyMeetingSections, type DailyMeetingPrepResult } from "./daily-meeting-prep.js";
+import { postprocessMeetingNotes, type MeetingPostProcessResult } from "./meeting-postprocess.js";
 
 export type { WriteResult, WriteOptions } from "./writer.js";
 export type { MeetingNoteInput } from "./meeting-notes.js";
 export type { WeeklyReviewInput } from "./weekly-review.js";
 export type { VaultHealthReport } from "./vault-health.js";
+export type { DailyMeetingPrepResult } from "./daily-meeting-prep.js";
+export type { MeetingPostProcessResult } from "./meeting-postprocess.js";
 export { rollbackNote } from "./writer.js";
+export { prepareDailyMeetingSections } from "./daily-meeting-prep.js";
+export { postprocessMeetingNotes } from "./meeting-postprocess.js";
 
 export async function initObsidian(): Promise<void> {
   const vaultPath = process.env.OBSIDIAN_VAULT_PATH;

@@ -906,6 +906,15 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       enabled: true,
     },
     {
+      slug: "daily-meeting-prep",
+      description: "Populate today's daily note ## Meetings section with structured placeholders from calendar data.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 15,
+      enabled: true,
+    },
+    {
       slug: "weekly-review-draft",
       description: "Create the weekly review draft note in Obsidian every Friday afternoon.",
       prompt: buildWeeklyReviewDraftPrompt(),

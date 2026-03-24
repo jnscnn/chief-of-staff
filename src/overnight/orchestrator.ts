@@ -9,6 +9,7 @@ import { consolidateMemory } from "./memory-consolidator.js";
 import { buildOvernightReport } from "./overnight-report.js";
 import { prepareTomorrow } from "./tomorrow-prep.js";
 import { consolidateVault } from "./vault-consolidator.js";
+import { postprocessMeetingNotes } from "../obsidian/meeting-postprocess.js";
 import {
   PHASE_TIME_BUDGETS_MS,
   type ConsolidationResult,
@@ -31,6 +32,7 @@ const PHASE_ORDER: OvernightPhase[] = [
   "intelligence_synthesis",
   "tomorrow_prep",
   "vault_consolidation",
+  "daily_note_processing",
   "report",
 ];
 
@@ -59,6 +61,21 @@ const PHASE_EXECUTORS: Partial<Record<OvernightPhase, PhaseExecutor>> = {
   vault_consolidation: async (runId, signal) => {
     const result = await consolidateVault(runId, signal);
     return vaultConsolidationStatsToRecord(result);
+  },
+  daily_note_processing: async (_runId, signal) => {
+    throwIfAborted(signal);
+    const vaultPath = process.env.OBSIDIAN_VAULT_PATH ?? "";
+    if (!vaultPath) {
+      return { meetings_parsed: 0, meetings_with_content: 0, action_items: 0, decisions: 0, linked_people: 0 };
+    }
+    const result = await postprocessMeetingNotes(vaultPath);
+    return {
+      meetings_parsed: result.meetingsParsed,
+      meetings_with_content: result.meetingsWithContent,
+      action_items: result.totalActionItems,
+      decisions: result.totalDecisions,
+      linked_people: result.linkedPeople.length,
+    };
   },
 };
 
@@ -239,6 +256,7 @@ function createSkippedPhases(error?: string): Record<OvernightPhase, PhaseResult
       intelligence_synthesis: createPhaseResult("skipped", error),
       tomorrow_prep: createPhaseResult("skipped", error),
       vault_consolidation: createPhaseResult("skipped", error),
+      daily_note_processing: createPhaseResult("skipped", error),
       report: createPhaseResult("skipped", error),
   };
 }
