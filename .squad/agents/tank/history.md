@@ -11,7 +11,12 @@
 
 <!-- Append learnings below -->
 
-### M6 Batch 1 — Intelligence engine core (2026-03-24)
+### Native workflow API bypass + double-execution fix (2026-07-29)
+- Fixed `src/api/server.ts` POST `/workflows/:slug/run` — added native bypass cases for `graph-refresh`, `health-refresh`, `people-notes-sync`, and `vault-health-check` so they call their native functions directly instead of falling through to the LLM orchestrator (which fails because workers lack Graph API tools). Modeled after the existing `overnight-consolidation` bypass.
+- Fixed double-execution of graph-refresh by removing `startGraphRefreshLoop()` from `src/daemon.ts`. The scheduler already handles graph-refresh via `runScheduledWorkflowWithHealing`, so the standalone interval loop was redundant. Cleaned up the now-unused import; kept `stopGraphRefreshLoop` for shutdown safety and left the function definition in `graph/index.ts` intact.
+- Pattern: native workflows (those that call native TypeScript functions rather than LLM-orchestrated prompts) must be bypassed in BOTH the scheduler path (`daemon.ts:runScheduledWorkflowWithHealing`) AND the API path (`server.ts:POST /workflows/:slug/run`).
+
+### M6 Batch 1— Intelligence engine core (2026-03-24)
 - Added durable intelligence storage in `src/store/db.ts` with `health_snapshots` for time-series workstream/work-pulse scoring and `feedback_log` for learning-loop feedback capture, both indexed for daily lookups.
 - Created `src/intelligence/` with workstream health scoring, work pulse computation and caching, compound risk detection, and feedback aggregation so Neo can quantify drift, explain pulse trends, and persist reusable risk insights without touching Batch 2 surfaces.
 
@@ -93,3 +98,8 @@
 
 - Delivered the two-batch M4 implementation: formatter/context/intent router first, then dashboard/notification queue.
 - Shipped commit `15483d3` and restarted the daemon after cutover.
+
+### Telegram command menu registration (2026-07-29)
+- Added `bot.api.setMyCommands()` call in `startBot()` (src/telegram/bot.ts) so Telegram's `/` command menu shows all 18 commands matching the `/help` handler output.
+- The call is made before `bot.start()` with a `.catch()` wrapper so a failed registration doesn't prevent the bot from starting.
+- `setMyCommands` is a one-time API call that persists on Telegram's side until explicitly changed.

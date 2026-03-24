@@ -116,3 +116,28 @@
 **Reference:** `.squad/decisions/inbox/neo-m4-architecture.md`
 
 ---
+
+### 2026-03-24: Tank — Native workflows must be bypassed in both scheduler and API paths
+
+**By:** Tank  
+**Date:** 2026-03-24  
+**Status:** Applied  
+**What:** Native workflows (`graph-refresh`, `health-refresh`, `people-notes-sync`, `vault-health-check`, `overnight-consolidation`) call native TypeScript functions directly and must bypass the LLM orchestrator. Both execution paths—daemon scheduler and API endpoint—must apply the bypass. When adding a new native workflow, bypass logic must be added in both `daemon.ts:runScheduledWorkflowWithHealing` and `server.ts:POST /workflows/:slug/run`. Standalone `setInterval` loops must not run concurrently with scheduler-managed workflows.  
+**Why:** Ensures native workflows execute correctly whether triggered from scheduler or dashboard API. Eliminates double-execution bugs from redundant interval loops.
+**Reference:** Orchestration log `.squad/orchestration-log/2026-03-24T07-44-tank.md`
+
+---
+
+### 2026-07-29: Tank — Register Telegram command menu via setMyCommands
+
+**By:** Tank  
+**Date:** 2026-07-29  
+**Status:** Applied  
+
+**What:** Added `bot.api.setMyCommands()` in `startBot()` to register all 18 bot commands with Telegram's command menu API. The call runs before `bot.start()` with a non-blocking `.catch()` so registration failure doesn't prevent the bot from starting. The command list matches the `/help` handler groupings (Workflows, Control, System).
+
+**Why:** Without `setMyCommands`, the Telegram `/` menu shows nothing — users have to memorize commands or type `/help` first. This is a one-time API call that persists on Telegram's servers until changed, so it has no runtime cost after startup.
+
+**Impact:** If new commands are added or descriptions change, the `setMyCommands` array in `startBot()` must be updated to keep the menu in sync with `/help`.
+
+---
