@@ -182,6 +182,34 @@ export function renderDashboardPage(): string {
         align-items: center;
         gap: 16px;
       }
+      .work-pulse-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg-subtle);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--text-secondary);
+      }
+      .work-pulse-badge.green {
+        color: var(--good);
+        border-color: rgba(20, 184, 166, 0.28);
+        background: var(--good-muted);
+      }
+      .work-pulse-badge.yellow {
+        color: var(--warn);
+        border-color: rgba(245, 158, 11, 0.28);
+        background: var(--warn-muted);
+      }
+      .work-pulse-badge.red {
+        color: var(--bad);
+        border-color: rgba(239, 68, 68, 0.28);
+        background: var(--bad-muted);
+      }
+      .work-pulse-badge:empty { display: none; }
       .rail-status {
         display: flex;
         align-items: center;
@@ -536,6 +564,7 @@ export function renderDashboardPage(): string {
       .attendee-health-card,
       .context-item,
       .people-radar-card,
+      .risk-card,
       .task-item,
       .note-link-card {
         border: 1px solid var(--border);
@@ -555,6 +584,19 @@ export function renderDashboardPage(): string {
       .task-item.today {
         border-color: var(--warn);
         background: var(--warn-muted);
+      }
+      .risk-card {
+        border-left: 4px solid var(--bad);
+        background: rgba(239, 68, 68, 0.08);
+      }
+      .risk-card p {
+        margin: 10px 0 0;
+        color: var(--text-secondary);
+        line-height: 1.5;
+      }
+      .trend-sparkline {
+        font-family: var(--font-mono);
+        letter-spacing: 0.08em;
       }
       .people-radar-list a,
       .note-link-card a,
@@ -1542,6 +1584,7 @@ export function renderDashboardPage(): string {
         <button class="rail-tab" data-view="system">System</button>
       </div>
       <div class="rail-right">
+        <span class="work-pulse-badge" id="work-pulse-badge"></span>
         <span class="rail-status">
           <span class="status-dot" id="connection-dot"></span>
           <span id="connection-label">Ready</span>
@@ -1613,6 +1656,17 @@ export function renderDashboardPage(): string {
                     </div>
                     <div id="today-overnight-activity">
                       <div class="empty">Loading overnight activity...</div>
+                    </div>
+                  </div>
+                  <div class="panel" style="padding: 16px">
+                    <div class="panel-header">
+                      <div>
+                        <h3>Compound risks</h3>
+                        <p>Cross-signal risks synthesized from the overnight intelligence pass.</p>
+                      </div>
+                    </div>
+                    <div id="today-compound-risks" class="today-pulse-grid">
+                      <div class="empty">Loading compound risks...</div>
                     </div>
                   </div>
                 </div>
@@ -2295,9 +2349,26 @@ export function renderDashboardPage(): string {
           return 'info';
         }
 
+        function renderWorkPulseBadge(workPulse) {
+          var badge = $('work-pulse-badge');
+          if (!badge) {
+            return;
+          }
+          if (!workPulse || typeof workPulse.score !== 'number') {
+            badge.className = 'work-pulse-badge';
+            badge.textContent = '';
+            return;
+          }
+          var color = workPulse.color || 'yellow';
+          var arrow = workPulse.trendArrow || '→';
+          badge.className = 'work-pulse-badge ' + color;
+          badge.textContent = 'Pulse ' + Math.round(workPulse.score) + ' ' + arrow;
+        }
+
         function renderTodayData(today) {
           state.todayData = today || null;
           $('today-date-label').textContent = today && today.dateLabel ? today.dateLabel : 'Today';
+          renderWorkPulseBadge(today && today.workPulse ? today.workPulse : null);
 
           var timeline = today && Array.isArray(today.timeline) ? today.timeline : [];
           $('today-timeline').innerHTML = timeline.length > 0
@@ -2413,6 +2484,27 @@ export function renderDashboardPage(): string {
               '</details>'
             : '<div class="empty">No overnight cycle data available.</div>';
 
+          var compoundRisks = today && Array.isArray(today.compoundRisks) ? today.compoundRisks : [];
+          $('today-compound-risks').innerHTML = compoundRisks.length > 0
+            ? compoundRisks.map(function (risk) {
+                var sourceLabels = Array.isArray(risk.sourceLabels) && risk.sourceLabels.length > 0
+                  ? '<div class="timeline-chip-row">' + risk.sourceLabels.map(function (label) {
+                      return '<span class="tiny-chip">' + escapeHtml(label) + '</span>';
+                    }).join('') + '</div>'
+                  : '';
+                return '' +
+                  '<div class="risk-card">' +
+                    '<div class="context-item-header">' +
+                      '<div class="context-item-title">' + escapeHtml(risk.title || 'Risk') + '</div>' +
+                      '<span class="severity-pill ' + severityClass((risk.severity || 0) >= 4 ? 'bad' : 'warn') + '">sev ' + escapeHtml(String(risk.severity || 0)) + '</span>' +
+                    '</div>' +
+                    '<div class="context-item-meta">confidence ' + escapeHtml(String(Math.round((risk.confidence || 0) * 100))) + '%</div>' +
+                    '<p>' + escapeHtml(risk.description || '') + '</p>' +
+                    sourceLabels +
+                  '</div>';
+              }).join('')
+            : '<div class="empty">No active compound risks right now.</div>';
+
           var quickActions = today && Array.isArray(today.quickActions) ? today.quickActions : [];
           $('today-quick-actions').innerHTML = quickActions.length > 0
             ? quickActions.map(function (action) {
@@ -2438,6 +2530,10 @@ export function renderDashboardPage(): string {
                     '<div class="context-item-meta">' + escapeHtml(workstream.status || 'unknown') +
                       (workstream.accountName ? ' \\u00b7 ' + escapeHtml(workstream.accountName) : '') +
                       (workstream.deadline ? ' \\u00b7 due ' + escapeHtml(workstream.deadline) : '') +
+                      (workstream.trend ? ' \\u00b7 ' + escapeHtml(workstream.trend) : '') +
+                    '</div>' +
+                    '<div class="context-item-meta trend-sparkline" style="margin-top:8px">' + escapeHtml(workstream.trendSparkline || '▁') +
+                      ' \\u00b7 30d trend' +
                     '</div>' +
                   '</div>';
               }).join('')
@@ -3363,6 +3459,7 @@ export function renderDashboardPage(): string {
             $('today-next-up').innerHTML = '<div class="empty">Paste the API token to load next-up context.</div>';
             $('today-briefing-replay').innerHTML = '<div class="empty">Paste the API token to load the briefing replay.</div>';
             $('today-overnight-activity').innerHTML = '<div class="empty">Paste the API token to load overnight activity.</div>';
+            $('today-compound-risks').innerHTML = '<div class="empty">Paste the API token to load compound risks.</div>';
             $('today-quick-actions').innerHTML = '<div class="empty">Paste the API token to enable quick actions.</div>';
             $('context-workstreams').innerHTML = '<div class="empty">Paste the API token to load context.</div>';
             $('context-tasks').innerHTML = '<div class="empty">Paste the API token to load context.</div>';
@@ -3382,6 +3479,7 @@ export function renderDashboardPage(): string {
             $('sh-atrisk-list').innerHTML = '<div class="empty">Paste the API token to load people data.</div>';
             $('sh-contacts-list').innerHTML = '<div class="empty">Paste the API token to load people data.</div>';
             $('people-contact-detail').innerHTML = '<div class="empty">Paste the API token to inspect a relationship.</div>';
+            renderWorkPulseBadge(null);
             return;
           }
 

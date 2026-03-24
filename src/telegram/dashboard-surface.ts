@@ -1,13 +1,16 @@
 import { InlineKeyboard } from "grammy";
 import {
   getDb,
+  getState,
   getWorkflowHealthScorecard,
   listAutomationProposals,
   listEntityCatalogRecords,
   type AutomationProposalRecord,
 } from "../store/db.js";
 import { buildCoreContextSnapshot } from "../memory/core-context.js";
-import { getContacts, type ContactRecord } from "../store/work-context.js";
+import { computeWorkPulse, type WorkPulseResult } from "../intelligence/work-pulse.js";
+import { listHealthSnapshots } from "../intelligence/workstream-health.js";
+import { getContacts, getWorkstreams, type ContactRecord } from "../store/work-context.js";
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
 import { toHumanizedTelegramContent } from "../humanize.js";
 import type { TelegramInlineScreen } from "./proposal-surface.js";
@@ -68,6 +71,66 @@ const TASK_GROUP_LABELS: Record<DashTaskItem["group"], string> = {
   today: "Due today",
   upcoming: "Upcoming",
 };
+
+function loadWorkPulse(): WorkPulseResult {
+  const cached = getState("work_pulse");
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached) as WorkPulseResult;
+      if (
+        typeof parsed.score === "number"
+        && typeof parsed.trend === "string"
+        && typeof parsed.snapshotDate === "string"
+        && parsed.dimensions
+      ) {
+        return {
+          score: Math.round(parsed.score),
+          dimensions: parsed.dimensions,
+          trend: parsed.trend,
+          explanation: parsed.explanation ?? "",
+          snapshotDate: parsed.snapshotDate,
+        };
+      }
+    } catch {
+      // Fall through to live computation.
+    }
+  }
+  return computeWorkPulse();
+}
+
+function getPulseTrendArrow(trend: WorkPulseResult["trend"]): string {
+  if (trend === "improving") {
+    return "↗";
+  }
+  if (trend === "declining") {
+    return "↘";
+  }
+  return "→";
+}
+
+function sparklineFromScores(scores: number[]): string {
+  if (scores.length === 0) {
+    return "▁";
+  }
+  const blocks = ["▁", "▂", "▃", "▄", "▅", "▆", "▇"];
+  const min = Math.min(...scores);
+  const max = Math.max(...scores);
+  if (max === min) {
+    return blocks[Math.max(0, Math.min(blocks.length - 1, Math.round((max / 100) * (blocks.length - 1))))].repeat(scores.length);
+  }
+  return scores.map((score) => {
+    const normalized = (score - min) / (max - min);
+    const index = Math.max(0, Math.min(blocks.length - 1, Math.round(normalized * (blocks.length - 1))));
+    return blocks[index];
+  }).join("");
+}
+
+function loadWorkstreamHealthLines(): string[] {
+  return getWorkstreams({ status: "active", limit: 5 }).map((workstream) => {
+    const snapshots = listHealthSnapshots("workstream", String(workstream.id), 30).map((snapshot) => Math.round(snapshot.score));
+    return `• ${workstream.name} — ${workstream.health_score}/10 ${sparklineFromScores(snapshots.slice(-7))}`;
+  });
+}
 
 function buildScreen(text: string, replyMarkup: InlineKeyboard): TelegramInlineScreen {
   const content = toHumanizedTelegramContent(text, { variant: "message" });
@@ -300,6 +363,7 @@ function loadLatestOvernightRun(): OvernightRunSummary | null {
     const phaseStatuses = [
       ["memory_consolidation", "Memory"],
       ["connection_discovery", "Connections"],
+      ["intelligence_synthesis", "Intelligence"],
       ["tomorrow_prep", "Tomorrow"],
       ["vault_consolidation", "Vault"],
       ["report", "Report"],
@@ -343,6 +407,12 @@ function getMemoryStats(): { activePromotions: number; pendingPromotions: number
 
 function buildTodayContent(proposals: AutomationProposalRecord[], tasks: DashTaskItem[], overnight: OvernightRunSummary | null): string {
   const lines: string[] = ["# 📅 Dashboard — Today"];
+  const workPulse = loadWorkPulse();
+
+  lines.push("", `🫀 **Work Pulse:** ${workPulse.score} ${getPulseTrendArrow(workPulse.trend)}`);
+  if (workPulse.trend === "declining" && workPulse.explanation) {
+    lines.push(workPulse.explanation);
+  }
 
   const meeting = findNextMeeting();
   if (meeting) {
@@ -531,6 +601,7 @@ function buildHealthContent(): string {
   const scorecard = getWorkflowHealthScorecard();
   const memory = getMemoryStats();
   const overnight = loadLatestOvernightRun();
+  const workstreams = loadWorkstreamHealthLines();
   const lines: string[] = ["# 💚 Dashboard — Health"];
 
   lines.push("", "**Workflow health (last 24h)**");
@@ -548,6 +619,13 @@ function buildHealthContent(): string {
   lines.push(`• Core context: ~${memory.tokenEstimate} tokens`);
   lines.push(`• Active promotions: ${memory.activePromotions}`);
   lines.push(`• Pending promotions: ${memory.pendingPromotions}`);
+
+  lines.push("", "**Workstream health**");
+  if (workstreams.length === 0) {
+    lines.push("• No active workstreams tracked.");
+  } else {
+    lines.push(...workstreams);
+  }
 
   lines.push("", "**Overnight cycle**");
   if (!overnight) {

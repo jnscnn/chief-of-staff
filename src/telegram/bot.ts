@@ -97,6 +97,7 @@ import {
   sanitizeUserFacingText,
   toHumanizedTelegramContent,
 } from "../humanize.js";
+import { logFeedback } from "../intelligence/learning-loop.js";
 import {
   parseWorkflowRunCommand,
 } from "../workflow-runs/observability.js";
@@ -1474,7 +1475,11 @@ export function createBot(): Bot {
       }
 
       const decision = action.kind === "approve" ? "approved" : "rejected";
+      const existingProposal = getAutomationProposal(action.proposalId);
       const changed = decideAutomationProposal(action.proposalId, decision);
+      if (changed && existingProposal) {
+        logFeedback(`proposal:${existingProposal.kind}`, String(action.proposalId), decision);
+      }
       if (ctx.chat?.id) {
         setLastAction(ctx.chat.id, {
           type: action.kind === "approve" ? "proposal_approve" : "proposal_reject",

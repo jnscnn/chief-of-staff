@@ -12,6 +12,7 @@ export interface PhaseResult {
 export type OvernightPhase =
   | "memory_consolidation"
   | "connection_discovery"
+  | "intelligence_synthesis"
   | "tomorrow_prep"
   | "vault_consolidation"
   | "report";
@@ -93,6 +94,7 @@ export interface OvernightCycleRunRow {
 export const PHASE_TIME_BUDGETS_MS: Record<OvernightPhase, number> = {
   memory_consolidation: 8 * 60_000,
   connection_discovery: 7 * 60_000,
+  intelligence_synthesis: 6 * 60_000,
   tomorrow_prep: 8 * 60_000,
   vault_consolidation: 5 * 60_000,
   report: 2 * 60_000,

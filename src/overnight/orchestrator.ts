@@ -1,3 +1,8 @@
+import {
+  detectCompoundRisks,
+  refreshWorkPulse,
+  refreshWorkstreamHealthSnapshots,
+} from "../intelligence/index.js";
 import { getDb, setState } from "../store/db.js";
 import { discoverConnections } from "./connection-discoverer.js";
 import { consolidateMemory } from "./memory-consolidator.js";
@@ -23,6 +28,7 @@ type PhaseExecutor = (runId: number, signal: AbortSignal) => Promise<Record<stri
 const PHASE_ORDER: OvernightPhase[] = [
   "memory_consolidation",
   "connection_discovery",
+  "intelligence_synthesis",
   "tomorrow_prep",
   "vault_consolidation",
   "report",
@@ -36,6 +42,15 @@ const PHASE_EXECUTORS: Partial<Record<OvernightPhase, PhaseExecutor>> = {
   connection_discovery: async (runId, signal) => {
     const result = await discoverConnections(runId, signal);
     return discoveryStatsToRecord(result);
+  },
+  intelligence_synthesis: async (runId, signal) => {
+    throwIfAborted(signal);
+    const workstreams = refreshWorkstreamHealthSnapshots();
+    throwIfAborted(signal);
+    const pulse = refreshWorkPulse();
+    throwIfAborted(signal);
+    const risks = detectCompoundRisks({ cycleRunId: runId });
+    return intelligenceSynthesisStatsToRecord(workstreams.length, pulse.score, risks.length);
   },
   tomorrow_prep: async (runId, signal) => {
     const result = await prepareTomorrow(runId, signal);
@@ -218,12 +233,13 @@ async function executePhase(
 }
 
 function createSkippedPhases(error?: string): Record<OvernightPhase, PhaseResult> {
-  return {
-    memory_consolidation: createPhaseResult("skipped", error),
-    connection_discovery: createPhaseResult("skipped", error),
-    tomorrow_prep: createPhaseResult("skipped", error),
-    vault_consolidation: createPhaseResult("skipped", error),
-    report: createPhaseResult("skipped", error),
+    return {
+      memory_consolidation: createPhaseResult("skipped", error),
+      connection_discovery: createPhaseResult("skipped", error),
+      intelligence_synthesis: createPhaseResult("skipped", error),
+      tomorrow_prep: createPhaseResult("skipped", error),
+      vault_consolidation: createPhaseResult("skipped", error),
+      report: createPhaseResult("skipped", error),
   };
 }
 
@@ -321,6 +337,18 @@ function tomorrowPrepStatsToRecord(result: TomorrowPrepResult): Record<string, n
   };
 }
 
+function intelligenceSynthesisStatsToRecord(
+  workstreamsScored: number,
+  pulseScore: number,
+  risksDetected: number,
+): Record<string, number> {
+  return {
+    workstreamsScored,
+    pulseScore,
+    risksDetected,
+  };
+}
+
 function vaultConsolidationStatsToRecord(result: VaultConsolidationResult): Record<string, number> {
   return {
     linksSuggested: result.linksSuggested,
@@ -345,6 +373,12 @@ function getAbortMessage(reason: unknown): string {
   }
 
   return typeof reason === "string" ? reason : "Phase timed out.";
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw signal.reason instanceof Error ? signal.reason : new Error(getAbortMessage(signal.reason));
+  }
 }
 
 function isAbortError(error: unknown): boolean {

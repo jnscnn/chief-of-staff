@@ -11,6 +11,7 @@ import {
   buildTaskSyncPrompt,
   buildWeeklyReviewDraftPrompt,
   computeNextRun,
+  getDayProfile,
   getDayShape,
   resolveAutopilotMode,
 } from "./index.js";
@@ -160,6 +161,40 @@ test("day shape detection classifies heavy, normal, and light meeting loads", ()
   assert.equal(getDayShape(now, [makeEvent(9), makeEvent(13)]), "normal");
   assert.equal(getDayShape(now, [makeEvent(10)]), "light");
   assert.equal(getDayShape(now, null), "light");
+});
+
+test("day profile returns richer meeting telemetry", () => {
+  const now = new Date("2026-07-24T08:00:00");
+  const events = [
+    {
+      id: "evt-1",
+      subject: "Customer review",
+      start: "2026-07-24T09:00:00",
+      end: "2026-07-24T10:00:00",
+      attendees: [{ name: "Alex", email: "alex@contoso.com" }],
+      teamsLink: null,
+      location: null,
+      bodyPreview: null,
+    },
+    {
+      id: "evt-2",
+      subject: "Internal sync",
+      start: "2026-07-24T10:10:00",
+      end: "2026-07-24T11:10:00",
+      attendees: [{ name: "Sam", email: "sam@microsoft.com" }],
+      teamsLink: null,
+      location: null,
+      bodyPreview: null,
+    },
+  ];
+
+  assert.deepEqual(getDayProfile(now, events), {
+    meetingCount: 2,
+    meetingHours: 2,
+    hasExternalMeetings: true,
+    backToBackCount: 1,
+    shape: "normal",
+  });
 });
 
 test("morning brief prompt includes adaptive day-shape guidance and empty-section guardrails", () => {

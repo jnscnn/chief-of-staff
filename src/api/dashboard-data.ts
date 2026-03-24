@@ -1,4 +1,6 @@
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
+import { computeWorkPulse, type WorkPulseResult } from "../intelligence/work-pulse.js";
+import { listHealthSnapshots } from "../intelligence/workstream-health.js";
 import {
   computeAllHealthScores,
   computeHealthScore,
@@ -76,6 +78,12 @@ interface NoteMetadata {
   path?: string;
 }
 
+interface RiskEntityRef {
+  type?: string;
+  id?: string;
+  name?: string;
+}
+
 export interface DashboardTaskItem {
   id: string;
   title: string;
@@ -120,6 +128,23 @@ export interface DashboardBriefingReplay {
   sections: DashboardBriefingSection[];
 }
 
+export interface DashboardWorkPulse {
+  score: number;
+  trend: "improving" | "stable" | "declining";
+  explanation: string;
+  trendArrow: string;
+  color: "green" | "yellow" | "red";
+}
+
+export interface DashboardCompoundRiskCard {
+  id: number;
+  title: string;
+  description: string;
+  severity: number;
+  confidence: number;
+  sourceLabels: string[];
+}
+
 export interface DashboardOvernightActivity {
   runId: number | null;
   startedAt: string | null;
@@ -157,6 +182,8 @@ export interface DashboardTodayData {
   nextUp: DashboardNextUp | null;
   briefingReplay: DashboardBriefingReplay;
   overnightActivity: DashboardOvernightActivity;
+  workPulse: DashboardWorkPulse;
+  compoundRisks: DashboardCompoundRiskCard[];
   quickActions: DashboardQuickAction[];
 }
 
@@ -167,6 +194,8 @@ export interface DashboardWorkstreamCard {
   healthScore: number;
   deadline: string | null;
   accountName: string | null;
+  trend: "improving" | "stable" | "declining";
+  trendSparkline: string;
 }
 
 export interface DashboardRiskFlag {
@@ -386,6 +415,154 @@ function parseStatsRecord(statsJson: string | null): Record<string, number> {
   } catch {
     return {};
   }
+}
+
+const RISK_SEVERITY_BY_TITLE: Record<string, number> = {
+  "Unprepped meeting": 4,
+  "Workstream spiral": 5,
+  "Commitment cluster": 4,
+  "Calendar burnout": 3,
+  "Stakeholder drift": 4,
+  "Follow-through gap": 3,
+};
+
+function parseRiskSourceEntities(sourceEntitiesJson: string | null): RiskEntityRef[] {
+  if (!sourceEntitiesJson) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(sourceEntitiesJson) as unknown;
+    return Array.isArray(parsed) ? parsed as RiskEntityRef[] : [];
+  } catch {
+    return [];
+  }
+}
+
+function getPulseColor(score: number): "green" | "yellow" | "red" {
+  if (score >= 70) {
+    return "green";
+  }
+  if (score >= 40) {
+    return "yellow";
+  }
+  return "red";
+}
+
+function getPulseTrendArrow(trend: DashboardWorkPulse["trend"]): string {
+  if (trend === "improving") {
+    return "↗";
+  }
+  if (trend === "declining") {
+    return "↘";
+  }
+  return "→";
+}
+
+function loadWorkPulseData(): DashboardWorkPulse {
+  const cached = getState("work_pulse");
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached) as Partial<WorkPulseResult>;
+      if (
+        typeof parsed.score === "number"
+        && typeof parsed.trend === "string"
+        && typeof parsed.snapshotDate === "string"
+        && parsed.dimensions
+      ) {
+        return {
+          score: Math.round(parsed.score),
+          trend: parsed.trend,
+          explanation: typeof parsed.explanation === "string" ? parsed.explanation : "",
+          trendArrow: getPulseTrendArrow(parsed.trend),
+          color: getPulseColor(parsed.score),
+        };
+      }
+    } catch {
+      // Fall through to live computation.
+    }
+  }
+
+  const pulse = computeWorkPulse();
+  return {
+    score: pulse.score,
+    trend: pulse.trend,
+    explanation: pulse.explanation,
+    trendArrow: getPulseTrendArrow(pulse.trend),
+    color: getPulseColor(pulse.score),
+  };
+}
+
+function sparklineFromScores(scores: number[]): string {
+  if (scores.length === 0) {
+    return "▁";
+  }
+
+  const blocks = ["▁", "▂", "▃", "▄", "▅", "▆", "▇"];
+  const min = Math.min(...scores);
+  const max = Math.max(...scores);
+  if (max === min) {
+    return blocks[Math.max(0, Math.min(blocks.length - 1, Math.round((max / 100) * (blocks.length - 1))))].repeat(scores.length);
+  }
+
+  return scores.map((score) => {
+    const normalized = (score - min) / (max - min);
+    const index = Math.max(0, Math.min(blocks.length - 1, Math.round(normalized * (blocks.length - 1))));
+    return blocks[index];
+  }).join("");
+}
+
+function getWorkstreamTrend(
+  workstreamId: number,
+  fallbackScore: number,
+): Pick<DashboardWorkstreamCard, "trend" | "trendSparkline"> {
+  const snapshots = listHealthSnapshots("workstream", String(workstreamId), 30);
+  const scores = snapshots.map((snapshot) => Math.round(snapshot.score));
+  if (scores.length === 0) {
+    scores.push(fallbackScore * 10);
+  }
+  const latest = scores[scores.length - 1] ?? fallbackScore * 10;
+  const prior = scores.length > 1 ? scores[scores.length - 2] : latest;
+  const delta = latest - prior;
+  return {
+    trend: delta >= 5 ? "improving" : delta <= -5 ? "declining" : "stable",
+    trendSparkline: sparklineFromScores(scores.slice(-7)),
+  };
+}
+
+function loadCompoundRiskCards(limit = 3): DashboardCompoundRiskCard[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT id, title, description, confidence, source_entities_json, created_at
+    FROM connection_insights
+    WHERE insight_type = 'risk'
+      AND dismissed = 0
+      AND (expires_at IS NULL OR datetime(expires_at) >= datetime('now'))
+    ORDER BY created_at DESC, id DESC
+  `).all() as Array<{
+    id: number;
+    title: string;
+    description: string;
+    confidence: number;
+    source_entities_json: string | null;
+    created_at: string;
+  }>;
+
+  return rows
+    .map((row) => ({
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      severity: RISK_SEVERITY_BY_TITLE[row.title] ?? 1,
+      confidence: row.confidence ?? 0,
+      sourceLabels: parseRiskSourceEntities(row.source_entities_json)
+        .map((entity) => entity.name?.trim())
+        .filter((name): name is string => Boolean(name))
+        .slice(0, 4),
+      createdAt: row.created_at,
+    }))
+    .sort((left, right) => right.severity - left.severity || right.confidence - left.confidence || right.createdAt.localeCompare(left.createdAt))
+    .slice(0, limit)
+    .map(({ createdAt: _createdAt, ...row }) => row);
 }
 
 function splitBriefingSections(report: string): DashboardBriefingSection[] {
@@ -741,12 +918,13 @@ function buildOvernightActivity(): DashboardOvernightActivity {
     memoryChanges: stats.memoryChanges ?? ((stats.promoted ?? 0) + (stats.merged ?? 0) + (stats.demoted ?? 0)),
     connectionInsights: stats.insightsDiscovered ?? stats.insightCount ?? 0,
     vaultUpdates: (stats.notesUpdated ?? 0) + (stats.linksSuggested ?? 0),
-    phaseStatuses: [
-      ["memory_consolidation", "Memory"],
-      ["connection_discovery", "Connections"],
-      ["tomorrow_prep", "Tomorrow"],
-      ["vault_consolidation", "Vault"],
-      ["report", "Report"],
+     phaseStatuses: [
+       ["memory_consolidation", "Memory"],
+       ["connection_discovery", "Connections"],
+       ["intelligence_synthesis", "Intelligence"],
+       ["tomorrow_prep", "Tomorrow"],
+       ["vault_consolidation", "Vault"],
+       ["report", "Report"],
     ].map(([key, label]) => ({
       label,
       status: phases[key]?.status ?? "unknown",
@@ -1176,6 +1354,8 @@ export function buildTodayPanelData(): DashboardTodayData {
   const timeline = buildTodayTimeline(contactsByEmail, commitmentsByContact, prepByMeetingId);
   const nextUp = buildNextUp(timeline, prepByMeetingId);
   const overnightActivity = buildOvernightActivity();
+  const workPulse = loadWorkPulseData();
+  const compoundRisks = loadCompoundRiskCards(3);
 
   return {
     dateLabel: new Date().toLocaleDateString("en-US", {
@@ -1187,6 +1367,8 @@ export function buildTodayPanelData(): DashboardTodayData {
     nextUp,
     briefingReplay: buildBriefingReplay(overnightActivity),
     overnightActivity,
+    workPulse,
+    compoundRisks,
     quickActions: buildTodayQuickActions(nextUp),
   };
 }
@@ -1249,6 +1431,7 @@ export function buildContextPanelData(todayData?: DashboardTodayData): Dashboard
       healthScore: workstream.health_score,
       deadline: workstream.deadline,
       accountName: workstream.account_id != null ? accountMap.get(workstream.account_id) ?? null : null,
+      ...getWorkstreamTrend(workstream.id, workstream.health_score ?? 0),
     })),
     tasks,
     peopleRadar,
@@ -1262,6 +1445,7 @@ export function buildContextPanelData(todayData?: DashboardTodayData): Dashboard
       healthScore: workstream.health_score,
       deadline: workstream.deadline,
       accountName: workstream.account_id != null ? accountMap.get(workstream.account_id) ?? null : null,
+      ...getWorkstreamTrend(workstream.id, workstream.health_score ?? 0),
     })),
     tasksDueToday: tasks.slice(0, 8),
     riskFlags: riskFlags.slice(0, 8),

@@ -11,6 +11,16 @@
 
 <!-- Append learnings below -->
 
+### M6 Batch 1 — Intelligence engine core (2026-03-24)
+- Added durable intelligence storage in `src/store/db.ts` with `health_snapshots` for time-series workstream/work-pulse scoring and `feedback_log` for learning-loop feedback capture, both indexed for daily lookups.
+- Created `src/intelligence/` with workstream health scoring, work pulse computation and caching, compound risk detection, and feedback aggregation so Neo can quantify drift, explain pulse trends, and persist reusable risk insights without touching Batch 2 surfaces.
+
+### M6 Batch 2 — Overnight + surfaces + adaptive briefing (2026-03-24)
+- Added an `intelligence_synthesis` overnight phase that rescrores active workstreams, refreshes the cached work pulse, persists compound risks into `connection_insights`, and carries the new phase through overnight status/reporting surfaces.
+- The morning brief now derives a richer `getDayProfile()`, opens with work pulse, injects the top unsurfaced compound risks, marks surfaced risks in SQLite, and shifts emphasis for heavy vs. light days without changing the existing briefing contract.
+- Browser and Telegram surfaces now expose work pulse and workstream trend signal directly: the dashboard rail carries a pulse badge plus Today risk cards and Context sparklines, while `/status` and the Telegram dashboard now show pulse/trend plus health summaries.
+- Proposal approvals and rejections now write `feedback_log` entries from both Telegram and the dashboard API path, so the learning loop can aggregate real operator decisions across surfaces.
+
 ### M5 Batch 1 — Today panel, dashboard SSE, context panel (2026-03-24)
 - Added a dedicated `/stream/dashboard` SSE channel plus a shared dashboard-event bus. Proposal/workflow/calendar/contact/commitment updates now fan out as structured live payloads for the browser dashboard without disturbing the existing chat stream.
 - Extended the dashboard with `Today` and `Context` views. Today now renders calendar timeline, next-up prep, briefing replay, overnight activity, and embedded executive pulse; Context now surfaces workstreams, due tasks, risk flags, people radar, and Obsidian quick-linking from existing data sources.

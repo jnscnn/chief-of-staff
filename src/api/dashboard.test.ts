@@ -75,6 +75,7 @@ test("dashboard page renders the multi-view navigation rail", () => {
   assert.match(page, /class="rail"/);
   assert.match(page, /rail-brand/);
   assert.match(page, /rail-view-title/);
+  assert.match(page, /id="work-pulse-badge"/);
   assert.match(page, /id="view-title"/);
   assert.match(page, /rail-tab.*data-view="today"/);
   assert.match(page, /rail-tab.*data-view="context"/);
@@ -108,6 +109,8 @@ test("dashboard page includes view switching and token drawer logic", () => {
 
 test("dashboard page includes people panel and keyboard navigation affordances", () => {
   const page = renderDashboardPage();
+  assert.match(page, /Compound risks/);
+  assert.match(page, /id="today-compound-risks"/);
   assert.match(page, /id="people-radar-list"/);
   assert.match(page, /id="people-contact-detail"/);
   assert.match(page, /id="people-account-filter"/);

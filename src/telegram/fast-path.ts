@@ -2,6 +2,7 @@ import { config } from "../config.js";
 import { getWorkers } from "../copilot/orchestrator.js";
 import {
   getDb,
+  getState,
   getWorkflowHealthScorecard,
   listAutomationProposals,
   listWorkflowRuns,
@@ -9,6 +10,7 @@ import {
 } from "../store/db.js";
 import { getContacts } from "../store/work-context.js";
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
+import { computeWorkPulse, type WorkPulseResult } from "../intelligence/work-pulse.js";
 import { toHumanizedTelegramContent } from "../humanize.js";
 import { buildContextualPalette, buildStatusCard, mergeInlineKeyboards } from "./command-palette.js";
 import type { TelegramInlineScreen } from "./proposal-surface.js";
@@ -205,12 +207,50 @@ function trendEmoji(delta: number): string {
   return TELEGRAM_EMOJI.trend.stable;
 }
 
+function loadWorkPulse(): WorkPulseResult {
+  const cached = getState("work_pulse");
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached) as WorkPulseResult;
+      if (
+        typeof parsed.score === "number"
+        && typeof parsed.trend === "string"
+        && typeof parsed.snapshotDate === "string"
+        && parsed.dimensions
+      ) {
+        return {
+          score: Math.round(parsed.score),
+          dimensions: parsed.dimensions,
+          trend: parsed.trend,
+          explanation: parsed.explanation ?? "",
+          snapshotDate: parsed.snapshotDate,
+        };
+      }
+    } catch {
+      // Fall through to live computation.
+    }
+  }
+
+  return computeWorkPulse();
+}
+
+function getPulseTrendArrow(trend: WorkPulseResult["trend"]): string {
+  if (trend === "improving") {
+    return TELEGRAM_EMOJI.trend.up;
+  }
+  if (trend === "declining") {
+    return TELEGRAM_EMOJI.trend.down;
+  }
+  return TELEGRAM_EMOJI.trend.stable;
+}
+
 export function buildFastStatusResponse(): TelegramInlineScreen {
   const workers = Array.from(getWorkers().values());
   const recentRuns = listWorkflowRuns({ limit: 20 });
   const failedRuns = listWorkflowRuns({ status: "failed", limit: 20 });
   const pendingProposals = listAutomationProposals("pending", 100);
   const workflowHealth = getWorkflowHealthScorecard();
+  const workPulse = loadWorkPulse();
 
   const statusCard = buildStatusCard(
     { model: config.copilotModel },
@@ -219,9 +259,15 @@ export function buildFastStatusResponse(): TelegramInlineScreen {
     { pending: pendingProposals.length },
     workflowHealth,
   );
+  const statusText = [
+    statusCard.text,
+    "",
+    `🫀 **Work Pulse:** ${workPulse.score} ${getPulseTrendArrow(workPulse.trend)}`,
+    ...(workPulse.trend === "declining" && workPulse.explanation ? [workPulse.explanation] : []),
+  ].join("\n");
 
   return buildScreen(
-    statusCard.text,
+    statusText,
     mergeInlineKeyboards(statusCard.keyboard, buildContextualPalette("system_status")) ?? statusCard.keyboard,
   );
 }

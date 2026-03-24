@@ -1105,6 +1105,28 @@ export function getDb(): Database.Database {
       )
     `);
     db.exec(`
+      CREATE TABLE IF NOT EXISTS health_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_type TEXT NOT NULL CHECK(entity_type IN ('workstream', 'work_pulse')),
+        entity_id TEXT NOT NULL,
+        score REAL NOT NULL CHECK(score BETWEEN 0 AND 100),
+        signals_json TEXT NOT NULL,
+        snapshot_date DATE NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(entity_type, entity_id, snapshot_date)
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS feedback_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL,
+        item_id TEXT,
+        action TEXT NOT NULL CHECK(action IN ('approved','rejected','edited','expanded','dismissed','ignored')),
+        context_json TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
       CREATE INDEX IF NOT EXISTS idx_stakeholder_decisions_contact
       ON stakeholder_decisions (contact_id, created_at DESC)
     `);
@@ -1147,6 +1169,14 @@ export function getDb(): Database.Database {
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_health_history_date
       ON relationship_health_history(snapshot_date DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_health_snapshots_lookup
+      ON health_snapshots (entity_type, entity_id, snapshot_date DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_feedback_log_category
+      ON feedback_log (category, created_at DESC)
     `);
   }
   return db;

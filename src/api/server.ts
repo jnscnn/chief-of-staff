@@ -36,6 +36,7 @@ import {
   type AutomationProposalStatus,
 } from "../store/db.js";
 import { queueApprovedProposalExecution } from "../automation/execution.js";
+import { logFeedback } from "../intelligence/learning-loop.js";
 import { listSkills, removeSkill } from "../copilot/skills.js";
 import { restartDaemon } from "../daemon.js";
 import { API_TOKEN_PATH, ensureMaxHome } from "../paths.js";
@@ -765,6 +766,7 @@ app.post("/proposals/:id/decision", (req: Request, res: Response) => {
     res.status(409).json({ error: `Automation proposal #${id} could not be updated.` });
     return;
   }
+  logFeedback(`proposal:${proposal.kind}`, String(id), decision);
 
   if (decision === "approved") {
     queueApprovedProposalExecution(

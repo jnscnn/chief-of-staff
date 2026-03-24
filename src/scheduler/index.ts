@@ -1,6 +1,7 @@
 import {
   createWorkflowRun,
   failWorkflowRun,
+  getDb,
   getState,
   listScheduledWorkflows,
   markScheduledWorkflowRun,
@@ -15,6 +16,7 @@ import {
 import { chiefOfStaffProfile } from "../config.js";
 import { isWorkIqHealthy } from "../copilot/workiq.js";
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
+import { computeWorkPulse, type WorkPulseResult } from "../intelligence/work-pulse.js";
 import { getRiskFlags, markOverdueCommitments } from "../store/stakeholder-memory.js";
 import { buildReflectionPrompt } from "../store/session-reflections.js";
 import { getOverdueCommitmentsSection, getPeopleRadar, getWeeklyRelationshipDelta } from "../relationships/index.js";
@@ -116,29 +118,183 @@ function isSameLocalDay(left: Date, right: Date): boolean {
     && left.getDate() === right.getDate();
 }
 
-function countTodaysMeetings(now: Date, events: CalendarEvent[] | null): number {
+function getTodaysMeetings(now: Date, events: CalendarEvent[] | null): CalendarEvent[] {
   if (!events || events.length === 0) {
-    return 0;
+    return [];
   }
 
-  return events.reduce((count, event) => {
+  return events.filter((event) => {
     if (!event.start) {
-      return count;
+      return false;
     }
     const start = new Date(event.start);
-    return Number.isNaN(start.getTime()) || !isSameLocalDay(start, now) ? count : count + 1;
+    return !Number.isNaN(start.getTime()) && isSameLocalDay(start, now);
+  });
+}
+
+function getMeetingHours(events: CalendarEvent[]): number {
+  return events.reduce((total, event) => {
+    const start = new Date(event.start).getTime();
+    const end = new Date(event.end).getTime();
+    if (Number.isNaN(start) || Number.isNaN(end) || end <= start) {
+      return total;
+    }
+    return total + ((end - start) / (60 * 60 * 1000));
   }, 0);
 }
 
+function countBackToBackMeetings(events: CalendarEvent[]): number {
+  const ordered = [...events]
+    .map((event) => ({
+      start: new Date(event.start).getTime(),
+      end: new Date(event.end).getTime(),
+    }))
+    .filter((event) => Number.isFinite(event.start) && Number.isFinite(event.end) && event.end > event.start)
+    .sort((left, right) => left.start - right.start);
+
+  let count = 0;
+  for (let index = 1; index < ordered.length; index += 1) {
+    const gapMinutes = (ordered[index].start - ordered[index - 1].end) / 60_000;
+    if (gapMinutes <= 15) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function hasExternalMeetings(events: CalendarEvent[]): boolean {
+  return events.some((event) => event.attendees.some((attendee) =>
+    !attendee.email.toLowerCase().endsWith("@microsoft.com") && !attendee.email.toLowerCase().endsWith("@onmicrosoft.com")
+  ));
+}
+
+function loadWorkPulseSummary(): WorkPulseResult {
+  const cached = getState("work_pulse");
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached) as WorkPulseResult;
+      if (
+        typeof parsed.score === "number"
+        && typeof parsed.trend === "string"
+        && typeof parsed.snapshotDate === "string"
+        && parsed.dimensions
+      ) {
+        return {
+          score: Math.round(parsed.score),
+          dimensions: parsed.dimensions,
+          trend: parsed.trend,
+          explanation: parsed.explanation ?? "",
+          snapshotDate: parsed.snapshotDate,
+        };
+      }
+    } catch {
+      // Fall through to live computation.
+    }
+  }
+  return computeWorkPulse();
+}
+
+const RISK_SEVERITY_BY_TITLE: Record<string, number> = {
+  "Unprepped meeting": 4,
+  "Workstream spiral": 5,
+  "Commitment cluster": 4,
+  "Calendar burnout": 3,
+  "Stakeholder drift": 4,
+  "Follow-through gap": 3,
+};
+
+interface BriefingCompoundRisk {
+  id: number;
+  title: string;
+  description: string;
+  severity: number;
+}
+
+function loadTopCompoundRisks(limit = 3): BriefingCompoundRisk[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT id, title, description, confidence, created_at
+    FROM connection_insights
+    WHERE insight_type = 'risk'
+      AND surfaced = 0
+      AND dismissed = 0
+      AND (expires_at IS NULL OR datetime(expires_at) >= datetime('now'))
+    ORDER BY created_at DESC, id DESC
+  `).all() as Array<{
+    id: number;
+    title: string;
+    description: string;
+    confidence: number;
+    created_at: string;
+  }>;
+
+  return rows
+    .map((row) => ({
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      severity: RISK_SEVERITY_BY_TITLE[row.title] ?? 1,
+      confidence: row.confidence ?? 0,
+      createdAt: row.created_at,
+    }))
+    .sort((left, right) => right.severity - left.severity || right.confidence - left.confidence || right.createdAt.localeCompare(left.createdAt))
+    .slice(0, limit)
+    .map(({ id, title, description, severity }) => ({ id, title, description, severity }));
+}
+
+function markConnectionInsightsSurfaced(ids: number[]): void {
+  if (ids.length === 0) {
+    return;
+  }
+
+  const db = getDb();
+  const markSurfaced = db.prepare(`
+    UPDATE connection_insights
+    SET surfaced = 1,
+        surfaced_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `);
+
+  db.transaction((insightIds: number[]) => {
+    for (const id of insightIds) {
+      markSurfaced.run(id);
+    }
+  })(ids);
+}
+
+export interface DayProfile {
+  meetingCount: number;
+  meetingHours: number;
+  hasExternalMeetings: boolean;
+  backToBackCount: number;
+  shape: "heavy" | "normal" | "light";
+}
+
+export function getDayProfile(
+  now = new Date(),
+  events: CalendarEvent[] | null = getCachedCalendarEvents(),
+): DayProfile {
+  const todaysMeetings = getTodaysMeetings(now, events);
+  const meetingCount = todaysMeetings.length;
+  const meetingHours = Number(getMeetingHours(todaysMeetings).toFixed(1));
+  const backToBackCount = countBackToBackMeetings(todaysMeetings);
+  const shape = meetingCount >= 4 || meetingHours >= 5 || backToBackCount >= 2
+    ? "heavy"
+    : meetingCount <= 1 && meetingHours <= 1.5
+      ? "light"
+      : "normal";
+
+  return {
+    meetingCount,
+    meetingHours,
+    hasExternalMeetings: hasExternalMeetings(todaysMeetings),
+    backToBackCount,
+    shape,
+  };
+}
+
 export function getDayShape(now = new Date(), events: CalendarEvent[] | null = getCachedCalendarEvents()): "heavy" | "normal" | "light" {
-  const meetingCount = countTodaysMeetings(now, events);
-  if (meetingCount >= 4) {
-    return "heavy";
-  }
-  if (meetingCount <= 1) {
-    return "light";
-  }
-  return "normal";
+  return getDayProfile(now, events).shape;
 }
 
 function formatPeopleRadarSection(topN = 5): string {
@@ -166,7 +322,11 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   const overdueCommitmentsSection = getOverdueCommitmentsSection();
   const relationshipRiskFlags = getRiskFlags();
   const overnightReport = getState("overnight_report");
-  const dayShape = getDayShape();
+  const dayProfile = getDayProfile();
+  const workPulse = loadWorkPulseSummary();
+  const compoundRisks = loadTopCompoundRisks(3);
+  markConnectionInsightsSurfaced(compoundRisks.map((risk) => risk.id));
+  const workPulseIntro = `Work pulse: ${workPulse.score} (${workPulse.trend}).${workPulse.trend === "declining" && workPulse.explanation ? ` ${workPulse.explanation}` : ""}`;
   const lines = [
     "Run the morning briefing using the `briefings` skill.",
     "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
@@ -182,22 +342,23 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     overnightReport
       ? "When the overnight report includes pre-computed meeting or attendee context, weave it into the relevant Timeline and Risk flags discussion."
       : "",
+    workPulseIntro,
     "Summarize what moved overnight, today's meetings, overdue follow-ups, blocked tasks, and recommended next actions.",
-    "When there is actionable content, structure the final briefing with exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Priority alignment`, `Risk flags`, and `Health`. Do not add other top-level headings.",
+    "When there is actionable content, structure the final briefing with exactly these top-level sections in this order: `Timeline`, `Email highlights`, `Open items`, `Priority alignment`, `Risk flags`, and `Health`. Do not add other top-level headings unless you insert a `⚠️ Compound Risks` subsection inside `Risk flags`.",
     "Adapt your output length and focus to the day's shape. Skip empty sections entirely — never show 'Nothing to report'. If nothing is actionable, say so in one line.",
     TELEGRAM_SUMMARY_STYLE_GUIDANCE,
   ].filter((line) => line.length > 0);
-  if (dayShape === "heavy") {
+  if (dayProfile.shape === "heavy") {
     lines.push(
-      "Today's calendar is heavy (4+ meetings). Lead with meeting prep and timeline risk, explicitly flag back-to-backs or missing buffer, and keep the task/follow-up coverage short unless it is urgent for today.",
+      `Today's calendar is heavy (${dayProfile.meetingCount} meetings / ${dayProfile.meetingHours}h, ${dayProfile.backToBackCount} back-to-back chains). Lead with meeting prep and timeline risk, explicitly flag back-to-backs or missing buffer, keep task detail short unless it is urgent today, and prioritize external meeting prep when present.`,
     );
-  } else if (dayShape === "light") {
+  } else if (dayProfile.shape === "light") {
     lines.push(
-      "Today's calendar is light (0-1 meetings). Lead with tasks, follow-ups, and focus opportunities. Call out the best deep-work windows and keep meeting coverage brief unless a meeting clearly needs prep.",
+      `Today's calendar is light (${dayProfile.meetingCount} meetings / ${dayProfile.meetingHours}h). Lead with strategic items, relationship maintenance, and focus opportunities. Call out the best deep-work windows, recommend proactive follow-through, and keep meeting coverage brief unless a meeting clearly needs prep.`,
     );
   } else {
     lines.push(
-      "Today's calendar is balanced (2-3 meetings). Keep a balanced split between meeting prep, inbox movement, and the highest-value tasks/follow-ups.",
+      `Today's calendar is balanced (${dayProfile.meetingCount} meetings / ${dayProfile.meetingHours}h). Keep a balanced split between meeting prep, inbox movement, and the highest-value tasks/follow-ups.`,
     );
   }
   appendSharedWorkflowDedupLines(lines, {
@@ -248,6 +409,14 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   if (relationshipRiskFlags.length > 0) {
     lines.push(
       `Use this current relationship risk context as additional evidence in \`Risk flags\`:\n${relationshipRiskFlags.join("\n")}`,
+    );
+  }
+  if (compoundRisks.length > 0) {
+    lines.push(
+      "Add a `⚠️ Compound Risks` subsection inside `Risk flags` and keep it to the top 3 most severe unsurfaced risks.",
+    );
+    lines.push(
+      `Use these precomputed compound risks as evidence in \`Risk flags\`:\n${compoundRisks.map((risk) => `- ${risk.title} (severity ${risk.severity}): ${risk.description}`).join("\n")}`,
     );
   }
   if (peopleRadarSection) {
