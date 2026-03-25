@@ -11,6 +11,10 @@
 
 <!-- Append learnings below -->
 
+### Remaining SOP wiring in system message (2026-03-25)
+- `src/copilot/system-message.ts` keeps the operational playbook easiest to maintain as separate template blocks inserted in order within the final return string. Adding new SOPs as dedicated constants right after prioritization avoids burying policy inside one giant literal and makes future prompt diffs safer.
+- The fastest low-risk way to extend Max's behavior here was prompt-layer wiring only: meeting, task, escalation, and writing guidance now sit beside prioritization and communication classification without touching runtime workflow code.
+
 ### Prioritization + weekly review wiring (2026-07-30)
 - The cleanest way to make the prioritization SOP show up across dashboard tasks, stale-work nudges, and future workflow surfaces is a shared scoring utility rather than prompt-only text. A small heuristic scorer in `src/intelligence/prioritization.ts` can reuse the same banding everywhere even when the underlying artifacts are tasks, commitments, or pending proposals.
 - The safest way to add a scheduled workflow that needs both LLM output and native post-processing is to let `runScheduledWorkflow()` return the finalized text while optionally suppressing automatic completion/notification. That lets a native handler in `daemon.ts` / `api/server.ts` persist the side effect first (here: write to the daily note) and only then mark the workflow complete and send Telegram.
