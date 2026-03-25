@@ -8,7 +8,16 @@ const CALENDAR_CACHE_KEY = "today-and-7days";
 export interface CalendarAttendee {
   name: string;
   email: string;
+  responseStatus?: CalendarResponseStatus;
 }
+
+export type CalendarResponseStatus =
+  | "accepted"
+  | "tentative"
+  | "declined"
+  | "none"
+  | "organizer"
+  | "unknown";
 
 export interface CalendarEvent {
   id: string;
@@ -22,10 +31,12 @@ export interface CalendarEvent {
   organizerName?: string | null;
   organizerEmail?: string | null;
   isOrganizer?: boolean;
+  responseStatus?: CalendarResponseStatus;
 }
 
 interface RawAttendee {
   emailAddress?: { name?: string; address?: string };
+  status?: { response?: string | null } | null;
 }
 
 interface RawEvent {
@@ -39,9 +50,30 @@ interface RawEvent {
   bodyPreview?: string | null;
   organizer?: { emailAddress?: { name?: string; address?: string } } | null;
   isOrganizer?: boolean | null;
+  responseStatus?: { response?: string | null } | null;
+}
+
+function normalizeResponseStatus(value: string | null | undefined): CalendarResponseStatus {
+  const normalized = value?.trim().toLowerCase();
+  switch (normalized) {
+    case "accepted":
+    case "tentativelyaccepted":
+    case "tentative":
+      return normalized.startsWith("tentative") ? "tentative" : "accepted";
+    case "declined":
+      return "declined";
+    case "none":
+    case "notresponded":
+      return "none";
+    case "organizer":
+      return "organizer";
+    default:
+      return "unknown";
+  }
 }
 
 export function parseCalendarEvent(raw: RawEvent): CalendarEvent {
+  const isOrganizer = raw.isOrganizer ?? false;
   return {
     id: raw.id ?? "",
     subject: raw.subject ?? "(No subject)",
@@ -50,13 +82,15 @@ export function parseCalendarEvent(raw: RawEvent): CalendarEvent {
     attendees: (raw.attendees ?? []).map((a) => ({
       name: a.emailAddress?.name ?? "",
       email: a.emailAddress?.address ?? "",
+      responseStatus: normalizeResponseStatus(a.status?.response),
     })),
     teamsLink: raw.onlineMeeting?.joinUrl ?? null,
     location: raw.location?.displayName ?? null,
     bodyPreview: raw.bodyPreview ?? null,
     organizerName: raw.organizer?.emailAddress?.name ?? null,
     organizerEmail: raw.organizer?.emailAddress?.address ?? null,
-    isOrganizer: raw.isOrganizer ?? false,
+    isOrganizer,
+    responseStatus: isOrganizer ? "organizer" : normalizeResponseStatus(raw.responseStatus?.response),
   };
 }
 
@@ -67,7 +101,7 @@ async function fetchCalendarRange(startIso: string, endIso: string): Promise<Cal
   url.searchParams.set("endDateTime", endIso);
   url.searchParams.set(
     "$select",
-    "id,subject,start,end,attendees,onlineMeeting,location,bodyPreview,organizer,isOrganizer",
+    "id,subject,start,end,attendees,responseStatus,onlineMeeting,location,bodyPreview,organizer,isOrganizer",
   );
   url.searchParams.set("$top", "100");
   url.searchParams.set("$orderby", "start/dateTime asc");

@@ -11,6 +11,10 @@
 
 <!-- Append learnings below -->
 
+### Autonomy boundary inversion fix (2026-07-30)
+- The real autonomy boundary for Outlook lives in two places, not one: `src/copilot/system-message.ts` decides what the LLM believes is autonomous, and `get_calendar_events` / other tool outputs in `src/copilot/tools.ts` decide whether it can actually see the signals needed to follow that policy. Prompt-only changes were not enough for meeting-note attendance gating because the calendar tool was hiding Jonas's RSVP status.
+- Meeting-note attendance needed event-level response data, not just attendee names. Adding `responseStatus` to `CalendarEvent`/`CalendarAttendee` in `src/graph/calendar.ts` plus the Edge-session transform in `src/graph/edge-session.ts` made the signal available both to cached Graph reads and the OWA fallback path.
+
 ### Attendee scoping + Edge retry hardening (2026-07-30)
 - Large meeting rosters were leaking into three places at once: Telegram meeting-prep nudges, post-meeting workflow prompts, and LLM calendar context via `get_calendar_events`. The durable fix was a shared attendee-scoping utility in `src/graph/attendee-scoping.ts`, not one-off truncation in each surface.
 - The right large-meeting heuristic here is: keep organizer + known contacts + manager/direct-report chain people, drop rooms/distribution lists, and suppress unknown externals for 16+ attendee meetings. For 100+ attendee meetings, collapse to `Large meeting (N attendees)` plus only a handful of key names.

@@ -744,7 +744,7 @@ function getWorkerSystemMessage(specialist?: SpecialistDefinition): string {
     "## Worker Session Addendum",
     "You are a Max-managed worker session.",
     "- Inherit the same autonomy profile, permission posture, and chief-of-staff defaults as the orchestrator.",
-    "- For work in approved zones (Todoist creation, Obsidian writes to approved collections, managed-task hygiene): act and report what you did. For email sends, calendar mutations, destructive actions, and out-of-zone writes: stage proposals.",
+    "- For work in approved zones (Todoist creation, approved-zone Obsidian writes, managed-task hygiene, and Outlook email flagging): act and report what you did. For email sends, destructive Outlook mutations, calendar mutations, destructive actions, and out-of-zone writes: stage proposals.",
     "- Finish the delegated task and return a concise, operator-friendly result for Max to relay.",
     "- Use headless browser tooling only for web work; never drive the user's live desktop.",
     specialistBlock,
@@ -3092,6 +3092,8 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           const attendeeList = formatScopedAttendeeSummary(e, { knownContacts });
           let line = `• ${time} ${e.subject}`;
           if (attendeeList) line += ` | attendees: ${attendeeList}`;
+          if (e.isOrganizer) line += " | Jonas: organizer";
+          else if (e.responseStatus && e.responseStatus !== "unknown") line += ` | Jonas RSVP: ${e.responseStatus}`;
           if (e.teamsLink) line += ` | Teams: ${e.teamsLink}`;
           if (e.location) line += ` | location: ${e.location}`;
           return line;

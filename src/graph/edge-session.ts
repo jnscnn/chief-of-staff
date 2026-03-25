@@ -149,12 +149,12 @@ function calendarFetchExpr(startIso: string, endIso: string): string {
     const accessToken = tokenData && tokenData.secret;
     if (!accessToken) return { __error: true, status: 0, body: 'MSAL token has no secret' };
 
-    const url = "/api/v2.0/me/calendarview"
-      + "?startDateTime=${startIso}"
-      + "&endDateTime=${endIso}"
-      + "&\$select=Id,Subject,Start,End,Attendees,OnlineMeetingUrl,Location,BodyPreview,Organizer,IsOrganizer"
-      + "&\$top=100"
-      + "&\$orderby=Start/DateTime asc";
+      const url = "/api/v2.0/me/calendarview"
+        + "?startDateTime=${startIso}"
+        + "&endDateTime=${endIso}"
+        + "&\$select=Id,Subject,Start,End,Attendees,ResponseStatus,OnlineMeetingUrl,Location,BodyPreview,Organizer,IsOrganizer"
+        + "&\$top=100"
+        + "&\$orderby=Start/DateTime asc";
     const r = await fetch(url, {
       credentials: "same-origin",
       headers: { "Accept": "application/json", "Authorization": "Bearer " + accessToken },
@@ -221,7 +221,7 @@ function combinedFetchExpr(calStartIso: string, calEndIso: string, mailSinceIso:
     "  async function fetchCal() {",
     "    try {",
     "      const url = '/api/v2.0/me/calendarview?startDateTime=" + calStartIso + "&endDateTime=" + calEndIso +
-    "&$select=Id,Subject,Start,End,Attendees,OnlineMeetingUrl,Location,BodyPreview,Organizer,IsOrganizer&$top=100&$orderby=Start/DateTime asc';",
+    "&$select=Id,Subject,Start,End,Attendees,ResponseStatus,OnlineMeetingUrl,Location,BodyPreview,Organizer,IsOrganizer&$top=100&$orderby=Start/DateTime asc';",
     "      const r = await fetch(url, { credentials: 'same-origin', headers: authHeaders });",
     "      if (!r.ok) return { __error: true, status: r.status, body: (await r.text()).slice(0, 500) };",
     "      return await r.json();",
@@ -251,6 +251,27 @@ function combinedFetchExpr(calStartIso: string, calEndIso: string, mailSinceIso:
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 function transformCalendarEvent(raw: Record<string, any>): CalendarEvent {
+  const isOrganizer = raw.IsOrganizer ?? raw.isOrganizer ?? false;
+  const normalizeResponseStatus = (value: unknown): CalendarEvent["responseStatus"] => {
+    const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
+    switch (normalized) {
+      case "accepted":
+        return "accepted";
+      case "tentative":
+      case "tentativelyaccepted":
+        return "tentative";
+      case "declined":
+        return "declined";
+      case "none":
+      case "notresponded":
+        return "none";
+      case "organizer":
+        return "organizer";
+      default:
+        return "unknown";
+    }
+  };
+
   return {
     id: raw.Id ?? raw.id ?? "",
     subject: raw.Subject ?? raw.subject ?? "(No subject)",
@@ -259,6 +280,7 @@ function transformCalendarEvent(raw: Record<string, any>): CalendarEvent {
     attendees: (raw.Attendees ?? raw.attendees ?? []).map((a: any) => ({
       name: a.EmailAddress?.Name ?? a.emailAddress?.name ?? "",
       email: a.EmailAddress?.Address ?? a.emailAddress?.address ?? "",
+      responseStatus: normalizeResponseStatus(a.Status?.Response ?? a.status?.response),
     })),
     teamsLink: raw.OnlineMeetingUrl ?? raw.onlineMeeting?.joinUrl ?? null,
     location: raw.Location?.DisplayName ?? raw.location?.displayName ?? null,
@@ -267,7 +289,10 @@ function transformCalendarEvent(raw: Record<string, any>): CalendarEvent {
       raw.Organizer?.EmailAddress?.Name ?? raw.organizer?.emailAddress?.name ?? null,
     organizerEmail:
       raw.Organizer?.EmailAddress?.Address ?? raw.organizer?.emailAddress?.address ?? null,
-    isOrganizer: raw.IsOrganizer ?? raw.isOrganizer ?? false,
+    isOrganizer,
+    responseStatus: isOrganizer
+      ? "organizer"
+      : normalizeResponseStatus(raw.ResponseStatus?.Response ?? raw.responseStatus?.response),
   };
 }
 

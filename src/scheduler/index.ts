@@ -775,8 +775,12 @@ export function buildMeetingNoteSyncPrompt(): string {
   const lines = [
     "Run the meeting note sync using the `chief-of-staff` skill.",
     "Call `get_calendar_events` with days_ahead=1 to find today's meetings.",
-    "For each meeting that has ended, check if a meeting note already exists using `find_person_note` and `resolve_project_folder`.",
-    "For meetings without notes, create one using `create_meeting_note` with attendee details, project context, and any available action items.",
+    "Only write notes for ended meetings that Jonas actually attended or owned.",
+    "Treat a meeting as attended when Jonas is the organizer, or when the calendar event shows Jonas's responseStatus as `accepted`, `tentative`, or `organizer`.",
+    "Skip meetings when Jonas declined or never responded. At most, leave a one-line internal skip note for obvious FYI meetings — do not create a full meeting note.",
+    "If responseStatus is unavailable, use fallback heuristics: skip likely optional meetings with 50+ attendees, skip Training/Learning sessions, and prefer 1:1s or small meetings where Jonas is clearly a core participant.",
+    "For each eligible meeting that has ended, check if a meeting note already exists using `find_person_note` and `resolve_project_folder`.",
+    "For eligible meetings without notes, create one using `create_meeting_note` with attendee details, project context, and any available action items.",
     "Update `update_person_last_contact` for key external attendees.",
     "Keep all writes idempotent. Do not overwrite user-edited notes.",
   ];

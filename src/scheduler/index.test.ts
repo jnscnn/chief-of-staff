@@ -6,6 +6,7 @@ import {
   buildDailySummaryPrompt,
   buildFollowThroughLoopPrompt,
   buildInboxDeltaPrompt,
+  buildMeetingNoteSyncPrompt,
   buildDefaultWorkflows,
   buildMeetingPrepScanPrompt,
   buildMorningBriefPrompt,
@@ -108,6 +109,15 @@ test("meeting prep prompt treats Obsidian and QMD as the canonical prep context"
   const prompt = buildMeetingPrepScanPrompt();
   assert.match(prompt, /Obsidian\/QMD as the canonical work knowledge base/i);
   assert.match(prompt, /relevant project, people, and recent meeting-note context/i);
+});
+
+test("meeting note sync prompt only writes notes for attended meetings", () => {
+  const prompt = buildMeetingNoteSyncPrompt();
+  assert.match(prompt, /Only write notes for ended meetings that Jonas actually attended or owned/i);
+  assert.match(prompt, /responseStatus as `accepted`, `tentative`, or `organizer`/i);
+  assert.match(prompt, /Skip meetings when Jonas declined or never responded/i);
+  assert.match(prompt, /skip likely optional meetings with 50\+ attendees/i);
+  assert.match(prompt, /skip Training\/Learning sessions/i);
 });
 
 test("morning brief prompt mentions workflow health scorecard for degraded automation", () => {
