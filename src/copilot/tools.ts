@@ -3099,9 +3099,9 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
 
     defineTool("get_recent_mail", {
       description:
-        "Return recent unread and flagged email messages from the Graph API cache. " +
+        "Return cached unresolved and high-importance email messages from the Graph API cache. " +
         "Includes sender, subject, importance, read status, and preview. " +
-        "Cache is refreshed every 20 minutes. Use in morning briefings and inbox triage.",
+        "Cache is refreshed every 20 minutes and keeps a 7-day lookback so weekend or missed priority mail still surfaces. Use in morning briefings and inbox triage.",
       parameters: z.object({
         unread_only: z.boolean().optional().default(false).describe("If true, filter to unread messages only"),
         importance: z.enum(["high", "normal", "low"]).optional().describe("Filter by importance level"),
@@ -3113,7 +3113,14 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         if (args.unread_only) filtered = filtered.filter((m) => !m.isRead);
         if (args.importance) filtered = filtered.filter((m) => m.importance === args.importance);
         if (filtered.length === 0) return "No messages match the filter.";
-        const lines = filtered.map((m) => {
+        const recentCutoffMs = Date.now() - (24 * 60 * 60 * 1000);
+        const recent = filtered.filter((m) => Date.parse(m.receivedAt) >= recentCutoffMs);
+        const missedImportant = filtered.filter((m) =>
+          m.importance === "high"
+          && !m.isRead
+          && Date.parse(m.receivedAt) < recentCutoffMs
+        );
+        const formatMessageLine = (m: typeof filtered[number]) => {
           const age = formatAge(new Date(m.receivedAt));
           let line = `• ${m.from.name || m.from.email}: ${m.subject}`;
           if (m.importance !== "normal") line += ` [${m.importance}]`;
@@ -3121,8 +3128,20 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           line += ` (${age})`;
           if (m.bodyPreview) line += `\n  ${m.bodyPreview.slice(0, 120)}`;
           return line;
-        });
-        return `${filtered.length} message(s):\n${lines.join("\n")}`;
+        };
+        const lines: string[] = [`${filtered.length} message(s):`];
+        if (recent.length > 0) {
+          lines.push("Recent mail:");
+          lines.push(...recent.map(formatMessageLine));
+        }
+        if (missedImportant.length > 0) {
+          lines.push("Missed important emails:");
+          lines.push(...missedImportant.map(formatMessageLine));
+        }
+        if (recent.length === 0) {
+          lines.push(...filtered.map(formatMessageLine));
+        }
+        return lines.join("\n");
       },
     }),
 

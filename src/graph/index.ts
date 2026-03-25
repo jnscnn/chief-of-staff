@@ -91,9 +91,14 @@ export async function runGraphRefresh(): Promise<import("./change-detection.js")
       const { cacheCalendarEvents: cacheCal } = await import("./calendar.js");
       const { cacheMailMessages: cacheMail } = await import("./mail.js");
       const { runGraphChangeDetection: detectChanges } = await import("./change-detection.js");
+      const { reconcileManagedTodoistTasks } = await import("../todoist/relevance.js");
 
       cacheCal(edgeData.calendar);
       cacheMail(edgeData.mail);
+      reconcileManagedTodoistTasks({
+        calendarEvents: edgeData.calendar,
+        mailMessages: edgeData.mail,
+      });
 
       graphAuthAlertSent = false;
       graphConsecutiveFailures = 0;
@@ -113,8 +118,9 @@ export async function runGraphRefresh(): Promise<import("./change-detection.js")
   const { fetchTodaysEvents: fetchCal, cacheCalendarEvents: cacheCal } = await import("./calendar.js");
   const { fetchRecentMail: fetchMail, cacheMailMessages: cacheMail } = await import("./mail.js");
   const { runGraphChangeDetection: detectChanges } = await import("./change-detection.js");
+  const { reconcileManagedTodoistTasks } = await import("../todoist/relevance.js");
 
-  const since = new Date(Date.now() - 24 * 60 * 60_000);
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60_000);
 
   let events: CalendarEvent[] = [];
   let messages: MailMessage[] = [];
@@ -130,6 +136,11 @@ export async function runGraphRefresh(): Promise<import("./change-detection.js")
   if (mailResult.status === "rejected") {
     console.error("[max] Graph mail refresh failed:", mailResult.reason);
   }
+
+  reconcileManagedTodoistTasks({
+    calendarEvents: events,
+    mailMessages: messages,
+  });
 
   // Detect changes compared to previous state
   const changes = detectChanges(events, messages);

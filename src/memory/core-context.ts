@@ -5,6 +5,7 @@ import { getDb, getState, setState, listAutomationProposals } from "../store/db.
 import { getRecentReflections } from "../store/session-reflections.js";
 import { getCommitments } from "../store/stakeholder-memory.js";
 import { getContacts, getWorkstreams, type ContactRecord, type WorkstreamRecord } from "../store/work-context.js";
+import { reconcileManagedTodoistTasks } from "../todoist/relevance.js";
 import { recordRecall } from "./recall-tracker.js";
 
 const CORE_CONTEXT_BLOCK_KEY = "core_context_block";
@@ -242,6 +243,7 @@ function buildPendingWorkSection(budget: number): string {
   const lines = ["## Pending Work"];
   const now = new Date();
   const todayIso = now.toISOString().slice(0, 10);
+  reconcileManagedTodoistTasks({ now });
 
   // 1. Overdue commitments (deadline < today, status open/overdue)
   const overdueCommitments = getCommitments({ status: "overdue", limit: 5 });
@@ -274,6 +276,8 @@ function buildPendingWorkSection(budget: number): string {
       AND source_system = 'todoist'
       AND json_extract(metadata_json, '$.managedBy') = 'max'
       AND json_extract(metadata_json, '$.scopeClass') = 'managed'
+      AND COALESCE(json_extract(metadata_json, '$.isCompleted'), 0) = 0
+      AND COALESCE(json_extract(metadata_json, '$.isArchived'), 0) = 0
       AND updated_at < ?
     ORDER BY updated_at ASC
     LIMIT 5

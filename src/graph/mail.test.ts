@@ -133,3 +133,25 @@ test("cacheMailMessages and getCachedMailMessages round-trip", () => {
   assert.equal(cached.length, 1);
   assert.equal(cached[0].id, "mail-abc-123");
 });
+
+test("fetchRecentMail keeps high-importance mail in the query filter", async () => {
+  const captured: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    captured.push(String(input));
+    return new Response(JSON.stringify({ value: [] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    authModule.writeToken("fake-token", null, Date.now() + 60 * 60_000);
+    await mailModule.fetchRecentMail(new Date("2026-07-23T08:00:00.000Z"));
+    assert.equal(captured.length, 1);
+    const url = decodeURIComponent(captured[0]);
+    assert.match(url, /importance\+eq\+'high'/i);
+    assert.match(url, /receivedDateTime\+ge\+2026-07-23T08:00:00.000Z/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

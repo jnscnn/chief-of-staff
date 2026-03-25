@@ -17,6 +17,7 @@ import {
 } from "../store/db.js";
 import { getCommitments, getRiskFlags } from "../store/stakeholder-memory.js";
 import { getAccounts, getContacts, getWorkstreams, type ContactRecord } from "../store/work-context.js";
+import { reconcileManagedTodoistTasks, resolveTodoistTaskLifecycle } from "../todoist/relevance.js";
 
 type ProposalRecord = ReturnType<typeof listAutomationProposals>[number];
 type ProposalEntityList = ReturnType<typeof listAutomationProposalEntities>;
@@ -653,6 +654,7 @@ function loadLatestOvernightRow(): OvernightCycleRow | null {
 }
 
 function buildDashboardTasks(): DashboardTaskItem[] {
+  reconcileManagedTodoistTasks();
   const today = getTodayDateKey();
   const records = listEntityCatalogRecords({
     entityType: "task",
@@ -663,7 +665,7 @@ function buildDashboardTasks(): DashboardTaskItem[] {
   return records
     .flatMap((record) => {
       const metadata = parseTaskMetadata(record.metadataJson);
-      if (metadata.isCompleted) {
+      if (metadata.isCompleted || resolveTodoistTaskLifecycle(record).isCompleted) {
         return [];
       }
       const dueDate = metadata.dueDate ?? metadata.deadlineDate ?? null;

@@ -10,6 +10,7 @@
 
 import { getDb, setState, listAutomationProposals } from "./db.js";
 import { getCommitments } from "./stakeholder-memory.js";
+import { reconcileManagedTodoistTasks } from "../todoist/relevance.js";
 
 export interface StaleManagedTask {
   title: string;
@@ -51,6 +52,7 @@ export function scanAndPersistStaleWork(): StaleWorkScanResult {
   const now = new Date();
   const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const db = getDb();
+  reconcileManagedTodoistTasks({ now });
 
   // 1. Stale managed Todoist tasks — open > 7 days with no activity
   const staleTasks = db.prepare(`
@@ -60,6 +62,8 @@ export function scanAndPersistStaleWork(): StaleWorkScanResult {
       AND source_system = 'todoist'
       AND json_extract(metadata_json, '$.managedBy') = 'max'
       AND json_extract(metadata_json, '$.scopeClass') = 'managed'
+      AND COALESCE(json_extract(metadata_json, '$.isCompleted'), 0) = 0
+      AND COALESCE(json_extract(metadata_json, '$.isArchived'), 0) = 0
       AND updated_at < ?
     ORDER BY updated_at ASC
     LIMIT 20

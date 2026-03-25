@@ -11,6 +11,12 @@
 
 <!-- Append learnings below -->
 
+### Critical task staleness + missed-email fix (2026-03-25)
+- The stale-task bug was a reconciliation gap, not just a dashboard bug. Max needed to feed fresh calendar/mail state back into Todoist entity metadata right after Graph refresh, otherwise the same ghost tasks kept resurfacing in every surface that reads `entity_catalog`.
+- `entity_catalog` already stores enough linkage to do this deterministically: Todoist task metadata carries `primarySourceEntityId` / `supportingSourceEntityIdsJson`, while linked email and meeting entities carry `sourceId`, `threadId`, `startAt`, and `endAt` in metadata.
+- Any stale-task SQL that only checks `managedBy=max` and `scopeClass=managed` is incomplete. It must also exclude `isCompleted` and `isArchived`, or locally resolved tasks will continue to show up in core context and stale-work nudges.
+- A 24-hour mail cache is too short for Monday morning and weekend recovery. A 7-day lookback with explicit high-importance retention is the right default so missed priority mail can still surface without requiring the user to have opened Outlook the same day.
+
 ### E1 M365 Copilot headless feasibility spike (2026-07-30)
 - M365 Copilot is fully accessible via headless Edge using the OneAuth WebView2 profile. The working URL is `https://www.microsoft365.com/chat` which redirects to `m365.cloud.microsoft/chat?fromCode=CsrToSSR`. Direct navigation to `m365.cloud.microsoft/chat` triggers an OAuth flow the headless profile can't complete. `copilot.microsoft.com` is geo-restricted.
 - The chat input is a `<span id="m365-chat-editor-target-element" contenteditable="true">`. React contenteditable requires `document.execCommand("insertText", false, text)` — direct `textContent` assignment is overwritten by React reconciliation. Regular `dispatchEvent(new Event("input"))` also doesn't work.

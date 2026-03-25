@@ -121,6 +121,8 @@ test("morning brief prompt prioritizes Graph cache and fixed section order", () 
   assert.match(prompt, /Start with Graph cache for speed/i);
   assert.match(prompt, /call `get_calendar_events` with days_ahead=1/i);
   assert.match(prompt, /call `get_recent_mail`/i);
+  assert.match(prompt, /7-day cache window/i);
+  assert.match(prompt, /Missed important emails/i);
   assert.match(prompt, /People Radar/i);
   assert.match(
     prompt,
@@ -233,7 +235,8 @@ test("inbox delta graph fallback prompt switches to cached Graph mail triage", (
   const prompt = buildInboxDeltaPrompt({ graphFallback: true });
   assert.match(prompt, /Use `get_recent_mail` to fetch cached Graph API inbox data/i);
   assert.match(prompt, /Do not attempt WorkIQ tools or `delegate_followup_email_review`/i);
-  assert.match(prompt, /Graph mail cache provides sender, subject, body preview, importance, and read status/i);
+  assert.match(prompt, /Graph mail cache provides sender, subject, body preview, importance, and read status across a 7-day lookback/i);
+  assert.match(prompt, /Missed important emails/i);
   assert.doesNotMatch(prompt, /Start with WorkIQ-backed semantic triage/i);
 });
 

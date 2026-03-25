@@ -155,8 +155,13 @@ function isManagedTask(record: EntityCatalogRecord): boolean {
       managedBy?: string;
       scopeClass?: string;
       workspaceScope?: string;
+      isCompleted?: boolean;
+      isArchived?: boolean;
     };
-    return metadata.managedBy === "max" && metadata.scopeClass === "managed";
+    return metadata.managedBy === "max"
+      && metadata.scopeClass === "managed"
+      && metadata.isCompleted !== true
+      && metadata.isArchived !== true;
   } catch {
     return false;
   }

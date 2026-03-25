@@ -169,7 +169,7 @@ function mailFetchExpr(sinceIso: string): string {
     if (!accessToken) return { __error: true, status: 0, body: 'MSAL token has no secret' };
 
     const filter = encodeURIComponent(
-      "(IsRead eq false or Flag/FlagStatus eq 'Flagged') and ReceivedDateTime ge ${sinceIso}"
+      "((IsRead eq false or Flag/FlagStatus eq 'Flagged') or Importance eq 'High') and ReceivedDateTime ge ${sinceIso}"
     );
     const url = "/api/v2.0/me/mailFolders/Inbox/messages"
       + "?\$filter=" + filter
@@ -215,7 +215,7 @@ function combinedFetchExpr(calStartIso: string, calEndIso: string, mailSinceIso:
     "  }",
     "  async function fetchMail() {",
     "    try {",
-    "      const filter = encodeURIComponent(\"ReceivedDateTime ge " + mailSinceIso + "\");",
+    "      const filter = encodeURIComponent(\"((IsRead eq false or Flag/FlagStatus eq 'Flagged') or Importance eq 'High') and ReceivedDateTime ge " + mailSinceIso + "\");",
     "      const url = '/api/v2.0/me/mailFolders/Inbox/messages?$filter=' + filter" +
     " + '&$select=Id,From,Subject,BodyPreview,ReceivedDateTime,IsRead,ConversationId,Importance&$top=50&$orderby=ReceivedDateTime desc';",
     "      const r = await fetch(url, { credentials: 'same-origin', headers: authHeaders });",

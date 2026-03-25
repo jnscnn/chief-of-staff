@@ -437,7 +437,8 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
   }
   lines.push(
     "Call `get_overnight_delta` for the overnight comparison, then combine it with `get_recent_mail` so `Timeline` and `Email highlights` show actual calendar and mail deltas, not generic summaries." +
-    " In `Email highlights`, name new mail from key contacts, identify threads that still need response, and note why each item matters." +
+    " `get_recent_mail` now carries a 7-day cache window plus a missed-important-email sweep, so explicitly check for weekend or previously missed high-importance mail before you conclude the inbox is quiet." +
+    " In `Email highlights`, name new mail from key contacts, identify threads that still need response, call out any `Missed important emails`, and note why each item matters." +
     " If it's the first snapshot (no previous day), rely on `get_recent_mail` and today's calendar cache without fabricating change deltas.",
   );
   lines.push(
@@ -499,9 +500,10 @@ export function buildInboxDeltaPrompt(opts?: {
       : "Start with WorkIQ-backed semantic triage. If WorkIQ is unavailable, low-confidence, or you need folder-complete Outlook coverage, use `delegate_followup_email_review` instead of guessing from partial inbox context.",
     ...(opts?.graphFallback
       ? [
-        "Note: Graph mail cache provides sender, subject, body preview, importance, and read status. Apply the same conservative scoring rubric. If the cache is empty or stale, report that inbox review is temporarily unavailable rather than producing speculative results.",
+        "Note: Graph mail cache provides sender, subject, body preview, importance, and read status across a 7-day lookback. Apply the same conservative scoring rubric. If the cache is empty or stale, report that inbox review is temporarily unavailable rather than producing speculative results.",
       ]
       : []),
+    "When using `get_recent_mail`, explicitly inspect any `Missed important emails` section and treat unread high-importance messages from the last 7 days as live candidates even if they are older than the normal 24-hour delta window.",
     "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
     "Anything addressed directly to Jonas with a concrete next step should rank above otherwise similar CC or FYI mail.",
     "Separate true inbox urgency from work that should be captured as a Todoist follow-up and from CC-only watchlist items.",

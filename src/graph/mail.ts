@@ -50,7 +50,7 @@ export function parseMailMessage(raw: RawMessage): MailMessage {
 export async function fetchRecentMail(since: Date): Promise<MailMessage[]> {
   const token = await getAccessToken();
   const sinceIso = since.toISOString();
-  const filter = `(isRead eq false or flag/flagStatus eq 'flagged') and receivedDateTime ge ${sinceIso}`;
+  const filter = `((isRead eq false or flag/flagStatus eq 'flagged') or importance eq 'high') and receivedDateTime ge ${sinceIso}`;
   const url = new URL(`${GRAPH_BASE}/me/mailFolders/Inbox/messages`);
   url.searchParams.set("$filter", filter);
   url.searchParams.set(
