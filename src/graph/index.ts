@@ -46,14 +46,15 @@ async function notifyGraphAuthFailure(err: unknown): Promise<void> {
   graphConsecutiveFailures++;
   console.error(`[max] Graph auth refresh failed (consecutive: ${graphConsecutiveFailures}):`, message);
 
-  // Don't alarm on the first failure — edge-session startup races often resolve on retry
-  if (graphConsecutiveFailures < 2 || graphAuthAlertSent || !config.telegramEnabled) {
+  // Don't alarm until 4+ consecutive failures — transient Edge profile locks are common
+  // when the visible browser is active. Each attempt already retries once internally.
+  if (graphConsecutiveFailures < 4 || graphAuthAlertSent || !config.telegramEnabled) {
     return;
   }
   graphAuthAlertSent = true;
   const { sendProactiveMessage } = await import("../telegram/bot.js");
   await sendProactiveMessage(
-    `⚠️ Graph auth needs attention\nSilent refresh failed ${graphConsecutiveFailures} times in a row — Graph workflows are paused until credentials recover.\n${message}`,
+    `⚠️ Graph refresh has been failing for ~1 hour (${graphConsecutiveFailures} attempts). Edge session may need attention. Will keep retrying automatically.`,
   ).catch(() => {});
 }
 
