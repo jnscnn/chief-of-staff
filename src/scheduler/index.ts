@@ -887,6 +887,15 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       enabled: true,
     },
     {
+      slug: "daily-action-review",
+      description: "Send Jonas a daily thumbs-up / thumbs-down review of Max's autonomous actions from the last 24 hours.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 18,
+      minute: 0,
+      enabled: true,
+    },
+    {
       slug: "follow-through-loop",
       description: "Daily operating loop that turns email, tasks, and notes into drafted follow-through and assets.",
       prompt: buildFollowThroughLoopPrompt(),

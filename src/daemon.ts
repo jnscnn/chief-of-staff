@@ -8,7 +8,7 @@ import {
   selfCheckOrchestratorSession,
 } from "./copilot/orchestrator.js";
 import { startApiServer, broadcastToSSE } from "./api/server.js";
-import { createBot, startBot, stopBot, sendProactiveMessage } from "./telegram/bot.js";
+import { createBot, startBot, stopBot, sendProactiveMessage, sendProactiveMessageWithMeta } from "./telegram/bot.js";
 import {
   initNotificationQueue,
   queueNotification,
@@ -48,6 +48,7 @@ import {
   syncHealthToVault,
 } from "./relationships/index.js";
 import { runOvernightCycle } from "./overnight/index.js";
+import { sendDailyActionReview } from "./automation/daily-action-review.js";
 import { recordPushEvent } from "./store/work-context.js";
 import { scanAndPersistStaleWork } from "./store/stale-work.js";
 import type { StaleWorkSummary } from "./store/stale-work.js";
@@ -283,6 +284,14 @@ async function runScheduledWorkflowWithHealing(workflow: {
       } else if (workflow.slug === "overnight-consolidation") {
         const result = await runOvernightCycle();
         console.log(`[max] Overnight cycle ${result.status}: ${result.summary}`);
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: result.summary,
+          });
+        }
+      } else if (workflow.slug === "daily-action-review") {
+        const result = await sendDailyActionReview((text) => sendProactiveMessageWithMeta(text));
         if (runId) {
           completeWorkflowRun(runId, {
             completedAt: new Date().toISOString(),

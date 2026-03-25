@@ -526,6 +526,25 @@ export function getDb(): Database.Database {
       )
     `);
     db.exec(`
+      CREATE TABLE IF NOT EXISTS autonomous_action_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        description TEXT NOT NULL,
+        entity_id TEXT,
+        source_context TEXT,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS action_review_verdicts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        action_id INTEGER NOT NULL UNIQUE REFERENCES autonomous_action_log(id),
+        verdict TEXT NOT NULL CHECK(verdict IN ('correct', 'wrong')),
+        feedback_text TEXT,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
       CREATE TABLE IF NOT EXISTS overnight_cycle_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -650,6 +669,18 @@ export function getDb(): Database.Database {
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_session_reflections_workflow
       ON session_reflections (workflow_slug, created_at DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_autonomous_action_log_created_at
+      ON autonomous_action_log (created_at DESC, id DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_autonomous_action_log_type_created_at
+      ON autonomous_action_log (type, created_at DESC, id DESC)
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_action_review_verdicts_created_at
+      ON action_review_verdicts (created_at DESC, id DESC)
     `);
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_memory_promotions_active

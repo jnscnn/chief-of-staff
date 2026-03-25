@@ -101,6 +101,16 @@ import { logFeedback } from "../intelligence/learning-loop.js";
 import {
   parseWorkflowRunCommand,
 } from "../workflow-runs/observability.js";
+import {
+  clearPendingActionReviewState,
+  getPendingActionReviewProgress,
+  getPendingActionReviewState,
+  recordActionVerdict,
+} from "../store/action-log.js";
+import {
+  parseDailyActionReviewResponse,
+  type DailyActionReviewSendResult,
+} from "../automation/daily-action-review.js";
 let bot: Bot | undefined;
 const TELEGRAM_REPLY_STYLE_GUIDANCE =
   "Lead with the answer. Use short sections, short bullets, and blank lines so the reply is easy to scan on mobile. Keep metadata light.";
@@ -293,6 +303,73 @@ async function sendFriendlyError(
 
 function isDispatchErrorText(text: string): boolean {
   return /^Error:\s*/i.test(text.trim());
+}
+
+async function handleDailyActionReviewReply(ctx: Context, text: string): Promise<boolean> {
+  const replyMessageId = ctx.message?.reply_to_message?.message_id;
+  if (!replyMessageId) {
+    return false;
+  }
+
+  const state = getPendingActionReviewState({ messageId: replyMessageId });
+  if (!state) {
+    return false;
+  }
+
+  const parsed = parseDailyActionReviewResponse(text);
+  if (parsed.length === 0) {
+    await replyWithHumanizedText(
+      ctx,
+      'I could not parse that review. Reply like "1👍 2👎 wrong priority 3👍".',
+      { message_id: ctx.message!.message_id },
+    );
+    return true;
+  }
+
+  const seenIndexes = new Set<number>();
+  let recorded = 0;
+  let wrongCount = 0;
+
+  for (const item of parsed) {
+    if (item.index > state.actionIds.length || seenIndexes.has(item.index)) {
+      continue;
+    }
+    seenIndexes.add(item.index);
+    const actionId = state.actionIds[item.index - 1];
+    if (!actionId) {
+      continue;
+    }
+    recordActionVerdict(actionId, item.verdict, item.feedbackText);
+    recorded += 1;
+    if (item.verdict === "wrong") {
+      wrongCount += 1;
+    }
+  }
+
+  if (recorded === 0) {
+    await replyWithHumanizedText(
+      ctx,
+      "Those item numbers did not match the pending review list.",
+      { message_id: ctx.message!.message_id },
+    );
+    return true;
+  }
+
+  const progress = getPendingActionReviewProgress(state);
+  const remaining = Math.max(0, progress.total - progress.reviewed);
+  if (remaining === 0) {
+    clearPendingActionReviewState();
+  }
+
+  const correctionText = wrongCount > 0
+    ? ` ${wrongCount} correction${wrongCount === 1 ? "" : "s"} captured.`
+    : "";
+  const summary = remaining === 0
+    ? `Captured ${recorded} review verdict${recorded === 1 ? "" : "s"}.${correctionText} Daily review complete.`
+    : `Captured ${recorded} review verdict${recorded === 1 ? "" : "s"}.${correctionText} ${remaining} action${remaining === 1 ? "" : "s"} still pending.`;
+
+  await replyWithHumanizedText(ctx, summary, { message_id: ctx.message!.message_id });
+  return true;
 }
 
 async function runOrchestratorPromptWithRetry(
@@ -1523,6 +1600,10 @@ export function createBot(): Bot {
       return;
     }
 
+    if (await handleDailyActionReviewReply(ctx, text)) {
+      return;
+    }
+
     const priorContext = getSessionContext(ctx.chat.id);
     const routedIntent = classifyIntent(text, priorContext);
     addTurn(ctx.chat.id, {
@@ -1618,25 +1699,41 @@ export async function stopBot(): Promise<void> {
 
 /** Send an unsolicited message to the authorized user (for background task completions). */
 export async function sendProactiveMessage(text: string, replyMarkup?: InlineKeyboard): Promise<void> {
-  if (!bot || config.authorizedUserId === undefined) return;
+  await sendProactiveMessageWithMeta(text, replyMarkup);
+}
+
+export async function sendProactiveMessageWithMeta(
+  text: string,
+  replyMarkup?: InlineKeyboard,
+): Promise<DailyActionReviewSendResult> {
+  if (!bot || config.authorizedUserId === undefined) {
+    return { sentCount: 0 };
+  }
   const chunks = formatHumanizedTelegramMessage(text, undefined, { variant: "notification" });
   const effectiveReplyMarkup = replyMarkup ?? mergeQuickActionKeyboards(text);
+  let sentCount = 0;
+  let firstMessageId: number | undefined;
   for (let i = 0; i < chunks.length; i++) {
     try {
-      await bot.api.sendMessage(config.authorizedUserId, chunks[i].formatted, {
+      const sent = await bot.api.sendMessage(config.authorizedUserId, chunks[i].formatted, {
         parse_mode: "HTML",
         ...(i === 0 && effectiveReplyMarkup ? { reply_markup: effectiveReplyMarkup } : {}),
       });
+      sentCount += 1;
+      firstMessageId ??= sent.message_id;
     } catch {
       try {
-        await bot.api.sendMessage(config.authorizedUserId, chunks[i].fallback, {
+        const sent = await bot.api.sendMessage(config.authorizedUserId, chunks[i].fallback, {
           ...(i === 0 && effectiveReplyMarkup ? { reply_markup: effectiveReplyMarkup } : {}),
         });
+        sentCount += 1;
+        firstMessageId ??= sent.message_id;
       } catch {
         // Bot may not be connected yet
       }
     }
   }
+  return { firstMessageId, sentCount };
 }
 
 /** Send a photo to the authorized user. Accepts a file path or URL. */

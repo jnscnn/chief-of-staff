@@ -11,6 +11,10 @@
 
 <!-- Append learnings below -->
 
+### Daily action review RLHF-lite loop (2026-07-30)
+- The cleanest place to persist operator corrections is a dedicated action-verdict table plus a mirror into `session_reflections` as `judgment`. That keeps the raw audit trail queryable while making daily corrections show up in core context immediately with no second memory pipeline.
+- Telegram reply-based review flows need a lightweight message-to-item bridge. Reusing `max_state` for the pending review bundle (`messageId + actionIds`) is enough for a single daily review loop without inventing another table or callback system.
+
 ### Autonomy boundary inversion fix (2026-07-30)
 - The real autonomy boundary for Outlook lives in two places, not one: `src/copilot/system-message.ts` decides what the LLM believes is autonomous, and `get_calendar_events` / other tool outputs in `src/copilot/tools.ts` decide whether it can actually see the signals needed to follow that policy. Prompt-only changes were not enough for meeting-note attendance gating because the calendar tool was hiding Jonas's RSVP status.
 - Meeting-note attendance needed event-level response data, not just attendee names. Adding `responseStatus` to `CalendarEvent`/`CalendarAttendee` in `src/graph/calendar.ts` plus the Edge-session transform in `src/graph/edge-session.ts` made the signal available both to cached Graph reads and the OWA fallback path.

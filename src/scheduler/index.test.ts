@@ -232,6 +232,16 @@ test("daily summary prompt uses the snapshot tool and suppresses no-op summaries
   assert.match(prompt, /return exactly: No daily summary to send\./i);
 });
 
+test("default workflows include daily action review at 18:00", () => {
+  const workflows = buildDefaultWorkflows();
+  const workflow = workflows.find((entry) => entry.slug === "daily-action-review");
+  assert.ok(workflow);
+  assert.equal(workflow?.scheduleKind, "daily");
+  assert.equal(workflow?.hour, 18);
+  assert.equal(workflow?.minute, 0);
+  assert.equal(workflow?.enabled, true);
+});
+
 test("follow-through loop prompt packages work into the four operating lanes", () => {
   const prompt = buildFollowThroughLoopPrompt();
   assert.match(prompt, /`chief-of-staff`, `followup-ops`, and `asset-generation` skills/i);

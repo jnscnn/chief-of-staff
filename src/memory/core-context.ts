@@ -1,6 +1,7 @@
 import { chiefOfStaffProfile } from "../config.js";
 import { getGoals } from "../goals.js";
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
+import { getRecentWrongActionFeedback } from "../store/action-log.js";
 import { getDb, getState, setState, listAutomationProposals } from "../store/db.js";
 import { getRecentReflections } from "../store/session-reflections.js";
 import { getCommitments } from "../store/stakeholder-memory.js";
@@ -29,6 +30,7 @@ export interface CoreContextSnapshot {
     criticalContacts: string;
     promotedFacts: string;
     recentJudgments: string;
+    recentActionFeedback: string;
     todaysShape: string;
     pendingWork: string;
   };
@@ -235,6 +237,24 @@ function buildRecentJudgmentsSection(budget: number): string {
   return truncateToTokens(lines.join("\n"), budget);
 }
 
+function buildRecentActionFeedbackSection(budget: number): string {
+  const corrections = getRecentWrongActionFeedback(5);
+  const lines = ["## Recent Action Feedback"];
+  if (corrections.length === 0) {
+    lines.push("- No recent action corrections.");
+    return truncateToTokens(lines.join("\n"), budget);
+  }
+
+  for (const correction of corrections) {
+    const feedback = correction.feedbackText?.trim();
+    lines.push(
+      `- ${correction.description}${feedback ? ` — Correction: ${feedback}` : ""}`,
+    );
+  }
+
+  return truncateToTokens(lines.join("\n"), budget);
+}
+
 function buildTodaysShapeSection(budget: number): string {
   return truncateToTokens(formatTodayShape(getCachedCalendarEvents()), budget);
 }
@@ -362,6 +382,7 @@ export function buildCoreContextSnapshot(opts: CoreContextOptions = {}): CoreCon
       budget: 600,
     },
     { title: "recentJudgments", text: buildRecentJudgmentsSection(200), budget: 200 },
+    { title: "recentActionFeedback", text: buildRecentActionFeedbackSection(250), budget: 250 },
     { title: "todaysShape", text: buildTodaysShapeSection(200), budget: 200 },
     { title: "pendingWork", text: buildPendingWorkSection(200), budget: 200 },
   ];
@@ -374,6 +395,7 @@ export function buildCoreContextSnapshot(opts: CoreContextOptions = {}): CoreCon
     criticalContacts: "",
     promotedFacts: "",
     recentJudgments: "",
+    recentActionFeedback: "",
     todaysShape: "",
     pendingWork: "",
   };

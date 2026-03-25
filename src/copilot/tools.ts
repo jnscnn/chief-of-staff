@@ -110,6 +110,7 @@ import {
 } from "../store/stakeholder-memory.js";
 import { computeAllHealthScores, computeHealthScore } from "../relationships/health-scorer.js";
 import { getRecentReflections, storeReflection } from "../store/session-reflections.js";
+import { logAutonomousAction } from "../store/action-log.js";
 import { getCachedCoreContext, refreshCoreContext, runPromotionCycle, searchAllMemoryTiers } from "../memory/index.js";
 import { buildMeetingPacket, formatMeetingPacket } from "../proactive/meeting-packet.js";
 import {
@@ -240,6 +241,18 @@ function formatInboxTriageFeedbackMemory(args: {
 
 function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function logWrittenObsidianAction(
+  actionType: string,
+  description: string,
+  result: { status: string; path: string },
+  sourceContext?: string | null,
+): void {
+  if (result.status !== "written") {
+    return;
+  }
+  logAutonomousAction(actionType, description, result.path, sourceContext);
 }
 
 function isAutomationProposalDedupConstraintError(err: unknown): boolean {
@@ -2959,6 +2972,12 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           areaName: args.area_name ?? null,
           actionItems: args.action_items,
         }, { dryRun: args.dry_run });
+        logWrittenObsidianAction(
+          "note_write",
+          `Wrote meeting note: ${args.title}`,
+          result,
+          args.area_name ?? args.project_id ?? args.title,
+        );
         return JSON.stringify(result);
       },
     }),
@@ -2975,6 +2994,12 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       }),
       handler: async (args) => {
         const result = await toolUpdatePersonLastContact(args.vault_path, new Date(args.new_date));
+        logWrittenObsidianAction(
+          "contact_update",
+          `Updated last-contact date for ${args.vault_path.split(/[\\/]/).pop() ?? args.vault_path}`,
+          result,
+          args.new_date,
+        );
         return JSON.stringify(result);
       },
     }),
@@ -3018,6 +3043,12 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           meetingNotesSummary: args.meeting_notes_summary ?? [],
           vaultHealthFindings: args.vault_health_findings ?? [],
         });
+        logWrittenObsidianAction(
+          "note_write",
+          `Created weekly review draft for ${args.week_label}`,
+          result,
+          args.week_label,
+        );
         return JSON.stringify(result);
       },
     }),

@@ -240,6 +240,7 @@ Max runs a scheduler with 15 workflows across daily and interval cadences:
 | `task-sync` | 15:30 daily | Review Todoist structure, stale tasks, follow-up drift |
 | `weekly-review-draft` | Fri 16:30 | Draft the weekly review note in Obsidian |
 | `daily-summary` | 17:00 daily | End-of-day summary of what Max accomplished |
+| `daily-action-review` | 18:00 daily | Send Jonas a reply-based review of Max's autonomous actions from the last 24 hours |
 | `graph-refresh` | Every 20 min | Delta-sync calendar and mail from Microsoft Graph |
 | `meeting-note-sync` | Every 60 min | Create Obsidian meeting notes for recently ended meetings |
 | `inbox-delta` | Every 3 hours | Review new inbox activity, highlight follow-up candidates |

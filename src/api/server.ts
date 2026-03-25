@@ -13,7 +13,7 @@ import {
   getLoadedMcpSnapshot,
   runScheduledWorkflow,
 } from "../copilot/orchestrator.js";
-import { sendPhoto, sendProactiveMessage } from "../telegram/bot.js";
+import { sendPhoto, sendProactiveMessage, sendProactiveMessageWithMeta } from "../telegram/bot.js";
 import { config, persistModel } from "../config.js";
 import { getRouterConfig, updateRouterConfig } from "../copilot/router.js";
 import {
@@ -51,6 +51,7 @@ import {
   type AutopilotModeSlug,
 } from "../scheduler/index.js";
 import { runOvernightCycle } from "../overnight/index.js";
+import { sendDailyActionReview } from "../automation/daily-action-review.js";
 import { runGraphRefresh } from "../graph/index.js";
 import { processGraphChanges } from "../graph/processing.js";
 import { runHealthRefreshCycle, syncHealthToVault } from "../relationships/index.js";
@@ -750,6 +751,22 @@ app.post("/workflows/:slug/run", (req: Request, res: Response) => {
         completeWorkflowRun(runId, {
           completedAt: new Date().toISOString(),
           resultSummary: `Daily meeting prep completed: ${result.meetingCount} meeting(s) prepared.`,
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
+  } else if (workflow.slug === "daily-action-review") {
+    void Promise.resolve()
+      .then(async () => {
+        const result = await sendDailyActionReview((text) => sendProactiveMessageWithMeta(text));
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: result.summary,
         });
       })
       .catch((err) => {
