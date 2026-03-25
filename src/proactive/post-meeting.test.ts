@@ -138,4 +138,23 @@ describe("buildPostMeetingPrompt", () => {
     assert.match(prompt, /check whether a follow-up draft proposal already exists/i);
     assert.match(prompt, /meeting event → note, meeting → Todoist tasks, meeting → email draft/i);
   });
+
+  it("summarizes large attendee rosters in the prompt", () => {
+    const endedMeeting: EndedMeeting = {
+      event: makeEvent({
+        id: "meeting-large",
+        end: "2026-03-23T10:00:00",
+        attendees: Array.from({ length: 110 }, (_, index) => ({
+          name: `Guest ${index + 1}`,
+          email: `guest${index + 1}@example.com`,
+        })),
+      }),
+      endedMinutesAgo: 5,
+    };
+
+    const prompt = buildPostMeetingPrompt(endedMeeting);
+
+    assert.match(prompt, /Large meeting \(110 attendees\)/);
+    assert.doesNotMatch(prompt, /Guest 25/);
+  });
 });

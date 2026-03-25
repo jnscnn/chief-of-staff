@@ -1,10 +1,11 @@
 import { getDb } from "../store/db.js";
 import type { CalendarEvent } from "../graph/calendar.js";
+import { formatScopedAttendeeSummary, getKnownAttendeeMap, scopeMeetingAttendees } from "../graph/attendee-scoping.js";
 import { getContacts } from "../store/work-context.js";
 import { getCommitments } from "../store/stakeholder-memory.js";
 import { computeHealthScore } from "../relationships/index.js";
 import { buildMeetingPacket, formatMeetingPacket, type MeetingPacket } from "./meeting-packet.js";
-import { getExternalAttendees, hasExternalAttendees, isInternalOnlyMeeting, isUserCreatedMeeting } from "./meeting-eligibility.js";
+import { hasExternalAttendees, isInternalOnlyMeeting, isUserCreatedMeeting } from "./meeting-eligibility.js";
 
 export function ensureMeetingNudgeTable(): void {
   const db = getDb();
@@ -59,6 +60,7 @@ function formatTrendEmoji(trend: AttendeePrepContext["trend"]): string {
 export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNudge[] {
   const now = Date.now();
   const nudges: MeetingPrepNudge[] = [];
+  const knownContacts = getKnownAttendeeMap();
 
   for (const e of events) {
     const startMs = new Date(e.start).getTime();
@@ -70,16 +72,16 @@ export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNu
     if (isUserCreatedMeeting(e)) continue;
     if (isInternalOnlyMeeting(e) || !hasExternalAttendees(e)) continue;
 
-    const externalAttendees = getExternalAttendees(e);
-    const attendeeNames = externalAttendees.map((a) => a.name || a.email).join(", ");
-    const attendeeContext = buildAttendeePrepContext(externalAttendees);
+    const scopedAttendees = scopeMeetingAttendees(e, { knownContacts }).relevant.map((entry) => entry.attendee);
+    const attendeeSummary = formatScopedAttendeeSummary(e, { knownContacts });
+    const attendeeContext = buildAttendeePrepContext(scopedAttendees);
 
     // 24h nudge: between 20h and 25h before meeting
     if (hoursUntil <= 25 && hoursUntil > 20 && !wasNudged(e.id, "24h")) {
       nudges.push({
         event: e,
         nudgeType: "24h",
-        message: formatNudgeMessage(e, "24h", attendeeNames, attendeeContext, hoursUntil),
+        message: formatNudgeMessage(e, "24h", attendeeSummary, attendeeContext, hoursUntil),
       });
     }
 
@@ -88,7 +90,7 @@ export function scanForMeetingPrepNudges(events: CalendarEvent[]): MeetingPrepNu
       nudges.push({
         event: e,
         nudgeType: "1h",
-        message: formatNudgeMessage(e, "1h", attendeeNames, attendeeContext, hoursUntil),
+        message: formatNudgeMessage(e, "1h", attendeeSummary, attendeeContext, hoursUntil),
         packet: buildMeetingPacket(e),
       });
     }

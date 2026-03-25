@@ -1,6 +1,7 @@
 import { getDb } from "../store/db.js";
 import { getExternalAttendees, hasExternalAttendees } from "./meeting-eligibility.js";
 import type { CalendarEvent } from "../graph/calendar.js";
+import { formatScopedAttendeeSummary, getKnownAttendeeMap } from "../graph/attendee-scoping.js";
 
 export function ensurePostMeetingTable(): void {
   const db = getDb();
@@ -81,9 +82,12 @@ export function markMeetingsProcessed(meetings: EndedMeeting[]): void {
 }
 
 export function buildPostMeetingPrompt(meeting: EndedMeeting): string {
-  const attendees = meeting.event.attendees.map((a) => a.name || a.email).join(", ");
-  const externalAttendees = getExternalAttendees(meeting.event);
-  const externalRecipientList = externalAttendees.map((a) => a.name ? `${a.name} <${a.email}>` : a.email).join(", ");
+  const knownContacts = getKnownAttendeeMap();
+  const attendees = formatScopedAttendeeSummary(meeting.event, { knownContacts });
+  const externalRecipientList = formatScopedAttendeeSummary(
+    { ...meeting.event, attendees: getExternalAttendees(meeting.event) },
+    { knownContacts, includeEmail: true },
+  );
   const meetingEntity = JSON.stringify({
     type: "meeting",
     provider: "outlook-calendar",
@@ -135,7 +139,7 @@ export function buildPostMeetingPrompt(meeting: EndedMeeting): string {
     `   - Deduplicate every task by calendar event ID: set workgraph.workspaceScope='microsoft', managedBy='max', originWorkflowSlug='post-meeting-followup', familyKey='meeting:${meeting.event.id}', and a stable sourceDedupKey derived from the calendar event ID plus the owner/action text. This must prevent duplicate tasks on reruns.`,
     "   - When staging each Todoist proposal, include the meeting entity as `role: source`. If the note exists, include it as a supporting/related note entity so the entity catalog can connect the meeting, note, and downstream tasks.",
     "3. Draft the follow-up email after task extraction, but keep it gated. Stage exactly one email draft proposal with `stage_automation_proposal` (kind=`email`, action=`create_draft`) when a substantive follow-up is warranted. Never send the email directly, never approve it in the same turn, and never auto-send it.",
-    `   - External recipients only: ${externalRecipientList || "none detected — skip the draft if no external attendee remains after filtering"}. Exclude Microsoft/internal attendees from the draft recipients unless they are strictly needed as informational CC context.`,
+    `   - External recipients only: ${externalRecipientList || "none detected — skip the draft if no external attendee remains after filtering"}. Exclude Microsoft/internal attendees from the draft recipients unless they are strictly needed as informational CC context. For large meetings, target only the clearly engaged external stakeholders instead of the full roster.`,
     "   - Before staging the draft, check whether a follow-up draft proposal already exists for this meeting event. If any pending, approved, applied, or expired email draft already targets this event, skip staging another one.",
     "   - Ground the email in the action items captured in step 2 and the meeting note from step 1. Reference the concrete action items, owners, deadlines, and promised follow-ups from the note instead of writing a generic recap.",
     `   - Keep reruns idempotent by using a stable subject/body intent plus a deterministic target email entity such as: ${emailTargetTemplate}`,

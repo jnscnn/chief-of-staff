@@ -50,6 +50,7 @@ import {
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
+import { formatScopedAttendeeSummary, getKnownAttendeeMap } from "../graph/attendee-scoping.js";
 import { getCachedCalendarEvents, getCachedMailMessages } from "../graph/index.js";
 import { runAllRiskDetectors } from "../risk/detector.js";
 import { ensureDailySnapshotTable, captureDailySnapshot, computeOvernightDelta } from "../risk/daily-snapshot.js";
@@ -2865,7 +2866,8 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
     }),    defineTool("upsert_contact", {
       description:
         "Create or update a contact Max is tracking. Call when you learn about a key person from WorkIQ, " +
-        "email signals, or user input. Updates last_interaction when email matches existing contact.",
+        "email signals, or user input. Updates last_interaction when email matches existing contact. " +
+        "Do not bulk-create contacts from large meeting rosters, rooms, or distribution lists.",
       parameters: z.object({
         name: z.string().describe("Contact full name"),
         email: z.string().optional().describe("Contact email address"),
@@ -3065,7 +3067,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
     defineTool("get_calendar_events", {
       description:
         "Return today's and upcoming calendar events from the Graph API cache. " +
-        "Includes meeting title, attendees, start/end times, Teams link, and location. " +
+        "Includes meeting title, scoped attendee summaries, start/end times, Teams link, and location. " +
         "Cache is refreshed every 20 minutes. Use in morning briefings and meeting prep.",
       parameters: z.object({
         days_ahead: z.number().int().optional().default(1).describe("How many days ahead to include (default: 1 = today only)"),
@@ -3073,6 +3075,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
       handler: async (args) => {
         const events = getCachedCalendarEvents();
         if (!events || events.length === 0) return "No calendar events in cache. Graph API may not be configured.";
+        const knownContacts = getKnownAttendeeMap();
         const now = new Date();
         const cutoff = new Date(now);
         cutoff.setDate(cutoff.getDate() + (args.days_ahead ?? 1));
@@ -3086,7 +3089,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           const start = new Date(e.start);
           const end = new Date(e.end);
           const time = `${start.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}–${end.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
-          const attendeeList = e.attendees.map((a) => a.name || a.email).join(", ");
+          const attendeeList = formatScopedAttendeeSummary(e, { knownContacts });
           let line = `• ${time} ${e.subject}`;
           if (attendeeList) line += ` | attendees: ${attendeeList}`;
           if (e.teamsLink) line += ` | Teams: ${e.teamsLink}`;

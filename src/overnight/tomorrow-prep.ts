@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { CalendarEvent } from "../graph/calendar.js";
+import { getKnownAttendeeMap, scopeMeetingAttendees } from "../graph/attendee-scoping.js";
 import { getDb } from "../store/db.js";
 import type { ContactRecord } from "../store/work-context.js";
 import type { TomorrowPrepResult } from "./types.js";
@@ -119,8 +120,19 @@ export async function prepareTomorrow(
     };
   }
 
+  const knownContacts = getKnownAttendeeMap();
+  const scopedMeetingAttendees = new Map(
+    meetings.map((meeting) => [
+      meeting.id,
+      scopeMeetingAttendees(meeting, { knownContacts }).relevant.map((entry) => entry.attendee),
+    ]),
+  );
   const allAttendeeEmails = Array.from(new Set(
-    meetings.flatMap((meeting) => meeting.attendees.map((attendee) => attendee.email.toLowerCase()).filter(Boolean)),
+    meetings.flatMap((meeting) =>
+      (scopedMeetingAttendees.get(meeting.id) ?? meeting.attendees)
+        .map((attendee) => attendee.email.toLowerCase())
+        .filter((email) => email.length > 0)
+    ),
   ));
 
   throwIfAborted(signal);
@@ -172,8 +184,9 @@ export async function prepareTomorrow(
     for (const meeting of meetings) {
       throwIfAborted(signal);
       totalAttendees += meeting.attendees.length;
+      const relevantAttendees = scopedMeetingAttendees.get(meeting.id) ?? meeting.attendees;
       const briefing = buildAttendeeBriefings(
-        meeting,
+        relevantAttendees,
         contacts,
         commitmentsByContact,
         interactionsByContact,
@@ -190,6 +203,7 @@ export async function prepareTomorrow(
 
       const contextNotes = buildContextNotes(
         meeting,
+        relevantAttendees,
         briefing,
         priorMeetings,
         decisionsByContact,
@@ -339,13 +353,13 @@ function loadPriorMeetings(db: Database.Database): PriorMeetingRow[] {
 }
 
 function buildAttendeeBriefings(
-  meeting: CalendarEvent,
+  attendees: CalendarEvent["attendees"],
   contacts: Map<string, ContactRecord>,
   commitmentsByContact: Map<number, CommitmentSummaryRow[]>,
   interactionsByContact: Map<number, ContactInteractionRow[]>,
   healthByContact: Map<number, HealthHistoryRow[]>,
 ): AttendeeBriefingEntry[] {
-  return meeting.attendees.map((attendee) => {
+  return attendees.map((attendee) => {
     const contact = contacts.get(attendee.email.toLowerCase());
     if (!contact) {
       return {
@@ -383,13 +397,14 @@ function buildAttendeeBriefings(
 
 function buildContextNotes(
   meeting: CalendarEvent,
+  attendees: CalendarEvent["attendees"],
   briefing: AttendeeBriefingEntry[],
   priorMeetings: PriorMeetingRow[],
   decisionsByContact: Map<number, DecisionRow[]>,
   commitmentsByContact: Map<number, CommitmentSummaryRow[]>,
 ): string {
   const attendeeEmails = new Set(
-    meeting.attendees.map((attendee) => attendee.email.toLowerCase()).filter((email) => email.length > 0),
+    attendees.map((attendee) => attendee.email.toLowerCase()).filter((email) => email.length > 0),
   );
   const matchingMeetings = priorMeetings.filter((row) => isRelatedPriorMeeting(row, meeting, attendeeEmails)).slice(0, 2);
 

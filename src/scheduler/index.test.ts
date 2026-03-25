@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   AUTOPILOT_MODES,
+  buildContextRefreshPrompt,
   buildDailySummaryPrompt,
   buildFollowThroughLoopPrompt,
   buildInboxDeltaPrompt,
@@ -144,6 +145,14 @@ test("morning brief prompt appends compound risk heads-up guidance", () => {
   assert.match(prompt, /QBR in ≤5 days/i);
   assert.match(prompt, /unanswered email older than 48 hours/i);
   assert.match(prompt, /overdue commitment plus a meeting with that stakeholder this week/i);
+});
+
+test("context refresh prompt filters large meeting rosters before upserting contacts", () => {
+  const prompt = buildContextRefreshPrompt();
+  assert.match(prompt, /Do not dump full attendee rosters/i);
+  assert.match(prompt, /more than 15 attendees/i);
+  assert.match(prompt, /Exclude room resources, distribution lists, and unknown external attendees/i);
+  assert.match(prompt, /do not bulk-create contacts from large meeting rosters/i);
 });
 
 test("day shape detection classifies heavy, normal, and light meeting loads", () => {

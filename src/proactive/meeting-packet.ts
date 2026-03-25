@@ -1,4 +1,5 @@
 import type { CalendarEvent } from "../graph/calendar.js";
+import { formatScopedAttendeeSummary, getKnownAttendeeMap, scopeMeetingAttendees } from "../graph/attendee-scoping.js";
 import { computeHealthScore } from "../relationships/index.js";
 import { getContacts } from "../store/work-context.js";
 import {
@@ -16,6 +17,8 @@ export interface MeetingPacket {
   meeting: {
     subject: string;
     date: string;
+    attendeeCount: number;
+    attendeeSummary: string;
     attendees: Array<{ name: string; email: string }>;
     teamsLink: string | null;
     location: string | null;
@@ -39,10 +42,12 @@ export function buildMeetingPacket(event: CalendarEvent): MeetingPacket {
   const commitmentMap = new Map<number, CommitmentRecord>();
   const decisionMap = new Map<number, StakeholderDecisionRecord>();
   const allRiskFlags: string[] = [];
+  const knownContacts = getKnownAttendeeMap();
+  const scopedAttendees = scopeMeetingAttendees(event, { knownContacts }).relevant.map((entry) => entry.attendee);
 
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-  for (const attendee of event.attendees) {
+  for (const attendee of scopedAttendees) {
     if (!attendee.email) continue;
 
     // Resolve attendee to a known contact by exact email match
@@ -82,7 +87,9 @@ export function buildMeetingPacket(event: CalendarEvent): MeetingPacket {
     meeting: {
       subject: event.subject,
       date: event.start,
-      attendees: event.attendees,
+      attendeeCount: event.attendees.length,
+      attendeeSummary: formatScopedAttendeeSummary(event, { knownContacts }),
+      attendees: scopedAttendees,
       teamsLink: event.teamsLink,
       location: event.location,
     },
@@ -111,8 +118,8 @@ export function formatMeetingPacket(packet: MeetingPacket): string {
   });
   lines.push(`📅 Meeting Packet: ${packet.meeting.subject}`);
   lines.push(`   ${dateStr}`);
-  if (packet.meeting.attendees.length > 0) {
-    lines.push(`   👥 ${packet.meeting.attendees.map((a) => a.name || a.email).join(", ")}`);
+  if (packet.meeting.attendeeSummary) {
+    lines.push(`   👥 ${packet.meeting.attendeeSummary}`);
   }
   if (packet.meeting.location) lines.push(`   📍 ${packet.meeting.location}`);
   if (packet.meeting.teamsLink) lines.push(`   🔗 Teams: ${packet.meeting.teamsLink}`);

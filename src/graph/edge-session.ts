@@ -25,6 +25,7 @@ const OWA_URL = "https://outlook.office365.com/mail/";
 const SCRIPT_TIMEOUT_MS = 120_000;
 const PAGE_WAIT_MS = 5_000;
 const MAX_STDOUT = 10 * 1024 * 1024;
+const EDGE_SESSION_RETRY_DELAY_MS = 5_000;
 
 // ---------------------------------------------------------------------------
 // Script path resolution
@@ -114,6 +115,19 @@ function runEdgeEval(
       },
     );
   });
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientEdgeSessionError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("/json/version")
+    || message.includes("Timed out waiting for 127.0.0.1:")
+    || message.includes("ECONNREFUSED")
+    || message.includes("ECONNRESET")
+    || message.includes("ETIMEDOUT");
 }
 
 // ---------------------------------------------------------------------------
@@ -320,10 +334,26 @@ export async function fetchGraphDataViaEdge(): Promise<EdgeSessionData> {
   calEnd.setDate(calEnd.getDate() + 7);
   const mailSince = new Date(now.getTime() - 24 * 60 * 60_000);
 
-  const raw = (await runEdgeEval(
-    OWA_URL,
-    combinedFetchExpr(calStart.toISOString(), calEnd.toISOString(), mailSince.toISOString()),
-  )) as { calendar?: Record<string, unknown>; mail?: Record<string, unknown> } | undefined;
+  const evalExpr = combinedFetchExpr(calStart.toISOString(), calEnd.toISOString(), mailSince.toISOString());
+  let raw: { calendar?: Record<string, unknown>; mail?: Record<string, unknown> } | undefined;
+  try {
+    raw = (await runEdgeEval(
+      OWA_URL,
+      evalExpr,
+    )) as { calendar?: Record<string, unknown>; mail?: Record<string, unknown> } | undefined;
+  } catch (error) {
+    if (!isTransientEdgeSessionError(error)) {
+      throw error;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`[max] Edge session: transient startup failure, retrying once in 5s: ${message}`);
+    cleanupOrphanedEdgeProcesses();
+    await sleep(EDGE_SESSION_RETRY_DELAY_MS);
+    raw = (await runEdgeEval(
+      OWA_URL,
+      evalExpr,
+    )) as { calendar?: Record<string, unknown>; mail?: Record<string, unknown> } | undefined;
+  }
 
   console.log("[max] Edge session: raw result keys:", raw ? Object.keys(raw) : "null");
 

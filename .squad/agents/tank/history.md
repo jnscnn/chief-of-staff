@@ -11,6 +11,12 @@
 
 <!-- Append learnings below -->
 
+### Attendee scoping + Edge retry hardening (2026-07-30)
+- Large meeting rosters were leaking into three places at once: Telegram meeting-prep nudges, post-meeting workflow prompts, and LLM calendar context via `get_calendar_events`. The durable fix was a shared attendee-scoping utility in `src/graph/attendee-scoping.ts`, not one-off truncation in each surface.
+- The right large-meeting heuristic here is: keep organizer + known contacts + manager/direct-report chain people, drop rooms/distribution lists, and suppress unknown externals for 16+ attendee meetings. For 100+ attendee meetings, collapse to `Large meeting (N attendees)` plus only a handful of key names.
+- `context-refresh` needed prompt-level guardrails too. Without updating `buildContextRefreshPrompt()` and the work-context guidance in `system-message.ts` / `upsert_contact`, the LLM would keep re-populating noisy contacts even if user-facing messages were capped.
+- The safest place to absorb transient Edge CDP startup failures is `fetchGraphDataViaEdge()` in `src/graph/edge-session.ts`. Retrying there after orphan cleanup and a 5-second wait prevents `graphConsecutiveFailures` from incrementing on a first-pass timeout and keeps Telegram alarms reserved for real consecutive failures.
+
 ### Critical task staleness + missed-email fix (2026-03-25)
 - The stale-task bug was a reconciliation gap, not just a dashboard bug. Max needed to feed fresh calendar/mail state back into Todoist entity metadata right after Graph refresh, otherwise the same ghost tasks kept resurfacing in every surface that reads `entity_catalog`.
 - `entity_catalog` already stores enough linkage to do this deterministically: Todoist task metadata carries `primarySourceEntityId` / `supportingSourceEntityIdsJson`, while linked email and meeting entities carry `sourceId`, `threadId`, `startAt`, and `endAt` in metadata.

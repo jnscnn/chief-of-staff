@@ -94,4 +94,22 @@ describe("meeting prep nudge logic", () => {
     assert.equal(firstPass.length, 1);
     assert.equal(secondPass.length, 0);
   });
+
+  it("summarizes very large attendee lists", () => {
+    ensureMeetingNudgeTable();
+    const attendees = Array.from({ length: 120 }, (_, index) => ({
+      name: `Guest ${index + 1}`,
+      email: `guest${index + 1}@example.com`,
+    }));
+    const nudges = scanForMeetingPrepNudges([makeEvent({
+      id: `meeting-prep-large-${Date.now()}`,
+      start: new Date(Date.now() + 22 * 60 * 60_000).toISOString(),
+      end: new Date(Date.now() + 23 * 60 * 60_000).toISOString(),
+      attendees,
+    })]);
+
+    assert.equal(nudges.length, 1);
+    assert.match(nudges[0]?.message ?? "", /Large meeting \(120 attendees\)/);
+    assert.doesNotMatch(nudges[0]?.message ?? "", /Guest 25/);
+  });
 });
