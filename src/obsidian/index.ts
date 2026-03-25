@@ -5,7 +5,12 @@ import { rebuildPersonIndex } from "./people.js";
 import { safeWriteNote, rollbackNote, type WriteOptions, type WriteResult } from "./writer.js";
 import { createOrUpdateMeetingNote, syncMeetingNotesForWindow, type MeetingNoteInput } from "./meeting-notes.js";
 import { updateLastContact, findPersonNote } from "./people.js";
-import { createWeeklyReviewDraft, createCurrentWeekReviewDraft, type WeeklyReviewInput } from "./weekly-review.js";
+import {
+  createWeeklyReviewDraft,
+  createCurrentWeekReviewDraft,
+  writeWeeklyReviewToCurrentDailyNote,
+  type WeeklyReviewInput,
+} from "./weekly-review.js";
 import { runVaultHealthCheck, type VaultHealthReport } from "./vault-health.js";
 import { prepareDailyMeetingSections, type DailyMeetingPrepResult } from "./daily-meeting-prep.js";
 import { postprocessMeetingNotes, type MeetingPostProcessResult } from "./meeting-postprocess.js";
@@ -19,6 +24,7 @@ export type { MeetingPostProcessResult } from "./meeting-postprocess.js";
 export { rollbackNote } from "./writer.js";
 export { prepareDailyMeetingSections } from "./daily-meeting-prep.js";
 export { postprocessMeetingNotes } from "./meeting-postprocess.js";
+export { writeWeeklyReviewToCurrentDailyNote } from "./weekly-review.js";
 
 export async function initObsidian(): Promise<void> {
   const vaultPath = process.env.OBSIDIAN_VAULT_PATH;

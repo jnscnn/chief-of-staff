@@ -238,8 +238,13 @@ function notifyWorkflowFailure(slug: string, errorText: string): void {
 export async function runScheduledWorkflow(
   slug: string,
   prompt: string,
-  args: { runId?: number; finalizeFailure?: boolean } = {},
-): Promise<void> {
+  args: {
+    runId?: number;
+    finalizeFailure?: boolean;
+    suppressSuccessPersistence?: boolean;
+    suppressNotification?: boolean;
+  } = {},
+): Promise<string> {
   const taggedPrompt = `[Scheduled workflow: ${slug}]\n\n${prompt}`;
   let finalized = false;
   let finalText = "";
@@ -298,19 +303,22 @@ export async function runScheduledWorkflow(
     throw new Error(terminalError);
   }
 
-  persistWorkflowRun(args.runId, (runId) => {
-    completeWorkflowRun(runId, {
-      completedAt,
-      resultSummary,
+  if (!args.suppressSuccessPersistence) {
+    persistWorkflowRun(args.runId, (runId) => {
+      completeWorkflowRun(runId, {
+        completedAt,
+        resultSummary,
+      });
     });
-  });
+  }
 
-  if (proactiveNotifyFn) {
+  if (!args.suppressNotification && proactiveNotifyFn) {
     const normalized = normalizeBackgroundNotification(finalText, { slug });
     if (normalized) {
       proactiveNotifyFn(normalized);
     }
   }
+  return finalText;
 }
 
 function sleep(ms: number): Promise<void> {

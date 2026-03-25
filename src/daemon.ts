@@ -90,6 +90,12 @@ const NO_DELTA_PATTERNS = [
   /day is steady/i,
   /no daily summary to send/i,
   /nothing new to report/i,
+  /context refresh complete/i,
+  /graph refresh .*?(?:completed|complete|updated)/i,
+  /relationship health refresh completed/i,
+  /vault health check completed successfully/i,
+  /0 new notes/i,
+  /next meeting ends at/i,
 ];
 
 function isNoDeltaMessage(text: string): boolean {
@@ -143,25 +149,26 @@ function sleep(ms: number): Promise<void> {
 
 /** Format the stale work summary as a coworker-tone Telegram nudge. Returns null if nothing is stale. */
 function formatAgingReminder(data: StaleWorkSummary): string | null {
-  const items: string[] = [];
+  const items: Array<{ score: number; line: string }> = [];
 
   for (const c of data.overdueCommitments) {
     const deadline = c.deadline ? ` (was due ${c.deadline})` : "";
-    items.push(`• Commitment: ${c.commitment}${deadline}`);
+    items.push({ score: c.priorityScore, line: `• ${c.priorityBand.toUpperCase()} P=${c.priorityScore} · Commitment: ${c.commitment}${deadline}` });
   }
   for (const t of data.staleTasks) {
-    items.push(`• Task idle ${t.ageDays}d: ${t.title}`);
+    items.push({ score: t.priorityScore, line: `• ${t.priorityBand.toUpperCase()} P=${t.priorityScore} · Task idle ${t.ageDays}d: ${t.title}` });
   }
   for (const p of data.agingProposals) {
-    items.push(`• Proposal waiting ${p.ageDays}d: ${p.title}`);
+    items.push({ score: p.priorityScore, line: `• ${p.priorityBand.toUpperCase()} P=${p.priorityScore} · Proposal waiting ${p.ageDays}d: ${p.title}` });
   }
 
   if (items.length === 0) return null;
 
-  const count = items.length;
+  const ordered = items.sort((left, right) => right.score - left.score);
+  const count = ordered.length;
   const noun = count === 1 ? "item is" : "items are";
   const header = `Hey, ${count} ${noun} getting old — want me to follow up or close them?`;
-  return `${header}\n\n${items.join("\n")}`;
+  return `${header}\n\n${ordered.map((item) => item.line).join("\n")}`;
 }
 
 function startMaintenanceLoop(): void {
@@ -341,6 +348,28 @@ async function runScheduledWorkflowWithHealing(workflow: {
               resultSummary: message ? "Sent aging work reminder via Telegram." : "Nothing stale — skipped silently.",
             });
           }
+        }
+      } else if (workflow.slug === "weekly-review") {
+        const reviewText = await runScheduledWorkflow(workflow.slug, workflow.prompt, {
+          runId,
+          finalizeFailure: false,
+          suppressSuccessPersistence: true,
+          suppressNotification: true,
+        });
+        const { writeWeeklyReviewToCurrentDailyNote } = await import("./obsidian/index.js");
+        const noteResult = await writeWeeklyReviewToCurrentDailyNote(reviewText);
+        if (noteResult.status !== "written") {
+          const errorMessage = "error" in noteResult
+            ? noteResult.error
+            : `Weekly review daily-note write returned '${noteResult.status}'.`;
+          throw new Error(errorMessage);
+        }
+        await sendProactiveMessage(reviewText);
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: `Weekly review sent via Telegram and written to ${noteResult.path}.`,
+          });
         }
       } else {
         await runScheduledWorkflow(workflow.slug, workflow.prompt, {

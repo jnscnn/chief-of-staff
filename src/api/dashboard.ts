@@ -3198,7 +3198,7 @@ export function renderDashboardPage(): string {
                   '<div class="task-item ' + escapeHtml(task.group || 'upcoming') + '">' +
                     '<div class="context-item-header">' +
                       '<div class="context-item-title">' + escapeHtml(task.title || 'Task') + '</div>' +
-                      '<span class="tiny-chip">P' + escapeHtml(String(task.priority || 1)) + '</span>' +
+                      '<span class="tiny-chip">' + escapeHtml(String(task.priorityBand || 'normal').toUpperCase()) + ' · P=' + escapeHtml(String(task.priorityScore || task.priority || 1)) + '</span>' +
                     '</div>' +
                     '<div class="context-item-meta">' + escapeHtml(task.group || 'upcoming') + (task.dueDate ? ' \\u00b7 ' + escapeHtml(task.dueDate) : '') + '</div>' +
                   '</div>';

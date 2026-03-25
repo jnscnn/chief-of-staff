@@ -317,6 +317,23 @@ export function humanizeBackgroundNotification(
   }
 
   const stripped = withoutWorkerLabels.replace(/^Scheduled workflow '[^']+' completed:\s*/i, "");
+  if (context.slug === "context-refresh" || context.slug === "memory-promotion") {
+    return undefined;
+  }
+  if (
+    context.slug === "meeting-note-sync"
+    && (/0 new notes/i.test(stripped) || /next meeting ends at/i.test(stripped))
+  ) {
+    return undefined;
+  }
+  if (
+    (context.slug === "graph-refresh"
+      || context.slug === "health-refresh"
+      || context.slug === "vault-health-check")
+    && /(completed successfully|refresh completed|cache updated|scored \d+ contact)/i.test(stripped)
+  ) {
+    return undefined;
+  }
   const humanized = humanizeReadableText(stripped, { variant: "notification" });
   return humanized.length > 0 ? humanized : undefined;
 }

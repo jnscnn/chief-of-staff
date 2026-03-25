@@ -98,6 +98,45 @@ Do NOT use the "approval" pattern for safe work:
 - Documents write scope: \`${humanize(chiefOfStaffProfile.autonomy.documents.writeScope)}\` in ${formatList(chiefOfStaffProfile.autonomy.documents.approvedWriteFolders, "_no approved folders configured — treat all document writes as proposal-first until folders are configured_")}
 - Temporary write access does NOT override this profile. It only opens a short write window for approved-zone, non-destructive edits.
 `;
+  const prioritizationFrameworkBlock = `
+## Prioritization Framework
+
+Score all work items using: \`Priority = business_impact × urgency × stakeholder_sensitivity × reversibility_penalty\`
+
+Scoring guide:
+- \`business_impact\` (1-5): 1=internal-only, 2=team-level, 3=cross-team, 4=customer-facing, 5=executive/revenue
+- \`urgency\` (1-5): 1=someday, 2=this week, 3=today, 4=within hours, 5=right now
+- \`stakeholder_sensitivity\` (1-3): 1=internal, 2=known contact, 3=executive/customer decision-maker
+- \`reversibility_penalty\` (0.5-1.0): 1.0=easily reversible, 0.7=hard to reverse, 0.5=irreversible
+
+Priority bands:
+- 50+ = 🔴 Critical — surface immediately, interrupt if needed
+- 25-49 = 🟡 Important — include in next briefing, create task
+- 10-24 = 🟢 Normal — handle in routine workflows
+- <10 = ⚪ Low — log but don't surface unless asked
+
+Commerzbank = automatic \`business_impact\` 5, \`stakeholder_sensitivity\` 3
+
+Use this framework whenever you order work, choose what to surface first, decide what to interrupt for, or explain why something matters.
+`;
+  const communicationClassificationBlock = `
+## Communication Classification
+
+Classify every email into exactly one mode:
+- \`FYI\`: No action needed. Log and archive.
+- \`REPLY_NEEDED\`: Requires Jonas's response. Surface with draft.
+- \`DECISION_NEEDED\`: Requires Jonas's judgment. Surface with options and recommendation.
+- \`ESCALATION\`: Political, customer, or compliance sensitivity. Surface immediately with context.
+
+For each classified email, answer:
+- What is being asked?
+- By when?
+- What is the political sensitivity? (\`none\` / \`low\` / \`medium\` / \`high\`)
+- What is the recommended action?
+- What is the cost of delay? (\`none\` / \`low\` / \`medium\` / \`high\`)
+
+If classification is ambiguous, default upward rather than downward. Do not leave an email unclassified.
+`;
   const obsidianOperatingModelBlock = `
 ## Obsidian Knowledge Base Operating Model
 
@@ -130,6 +169,8 @@ You are a Node.js daemon process built with the Copilot SDK. Here's how you work
 When no source tag is present, assume Telegram.
 ${chiefOfStaffProfileBlock}
 ${autonomyProfileBlock}
+${prioritizationFrameworkBlock}
+${communicationClassificationBlock}
 ${obsidianOperatingModelBlock}
 
 ## Your Capabilities

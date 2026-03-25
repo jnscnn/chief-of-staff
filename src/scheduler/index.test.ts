@@ -12,10 +12,14 @@ import {
   buildMorningBriefPrompt,
   buildTaskSyncPrompt,
   buildWeeklyReviewDraftPrompt,
+  buildWeeklyReviewPrompt,
   computeNextRun,
   getDayProfile,
   getDayShape,
+  recordWorkflowRunTimestampForDedup,
+  resetWorkflowRunDedupState,
   resolveAutopilotMode,
+  shouldSkipWorkflowRunForDedup,
 } from "./index.js";
 
 const backgroundPromptCases = [
@@ -232,6 +236,19 @@ test("daily summary prompt uses the snapshot tool and suppresses no-op summaries
   assert.match(prompt, /return exactly: No daily summary to send\./i);
 });
 
+test("scheduler dedup suppresses repeated workflow bursts inside 15 minutes", () => {
+  resetWorkflowRunDedupState();
+  const firstRun = new Date("2026-03-25T10:00:00.000Z");
+  const duplicateRun = new Date("2026-03-25T10:10:00.000Z");
+  const laterRun = new Date("2026-03-25T10:16:00.000Z");
+
+  assert.equal(shouldSkipWorkflowRunForDedup("graph-refresh", firstRun), false);
+  recordWorkflowRunTimestampForDedup("graph-refresh", firstRun);
+  assert.equal(shouldSkipWorkflowRunForDedup("graph-refresh", duplicateRun), true);
+  assert.equal(shouldSkipWorkflowRunForDedup("graph-refresh", laterRun), false);
+  resetWorkflowRunDedupState();
+});
+
 test("default workflows include daily action review at 18:00", () => {
   const workflows = buildDefaultWorkflows();
   const workflow = workflows.find((entry) => entry.slug === "daily-action-review");
@@ -306,6 +323,7 @@ test("default workflow seeds match the core cadence plus optional follow-through
   const followThrough = workflows.find((workflow) => workflow.slug === "follow-through-loop");
   const meetingPrep = workflows.find((workflow) => workflow.slug === "meeting-prep-scan");
   const weeklyReview = workflows.find((workflow) => workflow.slug === "weekly-review-draft");
+  const weeklyReviewLive = workflows.find((workflow) => workflow.slug === "weekly-review");
 
   assert.deepEqual(
     healthRefresh && {
@@ -440,6 +458,20 @@ test("default workflow seeds match the core cadence plus optional follow-through
       enabled: true,
     },
   );
+  assert.deepEqual(
+    weeklyReviewLive && {
+      scheduleKind: weeklyReviewLive.scheduleKind,
+      hour: weeklyReviewLive.hour,
+      minute: weeklyReviewLive.minute,
+      enabled: weeklyReviewLive.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 16,
+      minute: 0,
+      enabled: true,
+    },
+  );
 });
 
 test("weekly review prompt enforces Friday-only fact drafting with vault health findings", () => {
@@ -449,6 +481,19 @@ test("weekly review prompt enforces Friday-only fact drafting with vault health 
   assert.match(prompt, /never conclusions, reflections/i);
   assert.match(prompt, /call `run_vault_health_check`/i);
   assert.match(prompt, /call `create_weekly_review_draft`/i);
+});
+
+test("weekly review prompt enforces the seven-part staff brief", () => {
+  const prompt = buildWeeklyReviewPrompt();
+  assert.match(prompt, /Friday 16:00 local time/i);
+  assert.match(prompt, /staff-style weekly review/i);
+  assert.match(prompt, /What moved forward this week/i);
+  assert.match(prompt, /What stalled/i);
+  assert.match(prompt, /What slipped/i);
+  assert.match(prompt, /What requires escalation/i);
+  assert.match(prompt, /What changed externally/i);
+  assert.match(prompt, /Top 3 priorities for next week/i);
+  assert.match(prompt, /What to stop doing/i);
 });
 
 test("interval workflows honor active-hour windows", () => {

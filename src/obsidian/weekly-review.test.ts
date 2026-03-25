@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
@@ -17,6 +17,7 @@ before(async () => {
   process.env.OBSIDIAN_VAULT_PATH = testVault;
 
   mkdirSync(join(testVault, "00 Inbox"), { recursive: true });
+  mkdirSync(join(testVault, "10 Daily Notes"), { recursive: true });
   mkdirSync(join(testVault, "20 Projects"), { recursive: true });
   mkdirSync(join(testVault, "30 Areas"), { recursive: true });
   mkdirSync(join(testVault, "40 Resources"), { recursive: true });
@@ -148,5 +149,49 @@ describe("createCurrentWeekReviewDraft", () => {
 
     const content = readFileSync(result.path, "utf-8");
     assert.ok(content.includes(`week: "${expectedLabel}"`), "content should contain current week label");
+  });
+});
+
+describe("writeWeeklyReviewToCurrentDailyNote", () => {
+  test("creates a daily note shell and writes the weekly review section when today's note is missing", async () => {
+    const result = await weeklyReview.writeWeeklyReviewToCurrentDailyNote("## Weekly Review Snapshot\n\n- Escalate the Commerzbank blocker.");
+    assert.equal(result.status, "written");
+
+    const dailyPath = join(testVault, "10 Daily Notes", `${new Date().toISOString().slice(0, 10)}.md`);
+    assert.equal(result.path, dailyPath);
+    const content = readFileSync(dailyPath, "utf-8");
+    assert.ok(content.includes("type: daily-note"), "should create a daily-note shell");
+    assert.ok(content.includes("## Weekly Review"), "should include weekly review heading");
+    assert.ok(content.includes("Escalate the Commerzbank blocker."), "should write the review body");
+  });
+
+  test("replaces the weekly review section without clobbering other daily-note sections", async () => {
+    const dailyPath = join(testVault, "10 Daily Notes", `${new Date().toISOString().slice(0, 10)}.md`);
+    mkdirSync(join(testVault, "10 Daily Notes"), { recursive: true });
+    const existing = `---
+type: daily-note
+area: work
+date: "${new Date().toISOString().slice(0, 10)}"
+---
+
+## Context
+
+Keep this line.
+
+## Weekly Review
+
+Old text
+
+## End-of-day review
+`;
+    writeFileSync(dailyPath, existing, "utf-8");
+
+    const result = await weeklyReview.writeWeeklyReviewToCurrentDailyNote("Fresh weekly review body");
+    assert.equal(result.status, "written");
+
+    const content = readFileSync(dailyPath, "utf-8");
+    assert.ok(content.includes("Keep this line."), "should preserve unrelated sections");
+    assert.ok(!content.includes("Old text"), "should replace the old weekly review content");
+    assert.ok(content.includes("Fresh weekly review body"), "should write the new weekly review content");
   });
 });

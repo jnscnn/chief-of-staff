@@ -41,14 +41,14 @@ test("urgent notifications bypass the queue", async () => {
   }, quietWindowOutsideNow());
 
   queueNotification({
-    text: "urgent ping",
+    text: "⚠️ Commitment at risk: QBR follow-up is overdue.",
     priority: "urgent",
-    category: "Alert",
+    category: "Relationship alert",
   });
 
   await new Promise((resolve) => setTimeout(resolve, 0));
   stopNotificationQueue();
-  assert.deepEqual(sent, ["urgent ping"]);
+  assert.deepEqual(sent, ["⚠️ Commitment at risk: QBR follow-up is overdue."]);
 });
 
 test("flushNotifications batches deduped queued items", async () => {
@@ -58,15 +58,15 @@ test("flushNotifications batches deduped queued items", async () => {
   }, quietWindowOutsideNow());
 
   queueNotification({
-    text: "older",
+    text: "Meeting prep ready for Contoso sync.",
     priority: "normal",
-    category: "Updates",
+    category: "Meeting prep",
     dedupKey: "same",
   });
   queueNotification({
-    text: "newer",
+    text: "Meeting prep ready for Fabrikam review.",
     priority: "normal",
-    category: "Updates",
+    category: "Meeting prep",
     dedupKey: "same",
   });
 
@@ -74,8 +74,8 @@ test("flushNotifications batches deduped queued items", async () => {
   stopNotificationQueue();
 
   assert.equal(sent.length, 1);
-  assert.match(sent[0] ?? "", /newer/);
-  assert.doesNotMatch(sent[0] ?? "", /older/);
+  assert.match(sent[0] ?? "", /Fabrikam/);
+  assert.doesNotMatch(sent[0] ?? "", /Contoso/);
 });
 
 test("flushNotifications holds queued items during quiet hours", async () => {
@@ -87,9 +87,9 @@ test("flushNotifications holds queued items during quiet hours", async () => {
   const quietNow = quietWindowAroundNow();
   setQuietHours(quietNow.start, quietNow.end);
   queueNotification({
-    text: "quiet item",
+    text: "High importance email needs review before quiet hours.",
     priority: "info",
-    category: "Digest",
+    category: "Context update",
   });
 
   await flushNotifications();

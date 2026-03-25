@@ -1,4 +1,5 @@
 import type { InlineKeyboard } from "grammy";
+import { shouldQueueProactiveMessage } from "./proactive-policy.js";
 
 export interface QueueOptions {
   text: string;
@@ -104,6 +105,12 @@ export function setQuietHours(start: string, end: string): void {
 }
 
 export function queueNotification(opts: QueueOptions): void {
+  const queueDecision = shouldQueueProactiveMessage(opts.text, { category: opts.category });
+  if (!queueDecision.allowed) {
+    console.log(`[max] Suppressed queued Telegram notification (${opts.category}): ${queueDecision.reason ?? "policy block"}.`);
+    return;
+  }
+
   if (opts.priority === "urgent") {
     // Send immediately, bypass quiet hours
     if (_sender) {

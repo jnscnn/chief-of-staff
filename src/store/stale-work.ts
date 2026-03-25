@@ -10,23 +10,31 @@
 
 import { getDb, setState, listAutomationProposals } from "./db.js";
 import { getCommitments } from "./stakeholder-memory.js";
+import { getAccounts, getContacts } from "./work-context.js";
 import { reconcileManagedTodoistTasks } from "../todoist/relevance.js";
+import { scorePriority, type PriorityBand } from "../intelligence/prioritization.js";
 
 export interface StaleManagedTask {
   title: string;
   updatedAt: string;
   ageDays: number;
+  priorityScore: number;
+  priorityBand: PriorityBand;
 }
 
 export interface OverdueCommitmentEntry {
   commitment: string;
   deadline: string | null;
+  priorityScore: number;
+  priorityBand: PriorityBand;
 }
 
 export interface AgingProposalEntry {
   title: string;
   createdAt: string;
   ageDays: number;
+  priorityScore: number;
+  priorityBand: PriorityBand;
 }
 
 export interface StaleWorkSummary {
@@ -52,6 +60,10 @@ export function scanAndPersistStaleWork(): StaleWorkScanResult {
   const now = new Date();
   const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const db = getDb();
+  const contacts = getContacts({ limit: 300 });
+  const accounts = getAccounts({ limit: 300 });
+  const contactById = new Map(contacts.map((contact) => [contact.id, contact]));
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
   reconcileManagedTodoistTasks({ now });
 
   // 1. Stale managed Todoist tasks — open > 7 days with no activity
@@ -88,20 +100,58 @@ export function scanAndPersistStaleWork(): StaleWorkScanResult {
   const agingProposals = pendingProposals.filter(p => p.createdAt < fortyEightHoursAgo);
 
   const data: StaleWorkSummary = {
-    staleTasks: staleTasks.map(t => ({
-      title: t.title ?? "Untitled",
-      updatedAt: t.updated_at,
-      ageDays: Math.floor((now.getTime() - new Date(t.updated_at).getTime()) / (24 * 60 * 60 * 1000)),
-    })),
-    overdueCommitments: uniqueOverdue.map(c => ({
-      commitment: c.commitment,
-      deadline: c.deadline,
-    })),
-    agingProposals: agingProposals.map(p => ({
-      title: p.title,
-      createdAt: p.createdAt,
-      ageDays: Math.floor((now.getTime() - new Date(p.createdAt).getTime()) / (24 * 60 * 60 * 1000)),
-    })),
+    staleTasks: staleTasks.map((t) => {
+      const ageDays = Math.floor((now.getTime() - new Date(t.updated_at).getTime()) / (24 * 60 * 60 * 1000));
+      const priority = scorePriority({
+        title: t.title ?? "Untitled",
+        ageDays,
+        kind: "task",
+      });
+      return {
+        title: t.title ?? "Untitled",
+        updatedAt: t.updated_at,
+        ageDays,
+        priorityScore: priority.score,
+        priorityBand: priority.band,
+      };
+    }).sort((left, right) => right.priorityScore - left.priorityScore),
+    overdueCommitments: uniqueOverdue.map(c => {
+      const contact = c.contact_id != null ? contactById.get(c.contact_id) : undefined;
+      const account = c.account_id != null ? accountById.get(c.account_id) : undefined;
+      const priority = scorePriority({
+        title: c.commitment,
+        dueDate: c.deadline,
+        kind: "commitment",
+        accountName: account?.name ?? null,
+        contact: contact ? {
+          name: contact.name,
+          role: contact.role,
+          priority: contact.priority,
+        } : null,
+        relatedText: c.evidence ? [c.evidence] : undefined,
+      });
+      return {
+        commitment: c.commitment,
+        deadline: c.deadline,
+        priorityScore: priority.score,
+        priorityBand: priority.band,
+      };
+    }).sort((left, right) => right.priorityScore - left.priorityScore),
+    agingProposals: agingProposals.map(p => {
+      const ageDays = Math.floor((now.getTime() - new Date(p.createdAt).getTime()) / (24 * 60 * 60 * 1000));
+      const priority = scorePriority({
+        title: p.title,
+        ageDays,
+        kind: "proposal",
+      });
+      return {
+        title: p.title,
+        createdAt: p.createdAt,
+        ageDays,
+        priorityScore: priority.score,
+        priorityBand: priority.band,
+      };
+    }).sort((left, right) => right.priorityScore - left.priorityScore),
     scannedAt: now.toISOString(),
   };
 

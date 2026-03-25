@@ -11,13 +11,19 @@ import {
   getState,
   listAutomationProposals,
   listAutomationProposalEntities,
+  getEntityCatalogRecord,
   listEntityCatalogRecords,
   listScheduledWorkflows,
   listWorkflowRuns,
 } from "../store/db.js";
 import { getCommitments, getRiskFlags } from "../store/stakeholder-memory.js";
 import { getAccounts, getContacts, getWorkstreams, type ContactRecord } from "../store/work-context.js";
-import { reconcileManagedTodoistTasks, resolveTodoistTaskLifecycle } from "../todoist/relevance.js";
+import {
+  parseTodoistTaskLifecycleMetadata,
+  reconcileManagedTodoistTasks,
+  resolveTodoistTaskLifecycle,
+} from "../todoist/relevance.js";
+import { scorePriority, type PriorityBand } from "../intelligence/prioritization.js";
 
 type ProposalRecord = ReturnType<typeof listAutomationProposals>[number];
 type ProposalEntityList = ReturnType<typeof listAutomationProposalEntities>;
@@ -90,6 +96,8 @@ export interface DashboardTaskItem {
   title: string;
   dueDate: string | null;
   priority: number;
+  priorityScore: number;
+  priorityBand: PriorityBand;
   group: TaskGroup;
 }
 
@@ -656,6 +664,8 @@ function loadLatestOvernightRow(): OvernightCycleRow | null {
 function buildDashboardTasks(): DashboardTaskItem[] {
   reconcileManagedTodoistTasks();
   const today = getTodayDateKey();
+  const contacts = getContacts({ limit: 300 });
+  const accounts = getAccounts({ limit: 300 });
   const records = listEntityCatalogRecords({
     entityType: "task",
     sourceSystem: "todoist",
@@ -674,11 +684,67 @@ function buildDashboardTasks(): DashboardTaskItem[] {
         : dueDate < today
           ? "overdue"
           : "today";
+      const lifecycleMetadata = parseTodoistTaskLifecycleMetadata(record.metadataJson);
+      const linkedSourceIds = new Set<string>();
+      if (lifecycleMetadata.primarySourceEntityId?.trim()) {
+        linkedSourceIds.add(lifecycleMetadata.primarySourceEntityId.trim());
+      }
+      if (lifecycleMetadata.supportingSourceEntityIdsJson?.trim()) {
+        try {
+          const parsed = JSON.parse(lifecycleMetadata.supportingSourceEntityIdsJson) as unknown;
+          if (Array.isArray(parsed)) {
+            for (const value of parsed) {
+              if (typeof value === "string" && value.trim().length > 0) {
+                linkedSourceIds.add(value.trim());
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed linked entity ids in dashboard scoring.
+        }
+      }
+      const sourceRecords = Array.from(linkedSourceIds)
+        .map((canonicalId) => getEntityCatalogRecord(canonicalId))
+        .filter((source): source is NonNullable<typeof source> => Boolean(source));
+      const relatedText = sourceRecords
+        .flatMap((source) => [source.title ?? "", source.summary ?? ""])
+        .filter((value) => value.trim().length > 0);
+      const matchedAccount = accounts.find((account) => {
+        const lowerName = account.name.toLowerCase();
+        return lowerName.length > 0 && (
+          record.title?.toLowerCase().includes(lowerName)
+          || relatedText.some((value) => value.toLowerCase().includes(lowerName))
+        );
+      }) ?? null;
+      const matchedContact = contacts.find((contact) => {
+        const lowerName = contact.name.toLowerCase();
+        return lowerName.length > 0 && (
+          record.title?.toLowerCase().includes(lowerName)
+          || relatedText.some((value) => value.toLowerCase().includes(lowerName))
+        );
+      }) ?? null;
+      const prioritySignal = scorePriority({
+        title: record.title ?? "(untitled)",
+        dueDate,
+        ageDays: daysSince(record.updatedAt),
+        kind: "task",
+        importanceHint: metadata.priority ?? null,
+        entityTypes: sourceRecords.map((source) => source.entityType),
+        accountName: matchedAccount?.name ?? null,
+        contact: matchedContact ? {
+          name: matchedContact.name,
+          role: matchedContact.role,
+          priority: matchedContact.priority,
+        } : null,
+        relatedText,
+      });
       return [{
         id: record.sourceKey,
         title: record.title ?? "(untitled)",
         dueDate,
         priority: metadata.priority ?? 1,
+        priorityScore: prioritySignal.score,
+        priorityBand: prioritySignal.band,
         group,
       }];
     })
@@ -686,6 +752,7 @@ function buildDashboardTasks(): DashboardTaskItem[] {
       const groupOrder: Record<TaskGroup, number> = { overdue: 0, today: 1, upcoming: 2 };
       const groupDiff = groupOrder[left.group] - groupOrder[right.group];
       if (groupDiff !== 0) return groupDiff;
+      if (right.priorityScore !== left.priorityScore) return right.priorityScore - left.priorityScore;
       if (right.priority !== left.priority) return right.priority - left.priority;
       if (left.dueDate && right.dueDate) return left.dueDate.localeCompare(right.dueDate);
       if (left.dueDate) return -1;

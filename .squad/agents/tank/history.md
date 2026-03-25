@@ -11,6 +11,16 @@
 
 <!-- Append learnings below -->
 
+### Prioritization + weekly review wiring (2026-07-30)
+- The cleanest way to make the prioritization SOP show up across dashboard tasks, stale-work nudges, and future workflow surfaces is a shared scoring utility rather than prompt-only text. A small heuristic scorer in `src/intelligence/prioritization.ts` can reuse the same banding everywhere even when the underlying artifacts are tasks, commitments, or pending proposals.
+- The safest way to add a scheduled workflow that needs both LLM output and native post-processing is to let `runScheduledWorkflow()` return the finalized text while optionally suppressing automatic completion/notification. That lets a native handler in `daemon.ts` / `api/server.ts` persist the side effect first (here: write to the daily note) and only then mark the workflow complete and send Telegram.
+
+### Telegram noise suppression hardening (2026-03-25)
+- The calmest fix point for proactive Telegram spam is the send path itself, not just scheduler prompts. Adding a policy gate in `src/telegram/` lets Max suppress low-value chatter (`context refresh complete`, `graph cache updated`, restart/online pings) and enforce a repo-level daily budget even when messages arrive through different code paths.
+- `max_state` is enough for durable daily message budgeting. Persisting `{ date, count }` under one key gives an automatic midnight reset without adding a new table, while still surviving daemon restarts.
+- Workflow-burst dedup belongs in `src/scheduler/index.ts` alongside timer coordination. A per-slug `lastRunTimestamps` map checked before each trigger is the simplest in-process guard against the 6-run burst pattern.
+- Queue-level filtering and send-level filtering should both exist. Filtering in `notification-queue.ts` keeps non-actionable summaries out of the batcher, and a second policy check in `sendProactiveMessageWithMeta()` catches direct sends like restart pings and Graph alerts.
+
 ### Daily action review RLHF-lite loop (2026-07-30)
 - The cleanest place to persist operator corrections is a dedicated action-verdict table plus a mirror into `session_reflections` as `judgment`. That keeps the raw audit trail queryable while making daily corrections show up in core context immediately with no second memory pipeline.
 - Telegram reply-based review flows need a lightweight message-to-item bridge. Reusing `max_state` for the pending review bundle (`messageId + actionIds`) is enough for a single daily review loop without inventing another table or callback system.
@@ -216,3 +226,8 @@
 - `qmd embed` completed successfully after indexing the vault and the HTTP daemon came up cleanly on `localhost:8181`; `qmd status` is the fastest verification because it reports both document/vector counts and `MCP: running (PID ...)`.
 - `~/.max/.env` needed `OBSIDIAN_VAULT_PATH=G:\My Drive\2 Work\Obsidian\jc-microsoft` appended without disturbing existing keys. `~/.copilot/mcp-config.json` also needed an explicit `workiq` entry using `C:\Program Files\nodejs\npx.cmd -y @microsoft/workiq mcp`, even though a plugin-provided WorkIQ config already existed.
 - After restarting Max, the API port was not immediately ready at the first 3-second check even though the daemon process had started. A follow-up status probe succeeded once orchestrator session creation finished, with `/status` returning `{\"status\":\"ok\",\"workers\":[]}`.
+
+### Runtime audit findings (2026-03-25)
+- Background workflow noise in Max is a two-part systems problem: the live DB showed repeated 6-run bursts for `graph-refresh`, `inbox-delta`, `task-sync`, `daily-summary`, and `aging-reminders`, and the notification pipeline forwards most scheduled workflow terminal text to Telegram unless it matches a very short no-delta allowlist. Prompt text like “internal status only” does not make a workflow silent if `runScheduledWorkflow()` still calls proactive notify.
+- The clearest autonomy mismatch to remember is inbox flagging: `system-message.ts` tells the LLM Outlook flagging is autonomous, but the background `inbox-delta` prompt explicitly forbids applying Outlook flags directly and stages proposals instead. In live runtime this shows up as a large pending proposal queue dominated by `create_draft`, `create_task`, and `flag_email`.
+- Meeting-note correctness is still prompt-dependent. The scheduler prompt includes attendance gating using `responseStatus`, but `createOrUpdateMeetingNote()` itself does not verify organizer/RSVP status before writing, so false-positive note creation remains possible whenever the prompt slips.

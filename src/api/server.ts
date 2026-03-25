@@ -630,21 +630,22 @@ app.post("/workflows/:slug", (req: Request, res: Response) => {
 
 /** Format the stale work summary as a coworker-tone Telegram nudge. Returns null if nothing is stale. */
 function formatAgingReminderForApi(data: StaleWorkSummary): string | null {
-  const items: string[] = [];
+  const items: Array<{ score: number; line: string }> = [];
   for (const c of data.overdueCommitments) {
     const deadline = c.deadline ? ` (was due ${c.deadline})` : "";
-    items.push(`• Commitment: ${c.commitment}${deadline}`);
+    items.push({ score: c.priorityScore, line: `• ${c.priorityBand.toUpperCase()} P=${c.priorityScore} · Commitment: ${c.commitment}${deadline}` });
   }
   for (const t of data.staleTasks) {
-    items.push(`• Task idle ${t.ageDays}d: ${t.title}`);
+    items.push({ score: t.priorityScore, line: `• ${t.priorityBand.toUpperCase()} P=${t.priorityScore} · Task idle ${t.ageDays}d: ${t.title}` });
   }
   for (const p of data.agingProposals) {
-    items.push(`• Proposal waiting ${p.ageDays}d: ${p.title}`);
+    items.push({ score: p.priorityScore, line: `• ${p.priorityBand.toUpperCase()} P=${p.priorityScore} · Proposal waiting ${p.ageDays}d: ${p.title}` });
   }
   if (items.length === 0) return null;
-  const count = items.length;
+  const ordered = items.sort((left, right) => right.score - left.score);
+  const count = ordered.length;
   const noun = count === 1 ? "item is" : "items are";
-  return `Hey, ${count} ${noun} getting old — want me to follow up or close them?\n\n${items.join("\n")}`;
+  return `Hey, ${count} ${noun} getting old — want me to follow up or close them?\n\n${ordered.map((item) => item.line).join("\n")}`;
 }
 
 app.post("/workflows/:slug/run", (req: Request, res: Response) => {
@@ -763,7 +764,9 @@ app.post("/workflows/:slug/run", (req: Request, res: Response) => {
   } else if (workflow.slug === "daily-action-review") {
     void Promise.resolve()
       .then(async () => {
-        const result = await sendDailyActionReview((text) => sendProactiveMessageWithMeta(text));
+        const result = await sendDailyActionReview((text) => sendProactiveMessageWithMeta(text, undefined, {
+          userInitiated: true,
+        }));
         completeWorkflowRun(runId, {
           completedAt: new Date().toISOString(),
           resultSummary: result.summary,
@@ -802,11 +805,40 @@ app.post("/workflows/:slug/run", (req: Request, res: Response) => {
           }
         }
         if (message) {
-          await sendProactiveMessage(message).catch(() => {});
+          await sendProactiveMessage(message, undefined, { userInitiated: true }).catch(() => {});
         }
         completeWorkflowRun(runId, {
           completedAt: new Date().toISOString(),
           resultSummary: message ? "Sent aging work reminder via Telegram." : "Nothing stale — skipped silently.",
+        });
+      })
+      .catch((err) => {
+        failWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+        console.error(`[max] Manual workflow '${workflow.slug}' failed:`, err);
+      });
+  } else if (workflow.slug === "weekly-review") {
+    void runScheduledWorkflow(workflow.slug, workflow.prompt, {
+      runId,
+      finalizeFailure: false,
+      suppressSuccessPersistence: true,
+      suppressNotification: true,
+    })
+      .then(async (reviewText) => {
+        const { writeWeeklyReviewToCurrentDailyNote } = await import("../obsidian/index.js");
+        const noteResult = await writeWeeklyReviewToCurrentDailyNote(reviewText);
+        if (noteResult.status !== "written") {
+          const errorMessage = "error" in noteResult
+            ? noteResult.error
+            : `Weekly review daily-note write returned '${noteResult.status}'.`;
+          throw new Error(errorMessage);
+        }
+        await sendProactiveMessage(reviewText);
+        completeWorkflowRun(runId, {
+          completedAt: new Date().toISOString(),
+          resultSummary: `Weekly review sent via Telegram and written to ${noteResult.path}.`,
         });
       })
       .catch((err) => {

@@ -1,4 +1,6 @@
-import { resolveWeeklyReviewPath } from "./paths.js";
+import { existsSync, readFileSync } from "fs";
+import { join } from "path";
+import { getVaultRoot, resolveWeeklyReviewPath } from "./paths.js";
 import { safeWriteNote, type WriteOptions, type WriteResult } from "./writer.js";
 import { renderWeeklyReview } from "./templates.js";
 import { scanStaleContacts } from "./people.js";
@@ -27,6 +29,75 @@ function isoWeekLabel(date: Date): string {
 
 export function getCurrentWeekLabel(): string {
   return isoWeekLabel(new Date());
+}
+
+function getCurrentDailyNotePath(now = new Date()): string {
+  const dateKey = now.toISOString().slice(0, 10);
+  return join(getVaultRoot(), "10 Daily Notes", `${dateKey}.md`);
+}
+
+function renderDailyNoteFrontmatter(dateStr: string): string {
+  return `---
+type: daily-note
+area: work
+date: "${dateStr}"
+tags:
+  - daily
+  - work
+---`;
+}
+
+function renderDailyNoteShell(dateStr: string): string {
+  return `${renderDailyNoteFrontmatter(dateStr)}
+
+## Context
+
+## Focus
+
+## Tasks
+
+## Raw notes
+
+## Weekly Review
+
+## End-of-day review
+`;
+}
+
+function upsertWeeklyReviewSection(content: string, reviewText: string): string {
+  const lines = content.split("\n");
+  const headingPattern = /^## Weekly Review\s*$/i;
+  const nextHeadingPattern = /^## /i;
+  const startIndex = lines.findIndex((line) => headingPattern.test(line));
+
+  if (startIndex === -1) {
+    const endOfDayIndex = lines.findIndex((line) => /^## End-of-day review\s*$/i.test(line));
+    const insertAt = endOfDayIndex >= 0 ? endOfDayIndex : lines.length;
+    return [
+      ...lines.slice(0, insertAt),
+      "## Weekly Review",
+      "",
+      reviewText.trim(),
+      "",
+      ...lines.slice(insertAt),
+    ].join("\n");
+  }
+
+  let endIndex = lines.length;
+  for (let index = startIndex + 1; index < lines.length; index += 1) {
+    if (nextHeadingPattern.test(lines[index])) {
+      endIndex = index;
+      break;
+    }
+  }
+
+  return [
+    ...lines.slice(0, startIndex + 1),
+    "",
+    reviewText.trim(),
+    "",
+    ...lines.slice(endIndex),
+  ].join("\n");
 }
 
 export async function createWeeklyReviewDraft(
@@ -94,4 +165,23 @@ export async function createCurrentWeekReviewDraft(
     { ...partialInput, weekLabel, weekStartDate, weekEndDate },
     opts,
   );
+}
+
+export async function writeWeeklyReviewToCurrentDailyNote(
+  reviewText: string,
+  opts?: WriteOptions,
+): Promise<WriteResult> {
+  const now = new Date();
+  const dateKey = now.toISOString().slice(0, 10);
+  const dailyNotePath = getCurrentDailyNotePath(now);
+  const baseContent = existsSync(dailyNotePath)
+    ? readFileSync(dailyNotePath, "utf-8")
+    : renderDailyNoteShell(dateKey);
+  const nextContent = upsertWeeklyReviewSection(baseContent, reviewText);
+  return safeWriteNote(dailyNotePath, nextContent, {
+    ...opts,
+    noteType: "daily-note",
+    entityId: `daily-${dateKey}`,
+    forceOverwrite: true,
+  });
 }

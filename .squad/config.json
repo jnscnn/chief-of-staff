@@ -1,4 +1,10 @@
 {
   "version": 1,
-  "teamRoot": "C:\\Users\\jcoenen\\chief-of-staff-max"
+  "teamRoot": "C:\\Users\\jcoenen\\chief-of-staff-max",
+  "defaultModel": "gpt-5.4",
+  "agentModelOverrides": {
+    "neo": "claude-opus-4.6",
+    "trinity": "claude-opus-4.6",
+    "scribe": "gpt-5.4-mini"
+  }
 }

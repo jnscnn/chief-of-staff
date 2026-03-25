@@ -55,6 +55,8 @@ async function notifyGraphAuthFailure(err: unknown): Promise<void> {
   const { sendProactiveMessage } = await import("../telegram/bot.js");
   await sendProactiveMessage(
     `⚠️ Graph refresh has been failing for ~1 hour (${graphConsecutiveFailures} attempts). Edge session may need attention. Will keep retrying automatically.`,
+    undefined,
+    { budgetExempt: true },
   ).catch(() => {});
 }
 

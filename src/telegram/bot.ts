@@ -14,6 +14,10 @@ import {
 } from "../store/db.js";
 import { listSkills } from "../copilot/skills.js";
 import {
+  approveProactiveMessageSend,
+  type ProactiveMessagePolicyOptions,
+} from "./proactive-policy.js";
+import {
   buildDailySummaryPrompt,
   buildFollowThroughLoopPrompt,
   buildInboxDeltaPrompt,
@@ -1698,15 +1702,25 @@ export async function stopBot(): Promise<void> {
 }
 
 /** Send an unsolicited message to the authorized user (for background task completions). */
-export async function sendProactiveMessage(text: string, replyMarkup?: InlineKeyboard): Promise<void> {
-  await sendProactiveMessageWithMeta(text, replyMarkup);
+export async function sendProactiveMessage(
+  text: string,
+  replyMarkup?: InlineKeyboard,
+  options?: ProactiveMessagePolicyOptions,
+): Promise<void> {
+  await sendProactiveMessageWithMeta(text, replyMarkup, options);
 }
 
 export async function sendProactiveMessageWithMeta(
   text: string,
   replyMarkup?: InlineKeyboard,
+  options: ProactiveMessagePolicyOptions = {},
 ): Promise<DailyActionReviewSendResult> {
   if (!bot || config.authorizedUserId === undefined) {
+    return { sentCount: 0 };
+  }
+  const approval = approveProactiveMessageSend(text, options);
+  if (!approval.allowed) {
+    console.log(`[max] Suppressed proactive Telegram message: ${approval.reason ?? "policy block"}.`);
     return { sentCount: 0 };
   }
   const chunks = formatHumanizedTelegramMessage(text, undefined, { variant: "notification" });

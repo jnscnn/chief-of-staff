@@ -25,6 +25,7 @@ import { getAccounts } from "../store/work-context.js";
 type WorkflowTrigger = (workflow: Pick<ScheduledWorkflowRecord, "slug" | "prompt"> & { runId?: number }) => void | Promise<void>;
 const TELEGRAM_SUMMARY_STYLE_GUIDANCE =
   "Format the final user-facing summary for Telegram/mobile: lead with the answer, use short sections, bullets, and blank lines, and keep metadata light unless it changes the decision.";
+const WORKFLOW_DEDUP_WINDOW_MS = 15 * 60_000;
 
 export const AUTOPILOT_MODE_SLUGS = ["monitor", "delegate", "fully-agentic"] as const;
 export type AutopilotModeSlug = typeof AUTOPILOT_MODE_SLUGS[number];
@@ -334,6 +335,7 @@ export function buildMorningBriefPrompt(opts?: { userInitiated?: boolean }): str
     "Call `get_goals` first and treat the returned priorities as the strategic source of truth for this briefing. Compare today's calendar, email, commitments, and task pressure against those priorities before making recommendations.",
     "Start with Graph cache for speed: call `get_calendar_events` with days_ahead=1 to load today's meetings, attendees, and Teams links, then call `get_recent_mail` to load cached overnight mail and threads needing response. Only if Graph cache is empty should you fall back to WorkIQ / M365 context if available.",
     "Use Todoist for task hygiene, QMD for prep notes, and OneDrive / SharePoint context when available. Prefer cached and local reads so the briefing finishes within 60 seconds.",
+    "Use the system-message prioritization framework to score every surfaced work item. Order the briefing from highest score to lowest score, and call out the approximate priority score whenever it materially changes why the item is first.",
     overnightReport
       ? `Review the overnight activity report and highlight the most actionable items:\n${overnightReport}`
       : "",
@@ -505,6 +507,9 @@ export function buildInboxDeltaPrompt(opts?: {
       : []),
     "When using `get_recent_mail`, explicitly inspect any `Missed important emails` section and treat unread high-importance messages from the last 7 days as live candidates even if they are older than the normal 24-hour delta window.",
     "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
+    "Before you decide what to flag, surface, or turn into a task, classify every candidate email into exactly one communication mode: `FYI`, `REPLY_NEEDED`, `DECISION_NEEDED`, or `ESCALATION`.",
+    "Use the system-message prioritization framework to assign an explicit priority score before ordering items. Commerzbank-related mail always gets business impact 5 and stakeholder sensitivity 3.",
+    "For every surfaced email, answer these five questions in compact form: `What is being asked?`, `By when?`, `What is the political sensitivity?`, `What is the recommended action?`, and `What is the cost of delay?`.",
     "Anything addressed directly to Jonas with a concrete next step should rank above otherwise similar CC or FYI mail.",
     "Separate true inbox urgency from work that should be captured as a Todoist follow-up and from CC-only watchlist items.",
     "If a message clearly requires Jonas to act, keep it on the flag/review path. Do not demote it to watchlist or ignore just because the urgency is moderate.",
@@ -513,7 +518,7 @@ export function buildInboxDeltaPrompt(opts?: {
     "Do not keep account or partner context on the watchlist purely because the account matters; without an explicit ask, named owner, concrete risk, or next step, it can be ignored.",
     "Treat structured internal action systems such as HR, compliance, executive prep, or account-team action mail as real work only when they contain explicit action language, action items, confirmations, or due dates. Add `Follow-up suggestions` when task tracking helps, but keep them visible on the review/flag path whenever Jonas clearly needs to act.",
     "For borderline or uncertain candidates that should be reviewed for missed flagging, stage a `custom` automation proposal with the specific message context and why it may deserve review.",
-    "Return a concise user-facing summary only. Use separate groups for `Flagged in Outlook`, `Needs review`, and `Follow-up suggestions`.",
+    "Return a concise user-facing summary only. Group items under `ESCALATIONS`, `DECISIONS NEEDED`, `REPLIES NEEDED`, and `FYI` in that order. Within each group, order by descending priority score. You may note when an item was also flagged in Outlook or converted into a follow-up suggestion, but classification drives the grouping.",
     "Only put items under `Flagged in Outlook` when an Outlook flag mutation actually succeeded and was verified.",
     "Even after auto-flagging, include the item in the visible summary so Jonas can review the system's decision.",
     "Todoist or custom proposals belong under `Follow-up suggestions`; never describe them as auto-flagged emails.",
@@ -710,6 +715,29 @@ export function buildWeeklyReviewDraftPrompt(): string {
     "If evidence is missing, leave fields empty rather than fabricating content.",
     buildReflectionPrompt("weekly-review-draft"),
     "Store any reflections separately via `store_reflection`; never write reflections or coaching into the weekly review note itself.",
+    "Keep any side effects behind the current permission policy.",
+  ];
+  return lines.join(" ");
+}
+
+export function buildWeeklyReviewPrompt(): string {
+  const lines = [
+    "This is the weekly review workflow for Friday 16:00 local time.",
+    "If today is not Friday in local time, return exactly `No weekly review due.` and do not write anything.",
+    "Generate a staff-style weekly review for Jonas — not a task dump, not a diary entry.",
+    "Use the chief-of-staff profile defaults for Todoist, QMD, languages, and vault conventions.",
+    "Use the system-message prioritization framework to score and order what matters most. The review should feel like a chief-of-staff situation report.",
+    "Gather evidence from this week across mail, calendar, commitments, Todoist, workflow runs, and tracked workstreams before drafting.",
+    "Cover exactly these sections in this order: `What moved forward this week`, `What stalled`, `What slipped`, `What requires escalation`, `What changed externally`, `Top 3 priorities for next week`, and `What to stop doing`.",
+    "Inside each section, keep the item count tight and high-signal. Prefer a few concrete facts over exhaustive lists.",
+    "For `What slipped`, focus on committed work that missed a promised date or is clearly overdue.",
+    "For `What requires escalation`, include only issues where political sensitivity, customer exposure, compliance risk, or lack of owner means Jonas should intervene.",
+    "For `What changed externally`, include only real outside-in changes such as customer/contact changes, competitor moves, policy/regulatory changes, or incoming external pressure.",
+    "For `Top 3 priorities for next week`, give exactly three items and order them by priority score.",
+    "For `What to stop doing`, challenge low-leverage loops, stale rituals, and recurring work that no longer helps.",
+    "Do not expose raw tool chatter, proposal ids, or execution mechanics. Write it as a human staff brief that can be sent directly over Telegram and copied into an Obsidian daily note.",
+    TELEGRAM_SUMMARY_STYLE_GUIDANCE,
+    buildReflectionPrompt("weekly-review"),
     "Keep any side effects behind the current permission policy.",
   ];
   return lines.join(" ");
@@ -951,6 +979,15 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       enabled: true,
     },
     {
+      slug: "weekly-review",
+      description: "Generate the weekly staff-style review, send it via Telegram, and mirror it into today's Obsidian daily note.",
+      prompt: buildWeeklyReviewPrompt(),
+      scheduleKind: "daily",
+      hour: 16,
+      minute: 0,
+      enabled: true,
+    },
+    {
       slug: "vault-health-check",
       description: "Scan the Obsidian vault for stale notes, orphaned tasks, and inbox backlog.",
       prompt: "",
@@ -1007,6 +1044,7 @@ function migrateWorkflowCadence(): void {
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const runningWorkflows = new Set<string>();
+const lastRunTimestamps = new Map<string, number>();
 let triggerWorkflow: WorkflowTrigger | undefined;
 
 function clearTimers(): void {
@@ -1094,6 +1132,22 @@ export function computeNextRun(workflow: ScheduledWorkflowRecord, now = new Date
   return new Date(nextMs);
 }
 
+export function shouldSkipWorkflowRunForDedup(slug: string, startedAt = new Date()): boolean {
+  const lastRunTimestamp = lastRunTimestamps.get(slug);
+  if (lastRunTimestamp === undefined) {
+    return false;
+  }
+  return startedAt.getTime() - lastRunTimestamp < WORKFLOW_DEDUP_WINDOW_MS;
+}
+
+export function recordWorkflowRunTimestampForDedup(slug: string, startedAt = new Date()): void {
+  lastRunTimestamps.set(slug, startedAt.getTime());
+}
+
+export function resetWorkflowRunDedupState(): void {
+  lastRunTimestamps.clear();
+}
+
 function scheduleWorkflow(workflow: ScheduledWorkflowRecord): void {
   if (!triggerWorkflow || !workflow.enabled || runningWorkflows.has(workflow.slug)) return;
 
@@ -1118,6 +1172,12 @@ function scheduleWorkflow(workflow: ScheduledWorkflowRecord): void {
     }
 
     const startedAt = new Date();
+    if (shouldSkipWorkflowRunForDedup(workflow.slug, startedAt)) {
+      console.log(`[max] Skipping duplicate workflow burst for '${workflow.slug}' — ran within the last 15 minutes.`);
+      refreshChiefOfStaffScheduler();
+      return;
+    }
+    recordWorkflowRunTimestampForDedup(workflow.slug, startedAt);
     const next = computeNextRun(
       { ...workflow, lastRunAt: startedAt.toISOString() },
       new Date(startedAt.getTime() + 1_000),
@@ -1186,5 +1246,6 @@ export function startChiefOfStaffScheduler(trigger: WorkflowTrigger): void {
 
 export function stopChiefOfStaffScheduler(): void {
   clearTimers();
+  resetWorkflowRunDedupState();
   triggerWorkflow = undefined;
 }
