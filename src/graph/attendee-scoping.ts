@@ -6,6 +6,91 @@ export const MAX_SCOPED_ATTENDEES = 15;
 export const LARGE_MEETING_ATTENDEE_THRESHOLD = 16;
 export const VERY_LARGE_MEETING_ATTENDEE_THRESHOLD = 100;
 
+// ─── Meeting Tier Classification ──────────────────────────────────────────────
+// Hard code gate — no LLM discretion. Tier D meetings are stripped before
+// any data reaches the model.
+
+export type MeetingTier = "A" | "B" | "C" | "D";
+
+const TIER_D_TITLE_PATTERNS = [
+  /office\s*hour/i,
+  /brown\s*bag/i,
+  /all[\s-]*hands/i,
+  /town\s*hall/i,
+  /learning\s*session/i,
+  /training/i,
+  /evaluation\b/i,
+  /info\s*session/i,
+  /webinar/i,
+  /open\s*forum/i,
+  /ask[\s-]*me[\s-]*anything/i,
+  /ama\b/i,
+  /fireside/i,
+  /lunch[\s-]*(?:and|&)[\s-]*learn/i,
+  /tech[\s-]*talk/i,
+  /demo[\s-]*day/i,
+  /showcase/i,
+];
+
+const TIER_A_TITLE_PATTERNS = [
+  /commerzbank/i,
+  /customer/i,
+  /exec(?:utive)?\s*(?:review|sync|1[:\-]1)/i,
+];
+
+const STANDUP_TITLE_PATTERNS = [
+  /standup/i,
+  /stand[\s-]*up/i,
+  /daily\s*(?:sync|scrum|check)/i,
+];
+
+/**
+ * Classify a calendar event into a meeting tier. This is a HARD classification
+ * used to gate what reaches the LLM — not a prompt suggestion.
+ *
+ * Tier A: Customer/exec/Commerzbank → full prep
+ * Tier B: Team meetings 2-10 people → standard prep
+ * Tier C: Standups → decisions only
+ * Tier D: Declined, 50+ attendees, office hours, training, etc. → SKIP ENTIRELY
+ */
+export function classifyMeetingTier(event: CalendarEvent): MeetingTier {
+  const subject = event.subject ?? "";
+  const attendeeCount = event.attendees?.length ?? 0;
+
+  // Tier A check first — Commerzbank/customer/exec always gets full treatment
+  if (TIER_A_TITLE_PATTERNS.some((p) => p.test(subject))) {
+    return "A";
+  }
+
+  // Tier D: declined or not responded
+  if (event.responseStatus === "declined") return "D";
+  if (event.responseStatus === "none" && !event.isOrganizer) return "D";
+
+  // Tier D: very large meetings (50+) — unless Tier A (already returned above)
+  if (attendeeCount >= 50) return "D";
+
+  // Tier D: title matches skip patterns
+  if (TIER_D_TITLE_PATTERNS.some((p) => p.test(subject))) return "D";
+
+  // Tier C: standups
+  if (STANDUP_TITLE_PATTERNS.some((p) => p.test(subject))) return "C";
+
+  // Tier B: normal team meetings
+  if (attendeeCount >= 2 && attendeeCount <= 10) return "B";
+
+  // Default: B for small meetings, C for larger internal
+  if (attendeeCount > 10) return "C";
+  return "B";
+}
+
+/**
+ * Returns true if the meeting should be COMPLETELY EXCLUDED from all
+ * LLM processing, prep, and Telegram notifications.
+ */
+export function isTierDMeeting(event: CalendarEvent): boolean {
+  return classifyMeetingTier(event) === "D";
+}
+
 export interface KnownAttendeeContact {
   id: number;
   name: string;

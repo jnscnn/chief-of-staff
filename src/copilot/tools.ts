@@ -50,7 +50,7 @@ import {
 import { getCurrentSourceChannel } from "./orchestrator.js";
 import { getOrchestratorSystemMessage } from "./system-message.js";
 import { getRouterConfig, updateRouterConfig } from "./router.js";
-import { formatScopedAttendeeSummary, getKnownAttendeeMap } from "../graph/attendee-scoping.js";
+import { formatScopedAttendeeSummary, getKnownAttendeeMap, classifyMeetingTier, isTierDMeeting } from "../graph/attendee-scoping.js";
 import { getCachedCalendarEvents, getCachedMailMessages } from "../graph/index.js";
 import { runAllRiskDetectors } from "../risk/detector.js";
 import { ensureDailySnapshotTable, captureDailySnapshot, computeOvernightDelta } from "../risk/daily-snapshot.js";
@@ -3116,12 +3116,22 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           return start >= new Date(now.getFullYear(), now.getMonth(), now.getDate()) && start <= cutoff;
         });
         if (filtered.length === 0) return `No events in the next ${args.days_ahead ?? 1} day(s).`;
-        const lines = filtered.map((e) => {
+
+        // Hard filter: strip Tier D meetings entirely before LLM sees them
+        const relevant = filtered.filter((e) => !isTierDMeeting(e));
+        const skippedCount = filtered.length - relevant.length;
+
+        if (relevant.length === 0) {
+          return `${filtered.length} event(s) found but all are Tier D (large meetings, declined, training, office hours) — skipped.`;
+        }
+
+        const lines = relevant.map((e) => {
           const start = new Date(e.start);
           const end = new Date(e.end);
           const time = `${start.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}–${end.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+          const tier = classifyMeetingTier(e);
           const attendeeList = formatScopedAttendeeSummary(e, { knownContacts });
-          let line = `• ${time} ${e.subject}`;
+          let line = `• [Tier ${tier}] ${time} ${e.subject}`;
           if (attendeeList) line += ` | attendees: ${attendeeList}`;
           if (e.isOrganizer) line += " | Jonas: organizer";
           else if (e.responseStatus && e.responseStatus !== "unknown") line += ` | Jonas RSVP: ${e.responseStatus}`;
@@ -3129,7 +3139,8 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           if (e.location) line += ` | location: ${e.location}`;
           return line;
         });
-        return `${filtered.length} event(s):\n${lines.join("\n")}`;
+        const summary = `${relevant.length} event(s)${skippedCount > 0 ? ` (${skippedCount} Tier D skipped)` : ""}:\n${lines.join("\n")}`;
+        return summary;
       },
     }),
 
@@ -3427,6 +3438,13 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
           ? events.find((e) => e.id === args.event_id)
           : events.find((e) => e.subject.toLowerCase().includes(args.meeting_subject!.toLowerCase()));
         if (!event) return "Meeting not found in calendar cache. Try refreshing with get_calendar_events.";
+
+        // Hard gate: refuse to build packets for Tier D meetings
+        if (isTierDMeeting(event)) {
+          const tier = classifyMeetingTier(event);
+          return `Meeting "${event.subject}" is Tier ${tier} (${event.attendees.length} attendees, RSVP: ${event.responseStatus ?? "unknown"}) — no prep needed. Skipping.`;
+        }
+
         const packet = buildMeetingPacket(event);
         return formatMeetingPacket(packet);
       },
