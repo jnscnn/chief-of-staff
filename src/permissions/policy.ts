@@ -138,6 +138,8 @@ const DOCUMENT_LIKE_EXTENSIONS = new Set([
 ]);
 
 const TODOIST_AUTONOMOUS_HYGIENE_TOOLS = new Set([
+  "todoist-add-tasks",
+  "todoist-add-comments",
   "todoist-reschedule-tasks",
   "todoist-update-tasks",
 ]);
