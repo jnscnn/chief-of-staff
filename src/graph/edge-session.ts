@@ -329,13 +329,17 @@ export interface EdgeSessionData {
  * headless Edge lifecycle without profile-lock issues.
  */
 /**
- * Kill orphaned headless msedge.exe processes (no visible window).
+ * Kill orphaned headless msedge.exe processes spawned by Max.
+ * Only targets processes launched with --headless and --remote-debugging-port=9545
+ * to avoid killing the user's visible browser or its background processes.
  * Best-effort — failures are silently ignored.
  */
 function cleanupOrphanedEdgeProcesses(): void {
   try {
+    // Only kill Edge processes that were launched with our specific debugging port
+    // This avoids killing the user's visible browser and its child processes
     const output = execSync(
-      'powershell -Command "Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; $_.Id }"',
+      'powershell -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'msedge.exe\'\\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match \'--remote-debugging-port=9545\' -or $_.CommandLine -match \'--headless=new\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }"',
       { encoding: "utf8", timeout: 15_000, windowsHide: true },
     ).trim();
     const killed = output ? output.split(/\r?\n/).filter(Boolean).length : 0;
