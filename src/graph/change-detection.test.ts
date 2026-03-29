@@ -24,6 +24,7 @@ function makeMessage(overrides: Partial<MailMessage> & { id: string }): MailMess
     bodyPreview: "Preview",
     receivedAt: new Date().toISOString(),
     isRead: false,
+    isFlagged: false,
     threadId: "t1",
     importance: "normal",
     ...overrides,

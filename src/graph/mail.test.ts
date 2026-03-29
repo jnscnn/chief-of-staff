@@ -38,6 +38,7 @@ const fullRawMessage = {
   bodyPreview: "Here is the latest update on the project...",
   receivedDateTime: "2024-01-15T10:30:00Z",
   isRead: false,
+  flag: { flagStatus: "flagged" },
   conversationId: "thread-xyz-456",
   importance: "high",
 };
@@ -51,6 +52,7 @@ test("parseMailMessage maps all fields from a full Graph API response", () => {
   assert.equal(msg.bodyPreview, "Here is the latest update on the project...");
   assert.equal(msg.receivedAt, "2024-01-15T10:30:00Z");
   assert.equal(msg.isRead, false);
+  assert.equal(msg.isFlagged, true);
   assert.equal(msg.threadId, "thread-xyz-456");
   assert.equal(msg.importance, "high");
 });
@@ -62,13 +64,14 @@ test("parseMailMessage returns fallback values for absent optional fields", () =
   assert.equal(msg.from.email, "");
   assert.equal(msg.bodyPreview, "");
   assert.equal(msg.isRead, false);
+  assert.equal(msg.isFlagged, false);
   assert.equal(msg.importance, "normal");
   assert.equal(msg.threadId, "");
 });
 
 test("parseMailMessage model shape has all required MailMessage fields", () => {
   const msg: MailMessage = mailModule.parseMailMessage(fullRawMessage);
-  const keys: (keyof MailMessage)[] = ["id", "from", "subject", "bodyPreview", "receivedAt", "isRead", "threadId", "importance"];
+  const keys: (keyof MailMessage)[] = ["id", "from", "subject", "bodyPreview", "receivedAt", "isRead", "isFlagged", "threadId", "importance"];
   for (const key of keys) {
     assert.ok(key in msg, `Missing field: ${key}`);
   }

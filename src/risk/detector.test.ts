@@ -25,6 +25,7 @@ function makeMessage(overrides: Partial<MailMessage>): MailMessage {
     bodyPreview: overrides.bodyPreview ?? "Preview text",
     receivedAt: overrides.receivedAt ?? new Date().toISOString(),
     isRead: overrides.isRead ?? false,
+    isFlagged: overrides.isFlagged ?? false,
     threadId: overrides.threadId ?? "thread-1",
     importance: overrides.importance ?? "normal",
   };

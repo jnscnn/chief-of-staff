@@ -3151,6 +3151,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         "Cache is refreshed every 20 minutes and keeps a 7-day lookback so weekend or missed priority mail still surfaces. Use in morning briefings and inbox triage.",
       parameters: z.object({
         unread_only: z.boolean().optional().default(false).describe("If true, filter to unread messages only"),
+        flagged_only: z.boolean().optional().describe("If true, filter to Outlook-flagged messages only"),
         importance: z.enum(["high", "normal", "low"]).optional().describe("Filter by importance level"),
       }),
       handler: async (args) => {
@@ -3158,6 +3159,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         if (!messages || messages.length === 0) return "No mail messages in cache. Graph API may not be configured.";
         let filtered = messages;
         if (args.unread_only) filtered = filtered.filter((m) => !m.isRead);
+        if (args.flagged_only) filtered = filtered.filter((m) => m.isFlagged);
         if (args.importance) filtered = filtered.filter((m) => m.importance === args.importance);
         if (filtered.length === 0) return "No messages match the filter.";
         const recentCutoffMs = Date.now() - (24 * 60 * 60 * 1000);
@@ -3169,7 +3171,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         );
         const formatMessageLine = (m: typeof filtered[number]) => {
           const age = formatAge(new Date(m.receivedAt));
-          let line = `• ${m.from.name || m.from.email}: ${m.subject}`;
+          let line = `• ${m.isFlagged ? "🚩 " : ""}${m.from.name || m.from.email}: ${m.subject}`;
           if (m.importance !== "normal") line += ` [${m.importance}]`;
           if (!m.isRead) line += " 📩";
           line += ` (${age})`;

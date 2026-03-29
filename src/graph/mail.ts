@@ -16,6 +16,7 @@ export interface MailMessage {
   bodyPreview: string;
   receivedAt: string;
   isRead: boolean;
+  isFlagged: boolean;
   threadId: string;
   importance: string;
 }
@@ -27,6 +28,7 @@ interface RawMessage {
   bodyPreview?: string;
   receivedDateTime?: string;
   isRead?: boolean;
+  flag?: { flagStatus?: string };
   conversationId?: string;
   importance?: string;
 }
@@ -42,6 +44,7 @@ export function parseMailMessage(raw: RawMessage): MailMessage {
     bodyPreview: raw.bodyPreview ?? "",
     receivedAt: raw.receivedDateTime ?? "",
     isRead: raw.isRead ?? false,
+    isFlagged: raw.flag?.flagStatus === "flagged",
     threadId: raw.conversationId ?? "",
     importance: raw.importance ?? "normal",
   };
@@ -55,7 +58,7 @@ export async function fetchRecentMail(since: Date): Promise<MailMessage[]> {
   url.searchParams.set("$filter", filter);
   url.searchParams.set(
     "$select",
-    "id,from,subject,bodyPreview,receivedDateTime,isRead,conversationId,importance",
+    "id,from,subject,bodyPreview,receivedDateTime,isRead,flag,conversationId,importance",
   );
   url.searchParams.set("$top", "50");
   url.searchParams.set("$orderby", "receivedDateTime desc");

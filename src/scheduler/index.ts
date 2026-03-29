@@ -505,6 +505,7 @@ export function buildInboxDeltaPrompt(opts?: {
         "Note: Graph mail cache provides sender, subject, body preview, importance, and read status across a 7-day lookback. Apply the same conservative scoring rubric. If the cache is empty or stale, report that inbox review is temporarily unavailable rather than producing speculative results.",
       ]
       : []),
+    "Emails flagged by Jonas in Outlook are marked with isFlagged=true. These are Jonas's personal priority markers — always surface them prominently with a 🚩 marker, regardless of other priority signals.",
     "When using `get_recent_mail`, explicitly inspect any `Missed important emails` section and treat unread high-importance messages from the last 7 days as live candidates even if they are older than the normal 24-hour delta window.",
     "Check for important unresponded emails, stakeholders needing a reply, and messages that should become Todoist follow-ups.",
     "Before you decide what to flag, surface, or turn into a task, classify every candidate email into exactly one communication mode: `FYI`, `REPLY_NEEDED`, `DECISION_NEEDED`, or `ESCALATION`.",

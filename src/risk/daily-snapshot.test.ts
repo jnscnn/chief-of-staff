@@ -22,8 +22,8 @@ describe("DailySnapshot shape", () => {
       { id: "e2", subject: "Review", start: "2026-03-23T10:00:00", end: "2026-03-23T10:30:00", attendees: [], teamsLink: null, location: null, bodyPreview: null },
     ];
     const messages: MailMessage[] = [
-      { id: "m1", from: { name: "A", email: "a@b.com" }, subject: "Hi", bodyPreview: "", receivedAt: "2026-03-23T08:00:00", isRead: false, threadId: "t1", importance: "high" },
-      { id: "m2", from: { name: "B", email: "b@b.com" }, subject: "Re:", bodyPreview: "", receivedAt: "2026-03-23T07:00:00", isRead: true, threadId: "t2", importance: "normal" },
+      { id: "m1", from: { name: "A", email: "a@b.com" }, subject: "Hi", bodyPreview: "", receivedAt: "2026-03-23T08:00:00", isRead: false, isFlagged: false, threadId: "t1", importance: "high" },
+      { id: "m2", from: { name: "B", email: "b@b.com" }, subject: "Re:", bodyPreview: "", receivedAt: "2026-03-23T07:00:00", isRead: true, isFlagged: false, threadId: "t2", importance: "normal" },
     ];
     const snapshot = {
       date: "2026-03-23",

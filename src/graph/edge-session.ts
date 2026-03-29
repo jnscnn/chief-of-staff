@@ -187,7 +187,7 @@ function mailFetchExpr(sinceIso: string): string {
     );
     const url = "/api/v2.0/me/mailFolders/Inbox/messages"
       + "?\$filter=" + filter
-      + "&\$select=Id,From,Subject,BodyPreview,ReceivedDateTime,IsRead,ConversationId,Importance"
+      + "&\$select=Id,From,Subject,BodyPreview,ReceivedDateTime,IsRead,Flag,ConversationId,Importance"
       + "&\$top=50"
       + "&\$orderby=ReceivedDateTime desc";
     const r = await fetch(url, {
@@ -231,7 +231,7 @@ function combinedFetchExpr(calStartIso: string, calEndIso: string, mailSinceIso:
     "    try {",
     "      const filter = encodeURIComponent(\"((IsRead eq false or Flag/FlagStatus eq 'Flagged') or Importance eq 'High') and ReceivedDateTime ge " + mailSinceIso + "\");",
     "      const url = '/api/v2.0/me/mailFolders/Inbox/messages?$filter=' + filter" +
-    " + '&$select=Id,From,Subject,BodyPreview,ReceivedDateTime,IsRead,ConversationId,Importance&$top=50&$orderby=ReceivedDateTime desc';",
+    " + '&$select=Id,From,Subject,BodyPreview,ReceivedDateTime,IsRead,Flag,ConversationId,Importance&$top=50&$orderby=ReceivedDateTime desc';",
     "      const r = await fetch(url, { credentials: 'same-origin', headers: authHeaders });",
     "      if (!r.ok) return { __error: true, status: r.status, body: (await r.text()).slice(0, 500) };",
     "      return await r.json();",
@@ -307,6 +307,7 @@ function transformMailMessage(raw: Record<string, any>): MailMessage {
     bodyPreview: raw.BodyPreview ?? raw.bodyPreview ?? "",
     receivedAt: raw.ReceivedDateTime ?? raw.receivedDateTime ?? "",
     isRead: raw.IsRead ?? raw.isRead ?? false,
+    isFlagged: raw.Flag?.FlagStatus === "Flagged",
     threadId: raw.ConversationId ?? raw.conversationId ?? "",
     importance: (raw.Importance ?? raw.importance ?? "Normal").toLowerCase(),
   };
