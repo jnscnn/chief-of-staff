@@ -11,6 +11,7 @@ import { detectStaleWork } from "./stale-work-detector.js";
 import { prepareTomorrow } from "./tomorrow-prep.js";
 import { consolidateVault } from "./vault-consolidator.js";
 import { postprocessMeetingNotes } from "../obsidian/meeting-postprocess.js";
+import { createTasksFromActionItems } from "../obsidian/action-item-tasks.js";
 import {
   PHASE_TIME_BUDGETS_MS,
   type ConsolidationResult,
@@ -73,15 +74,27 @@ const PHASE_EXECUTORS: Partial<Record<OvernightPhase, PhaseExecutor>> = {
     throwIfAborted(signal);
     const vaultPath = process.env.OBSIDIAN_VAULT_PATH ?? "";
     if (!vaultPath) {
-      return { meetings_parsed: 0, meetings_with_content: 0, action_items: 0, decisions: 0, linked_people: 0 };
+      return {
+        meetings_parsed: 0,
+        meetings_with_content: 0,
+        action_items: 0,
+        decisions: 0,
+        linked_people: 0,
+        tasks_created: 0,
+        tasks_skipped: 0,
+      };
     }
     const result = await postprocessMeetingNotes(vaultPath);
+    throwIfAborted(signal);
+    const taskResults = await createTasksFromActionItems(result);
     return {
       meetings_parsed: result.meetingsParsed,
       meetings_with_content: result.meetingsWithContent,
       action_items: result.totalActionItems,
       decisions: result.totalDecisions,
       linked_people: result.linkedPeople.length,
+      tasks_created: taskResults.created,
+      tasks_skipped: taskResults.skipped,
     };
   },
 };
