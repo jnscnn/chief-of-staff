@@ -917,7 +917,7 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       description: "Review Todoist structure, stale tasks, and follow-up drift.",
       prompt: buildTaskSyncPrompt(),
       scheduleKind: "daily",
-      hour: 15,
+      hour: 9,
       minute: 30,
       enabled: true,
     },
@@ -1010,7 +1010,7 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       scheduleKind: "daily",
       hour: 6,
       minute: 45,
-      enabled: false,
+      enabled: true,
     },
     {
       slug: "aging-reminders",

@@ -3128,7 +3128,7 @@ export function createTools(deps: ToolDeps): Tool<any>[] {
         const lines = relevant.map((e) => {
           const start = new Date(e.start);
           const end = new Date(e.end);
-          const time = `${start.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}–${end.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+          const time = `${start.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" })}–${end.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" })}`;
           const tier = classifyMeetingTier(e);
           const attendeeList = formatScopedAttendeeSummary(e, { knownContacts });
           let line = `• [Tier ${tier}] ${time} ${e.subject}`;

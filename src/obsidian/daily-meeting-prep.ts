@@ -88,9 +88,12 @@ function isTodayEvent(event: CalendarEvent, todayStr: string): boolean {
 
 function formatEventTime(event: CalendarEvent): string {
   const d = new Date(event.start);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${hh}:${mm}`;
+  return d.toLocaleTimeString("de-DE", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Europe/Berlin",
+  });
 }
 
 // ── Attendee Resolution ─────────────────────────────────────────────────────

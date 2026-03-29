@@ -320,6 +320,7 @@ test("default workflow seeds match the core cadence plus optional follow-through
   const inboxDelta = workflows.find((workflow) => workflow.slug === "inbox-delta");
   const taskSync = workflows.find((workflow) => workflow.slug === "task-sync");
   const dailySummary = workflows.find((workflow) => workflow.slug === "daily-summary");
+  const vaultHealthCheck = workflows.find((workflow) => workflow.slug === "vault-health-check");
   const followThrough = workflows.find((workflow) => workflow.slug === "follow-through-loop");
   const meetingPrep = workflows.find((workflow) => workflow.slug === "meeting-prep-scan");
   const weeklyReview = workflows.find((workflow) => workflow.slug === "weekly-review-draft");
@@ -392,7 +393,7 @@ test("default workflow seeds match the core cadence plus optional follow-through
     },
     {
       scheduleKind: "daily",
-      hour: 15,
+      hour: 9,
       minute: 30,
       enabled: true,
     },
@@ -408,6 +409,20 @@ test("default workflow seeds match the core cadence plus optional follow-through
       scheduleKind: "daily",
       hour: 17,
       minute: 0,
+      enabled: true,
+    },
+  );
+  assert.deepEqual(
+    vaultHealthCheck && {
+      scheduleKind: vaultHealthCheck.scheduleKind,
+      hour: vaultHealthCheck.hour,
+      minute: vaultHealthCheck.minute,
+      enabled: vaultHealthCheck.enabled,
+    },
+    {
+      scheduleKind: "daily",
+      hour: 6,
+      minute: 45,
       enabled: true,
     },
   );
