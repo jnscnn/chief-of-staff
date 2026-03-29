@@ -830,65 +830,239 @@ export function renderDashboardPage(): string {
         color: var(--accent);
       }
 
-      /* ── Kanban board ── */
+      /* ── Proposal board ── */
       .kanban-board {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
         gap: 12px;
       }
-      .kanban-column {
-        background: var(--bg-subtle);
-        border-radius: 10px;
-        padding: 10px;
-        min-height: 80px;
+      .proposal-stack {
+        display: grid;
+        gap: 12px;
       }
-      .kanban-column-header {
+      .proposal-stack-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 4px;
+      }
+      .proposal-stack-header h4 {
+        margin: 0;
+      }
+      .proposal-stack-meta {
         font-family: var(--font-mono);
         font-size: 11px;
         text-transform: uppercase;
         letter-spacing: 0.04em;
         color: var(--text-secondary);
-        margin-bottom: 10px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
       }
-      .kanban-column-count {
+      .proposal-stack-count {
         background: var(--surface);
         border-radius: 999px;
-        padding: 1px 7px;
+        padding: 3px 8px;
         font-size: 10px;
+        font-family: var(--font-mono);
+        color: var(--text-secondary);
       }
-      .kanban-card {
+      .proposal-card {
         background: var(--surface);
         border: 1px solid var(--border);
-        border-radius: 8px;
-        padding: 10px;
-        margin-bottom: 8px;
+        border-radius: 10px;
+        padding: 14px;
         cursor: pointer;
-        transition: border-color 0.15s;
+        transition: border-color 0.15s, background 0.15s, opacity 0.2s ease, transform 0.2s ease;
       }
-      .kanban-card:hover { border-color: var(--accent); }
-      .kanban-card.selected {
+      .proposal-card:hover { border-color: var(--accent); }
+      .proposal-card.selected {
         border-color: var(--accent);
         background: var(--accent-muted);
       }
-      .kanban-card-title {
-        font-size: 13px;
+      .proposal-card.is-resolving {
+        opacity: 0.35;
+        transform: translateY(4px);
+      }
+      .proposal-card.decision-approved {
+        border-color: rgba(34, 197, 94, 0.45);
+        background: rgba(34, 197, 94, 0.08);
+      }
+      .proposal-card.decision-rejected {
+        border-color: rgba(239, 68, 68, 0.45);
+        background: rgba(239, 68, 68, 0.08);
+      }
+      .proposal-card-topline {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 10px;
+      }
+      .proposal-card-title {
+        font-size: 14px;
         font-weight: 600;
         color: var(--text);
-        margin-bottom: 4px;
+        margin-bottom: 6px;
       }
-      .kanban-card-meta {
-        font-size: 11px;
+      .proposal-card-summary {
+        font-size: 13px;
         color: var(--text-secondary);
+        line-height: 1.5;
+      }
+      .proposal-status-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 8px;
+        border-radius: 999px;
+        font-size: 10px;
         font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        border: 1px solid var(--border);
+        background: rgba(148, 163, 184, 0.10);
+        color: var(--text-secondary);
       }
-      .kanban-card-actions {
-        margin-top: 8px;
-        display: flex;
+      .proposal-status-pill.pending {
+        color: var(--accent);
+        background: var(--accent-muted);
+        border-color: rgba(45, 212, 191, 0.22);
+      }
+      .proposal-status-pill.approved,
+      .proposal-status-pill.applied {
+        color: var(--good);
+        background: var(--good-muted);
+        border-color: rgba(34, 197, 94, 0.25);
+      }
+      .proposal-status-pill.rejected,
+      .proposal-status-pill.failed {
+        color: var(--bad);
+        background: var(--bad-muted);
+        border-color: rgba(239, 68, 68, 0.25);
+      }
+      .proposal-detail-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .proposal-field {
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        padding: 8px 10px;
+        background: rgba(15, 23, 42, 0.22);
+      }
+      .proposal-field-label {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 10px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        font-family: var(--font-mono);
+        color: var(--text-secondary);
+      }
+      .proposal-field-value {
+        display: block;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--text);
+      }
+      .proposal-field-value.muted {
+        color: var(--text-secondary);
+      }
+      .proposal-confidence.good { color: var(--good); }
+      .proposal-confidence.warn { color: #fbbf24; }
+      .proposal-confidence.bad { color: var(--bad); }
+      .proposal-entity-row {
+        grid-template-columns: repeat(auto-fit, minmax(120px, max-content));
+      }
+      .proposal-payload {
+        margin-top: 12px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        background: rgba(15, 23, 42, 0.18);
+        overflow: hidden;
+      }
+      .proposal-payload summary {
+        display: grid;
         gap: 6px;
+        padding: 10px 12px;
+        cursor: pointer;
+        list-style: none;
       }
+      .proposal-payload summary::-webkit-details-marker {
+        display: none;
+      }
+      .proposal-payload-label {
+        font-size: 10px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        font-family: var(--font-mono);
+        color: var(--text-secondary);
+      }
+      .proposal-payload-preview {
+        font-size: 12px;
+        color: var(--text);
+        line-height: 1.5;
+        word-break: break-word;
+      }
+      .proposal-payload pre {
+        margin: 0;
+        border-top: 1px solid var(--border-subtle);
+        border-radius: 0;
+      }
+      .proposal-card-actions {
+        margin-top: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .proposal-outcome-line {
+        margin-top: 10px;
+        font-size: 12px;
+        color: var(--text-secondary);
+        line-height: 1.5;
+      }
+      .proposal-outcome-line.success { color: var(--good); }
+      .proposal-outcome-line.failure { color: var(--bad); }
+      .decision-history-card {
+        padding: 12px 14px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface);
+        cursor: pointer;
+        transition: border-color 0.15s ease, transform 0.15s ease;
+      }
+      .decision-history-card:hover {
+        border-color: var(--accent);
+        transform: translateY(-1px);
+      }
+      .decision-history-topline {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 8px;
+      }
+      .decision-history-summary {
+        font-size: 12px;
+        color: var(--text-secondary);
+        line-height: 1.5;
+        margin-bottom: 8px;
+      }
+      .decision-history-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+      .decision-history-execution {
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .decision-history-execution.good { color: var(--good); }
+      .decision-history-execution.bad { color: var(--bad); }
+      .decision-history-execution.warn { color: #fbbf24; }
+      .decision-history-execution.info { color: var(--text-secondary); }
       @media (max-width: 800px) {
         .kanban-board { grid-template-columns: 1fr; }
       }
@@ -2632,14 +2806,15 @@ export function renderDashboardPage(): string {
               <div class="panel-header">
                 <div>
                   <h3>Proposals</h3>
+                  <p>Pending actions Max is asking Jonas to approve or reject.</p>
                 </div>
               </div>
               <div id="proposals-list" class="kanban-board"></div>
               <div style="margin-top: 18px">
                 <div class="panel-header" style="padding: 0 0 8px 0">
                   <div>
-                    <h3>Decision history</h3>
-                    <p>Last 10 approved, rejected, or applied outcomes.</p>
+                    <h3>Recent decisions</h3>
+                    <p>Last 10 approvals and rejections, including execution outcomes.</p>
                   </div>
                 </div>
                 <div id="decision-history-list" class="decision-history-list">
@@ -2972,6 +3147,149 @@ export function renderDashboardPage(): string {
             return String(value);
           }
           return parsed.toLocaleString();
+        }
+
+        function truncateText(value, maxLength) {
+          var text = value == null ? '' : String(value);
+          if (!maxLength || text.length <= maxLength) {
+            return text;
+          }
+          return text.slice(0, Math.max(0, maxLength - 1)) + '\u2026';
+        }
+
+        function safeParseJson(value) {
+          if (!value || typeof value !== 'string') {
+            return null;
+          }
+          try {
+            return JSON.parse(value);
+          } catch (_err) {
+            return null;
+          }
+        }
+
+        function formatJsonForDisplay(value) {
+          if (value === null || value === undefined) {
+            return '';
+          }
+          if (typeof value === 'string') {
+            return value;
+          }
+          try {
+            return JSON.stringify(value, null, 2);
+          } catch (_err) {
+            return String(value);
+          }
+        }
+
+        function getProposalPayloadRaw(proposal) {
+          return proposal && (proposal.payloadJson || proposal.payload_json) ? (proposal.payloadJson || proposal.payload_json) : '';
+        }
+
+        function getProposalPayloadInfo(proposal) {
+          var raw = getProposalPayloadRaw(proposal);
+          if (!raw) {
+            return null;
+          }
+          var parsed = safeParseJson(raw);
+          var pretty = parsed ? formatJsonForDisplay(parsed) : raw;
+          var preview = truncateText(pretty.replace(/\s+/g, ' ').trim(), 180);
+          return {
+            parsed: parsed,
+            pretty: pretty,
+            preview: preview,
+            truncated: preview.length < pretty.replace(/\s+/g, ' ').trim().length
+          };
+        }
+
+        function normalizeConfidenceValue(value) {
+          if (typeof value === 'number' && isFinite(value)) {
+            var clamped = Math.max(0, Math.min(1, value));
+            return {
+              label: Math.round(clamped * 100) + '%',
+              tone: clamped >= 0.8 ? 'good' : clamped >= 0.6 ? 'warn' : 'bad'
+            };
+          }
+          if (typeof value === 'string') {
+            var normalized = value.trim().toLowerCase();
+            if (!normalized) {
+              return null;
+            }
+            if (normalized === 'high') {
+              return { label: 'High', tone: 'good' };
+            }
+            if (normalized === 'medium') {
+              return { label: 'Medium', tone: 'warn' };
+            }
+            if (normalized === 'low') {
+              return { label: 'Low', tone: 'bad' };
+            }
+            var numeric = Number(normalized);
+            if (!Number.isNaN(numeric)) {
+              return normalizeConfidenceValue(numeric);
+            }
+          }
+          return null;
+        }
+
+        function getProposalConfidenceInfo(proposal, payloadInfo) {
+          var direct = proposal ? (proposal.confidence != null ? proposal.confidence : proposal.confidenceScore) : null;
+          var parsed = payloadInfo && payloadInfo.parsed && typeof payloadInfo.parsed === 'object' ? payloadInfo.parsed : null;
+          var nested = parsed && (
+            parsed.confidence
+            || parsed.confidenceScore
+            || parsed.confidence_score
+            || (parsed.metadata && parsed.metadata.confidence)
+            || (parsed.candidate && parsed.candidate.confidence)
+            || (parsed.classification && parsed.classification.confidence)
+          );
+          return normalizeConfidenceValue(direct != null ? direct : nested) || { label: 'Not provided', tone: 'info' };
+        }
+
+        function formatProposalEntityLabel(entity) {
+          if (!entity) {
+            return '';
+          }
+          var role = entity.entityRole ? entity.entityRole + ' \u00b7 ' : '';
+          var label = entity.title || entity.summary || entity.sourceKey || entity.canonicalId || 'entity';
+          return role + (entity.entityType || 'entity') + ' \u00b7 ' + label;
+        }
+
+        function getProposalEntitySummary(proposal) {
+          if (!proposal || !Array.isArray(proposal.entities) || proposal.entities.length === 0) {
+            if (proposal && proposal.primaryEntityId) {
+              return proposal.primaryEntityId;
+            }
+            return 'No linked entity';
+          }
+          return proposal.entities.slice(0, 3).map(function (entity) {
+            return formatProposalEntityLabel(entity);
+          }).join(' | ');
+        }
+
+        function getProposalEntityChips(proposal) {
+          if (!proposal || !Array.isArray(proposal.entities) || proposal.entities.length === 0) {
+            return '';
+          }
+          return '<div class="proposal-entity-row">' + proposal.entities.slice(0, 4).map(function (entity) {
+            return '<span class="entity-chip">' + escapeHtml(formatProposalEntityLabel(entity)) + '</span>';
+          }).join('') + '</div>';
+        }
+
+        function formatProposalExecutionLabel(item) {
+          if (!item) {
+            return '';
+          }
+          if (item.decision === 'rejected') {
+            return 'Not executed (rejected).';
+          }
+          if (item.executionStatus === 'succeeded') {
+            return 'Execution succeeded.';
+          }
+          if (item.executionStatus === 'failed') {
+            return 'Execution failed.';
+          }
+          return 'Execution queued or still running.';
         }
 
         function formatRelativeDays(days) {
@@ -3818,13 +4136,10 @@ export function renderDashboardPage(): string {
 
         /* ── Render: Decisions ── */
         function getFilteredProposals(proposals) {
-          var filtered = Array.isArray(proposals) ? proposals.slice() : [];
-          if (state.proposalFilter !== 'all') {
-            filtered = filtered.filter(function (proposal) { return proposal.status === state.proposalFilter; });
-          }
+          var filtered = Array.isArray(proposals)
+            ? proposals.filter(function (proposal) { return proposal.status === 'pending'; })
+            : [];
           filtered.sort(function (a, b) {
-            if (a.status === 'pending' && b.status !== 'pending') return -1;
-            if (a.status !== 'pending' && b.status === 'pending') return 1;
             return new Date(b.createdAt || b.created_at || 0).getTime() - new Date(a.createdAt || a.created_at || 0).getTime();
           });
           return filtered;
@@ -3837,46 +4152,69 @@ export function renderDashboardPage(): string {
             return;
           }
           el.innerHTML = items.map(function (item) {
+            var decisionTone = item.decision === 'approved' ? 'good' : 'bad';
+            var executionTone = item.executionStatus === 'succeeded'
+              ? 'good'
+              : item.executionStatus === 'failed'
+                ? 'bad'
+                : item.executionStatus === 'queued'
+                  ? 'warn'
+                  : 'info';
+            var metaChips = [
+              item.kind ? '<span class="entity-chip">' + escapeHtml(item.kind) + '</span>' : '',
+              item.sourceWorkflow ? '<span class="entity-chip">via ' + escapeHtml(item.sourceWorkflow) + '</span>' : ''
+            ].filter(Boolean).join('');
+            var entityChips = Array.isArray(item.entityContext) && item.entityContext.length > 0
+              ? '<div class="decision-history-meta">' + item.entityContext.slice(0, 3).map(function (label) {
+                  return '<span class="entity-chip">' + escapeHtml(label) + '</span>';
+                }).join('') + '</div>'
+              : '';
             return '' +
-              '<div class="list-item" data-action="proposal-detail" data-id="' + escapeHtml(String(item.id)) + '">' +
-                '<div class="list-item-header">' +
-                  '<div class="list-item-title">' + escapeHtml(item.title || ('Proposal #' + item.id)) + '</div>' +
-                  '<div class="list-item-meta">' + escapeHtml(item.status || 'unknown') + '</div>' +
+              '<div class="decision-history-card" data-action="proposal-detail" data-id="' + escapeHtml(String(item.id)) + '">' +
+                '<div class="decision-history-topline">' +
+                  '<div>' +
+                    '<div class="list-item-title">' + escapeHtml(item.title || ('Proposal #' + item.id)) + '</div>' +
+                    '<div class="list-item-meta">' + escapeHtml(formatDate(item.timestamp)) + '</div>' +
+                  '</div>' +
+                  '<span class="proposal-status-pill ' + escapeHtml(item.status || 'unknown') + ' ' + escapeHtml(decisionTone) + '">' + escapeHtml(item.decision || item.status || 'unknown') + '</span>' +
                 '</div>' +
+                '<div class="decision-history-summary">' + escapeHtml(item.summary || 'No summary recorded.') + '</div>' +
+                (metaChips ? '<div class="decision-history-meta">' + metaChips + '</div>' : '') +
+                entityChips +
                 '<div class="decision-history-outcome">' + escapeHtml(item.outcome || item.status || '') + '</div>' +
-                '<div class="list-item-meta" style="margin-top: 8px">' + escapeHtml(formatDate(item.timestamp)) + '</div>' +
+                '<div class="decision-history-execution ' + executionTone + '">' + escapeHtml(formatProposalExecutionLabel(item)) + '</div>' +
               '</div>';
           }).join('');
         }
 
         function renderProposals(proposals) {
-          if (!Array.isArray(proposals) || proposals.length === 0) {
-            $('proposals-list').innerHTML = '<div class="empty" style="grid-column:1/-1">No recent automation proposals.</div>';
+          var pending = Array.isArray(proposals)
+            ? proposals.filter(function (proposal) { return proposal.status === 'pending'; })
+            : [];
+          pending.sort(function (a, b) {
+            return new Date(b.createdAt || b.created_at || 0).getTime() - new Date(a.createdAt || a.created_at || 0).getTime();
+          });
+          if (pending.length === 0) {
+            $('proposals-list').innerHTML = '' +
+              '<div class="proposal-stack">' +
+                '<div class="proposal-stack-header">' +
+                  '<div><h4>Pending review</h4><div class="proposal-stack-meta">Approve or reject new actions here.</div></div>' +
+                  '<span class="proposal-stack-count">0 waiting</span>' +
+                '</div>' +
+                '<div class="empty">No pending automation proposals.</div>' +
+              '</div>';
             return;
           }
 
-          var pending = proposals.filter(function (p) { return p.status === 'pending'; });
-          var approved = proposals.filter(function (p) { return p.status === 'approved' || p.status === 'applied'; });
-          var rejected = proposals.filter(function (p) { return p.status === 'rejected' || p.status === 'failed'; });
-
-          function renderKanbanCard(proposal) {
+          function renderProposalCard(proposal) {
             var canDecide = proposal.status === 'pending';
-            var urgency = proposalUrgency(proposal);
-            var urgencyBadge = urgency
-              ? ' <span class="urgency-badge urgency-' + urgency + '">' + urgency + '</span>'
-              : '';
             var isSelected = state.selectedProposalId === String(proposal.id);
-            var statusNote = '';
-            if (proposal.status === 'applied') statusNote = '<div class="kanban-card-meta" style="color:var(--good,#22c55e)">applied</div>';
-            if (proposal.status === 'failed') statusNote = '<div class="kanban-card-meta" style="color:var(--bad)">failed</div>';
-            var outcomeLine = '';
-            if (proposal.status === 'applied' && proposal.resultNote) {
-              outcomeLine = '<div class="outcome-line success" style="font-size:11px;margin-top:4px;color:var(--good,#22c55e)">' + escapeHtml(proposal.resultNote) + '</div>';
-            } else if ((proposal.status === 'failed' || proposal.status === 'rejected') && (proposal.resultNote || proposal.decisionNote)) {
-              outcomeLine = '<div class="outcome-line failure" style="font-size:11px;margin-top:4px;color:var(--bad)">' + escapeHtml(proposal.resultNote || proposal.decisionNote) + '</div>';
-            }
-            var sourceTag = proposal.sourceWorkflow
-              ? '<div class="kanban-card-meta" style="margin-top:2px">via ' + escapeHtml(proposal.sourceWorkflow) + '</div>'
+            var payloadInfo = getProposalPayloadInfo(proposal);
+            var confidence = getProposalConfidenceInfo(proposal, payloadInfo);
+            var entitySummary = getProposalEntitySummary(proposal);
+            var summary = proposal.summary || proposal.details || 'No description recorded.';
+            var detailsLine = proposal.details && proposal.details !== proposal.summary
+              ? '<div class="proposal-card-summary" style="margin-top:8px">' + escapeHtml(proposal.details) + '</div>'
               : '';
             var rejectComposer = state.proposalRejectId === String(proposal.id)
               ? '<div class="proposal-reject-row" style="margin-top:8px">' +
@@ -3887,15 +4225,36 @@ export function renderDashboardPage(): string {
                   '</div>' +
                 '</div>'
               : '';
+            var payloadBlock = payloadInfo
+              ? '<details class="proposal-payload">' +
+                  '<summary>' +
+                    '<span class="proposal-payload-label">Proposed payload</span>' +
+                    '<span class="proposal-payload-preview">' + escapeHtml(payloadInfo.preview) + '</span>' +
+                  '</summary>' +
+                  '<pre class="detail-pre proposal-payload-pre">' + escapeHtml(payloadInfo.pretty) + '</pre>' +
+                '</details>'
+              : '<div class="proposal-field"><span class="proposal-field-label">Proposed payload</span><span class="proposal-field-value muted">No structured payload captured.</span></div>';
             return '' +
-              '<div class="kanban-card' + (isSelected ? ' selected' : '') + '" data-action="proposal-detail" data-id="' + escapeHtml(String(proposal.id)) + '">' +
-                '<div class="kanban-card-title">' + escapeHtml(proposal.title || ('Proposal #' + proposal.id)) + urgencyBadge + '</div>' +
-                '<div class="kanban-card-meta">' + escapeHtml((proposal.kind || 'unknown') + ' \u00b7 #' + proposal.id) + '</div>' +
-                statusNote +
-                sourceTag +
-                outcomeLine +
+              '<div class="proposal-card' + (isSelected ? ' selected' : '') + '" data-action="proposal-detail" data-id="' + escapeHtml(String(proposal.id)) + '">' +
+                '<div class="proposal-card-topline">' +
+                  '<div>' +
+                    '<div class="proposal-card-title">' + escapeHtml(proposal.title || ('Proposal #' + proposal.id)) + '</div>' +
+                    '<div class="proposal-card-summary">' + escapeHtml(summary) + '</div>' +
+                  '</div>' +
+                  '<span class="proposal-status-pill ' + escapeHtml(proposal.status || 'pending') + '">' + escapeHtml(proposal.status || 'pending') + '</span>' +
+                '</div>' +
+                detailsLine +
+                '<div class="proposal-detail-grid">' +
+                  '<div class="proposal-field"><span class="proposal-field-label">Kind</span><span class="proposal-field-value">' + escapeHtml((proposal.kind || 'unknown') + ' \u00b7 ' + (proposal.action || 'action')) + '</span></div>' +
+                  '<div class="proposal-field"><span class="proposal-field-label">Confidence</span><span class="proposal-field-value proposal-confidence ' + escapeHtml(confidence.tone || 'info') + '">' + escapeHtml(confidence.label) + '</span></div>' +
+                  '<div class="proposal-field"><span class="proposal-field-label">Created</span><span class="proposal-field-value">' + escapeHtml(formatDate(proposal.createdAt || proposal.created_at)) + '</span></div>' +
+                  '<div class="proposal-field"><span class="proposal-field-label">Source workflow</span><span class="proposal-field-value">' + escapeHtml(proposal.sourceWorkflow || 'Manual / unknown') + '</span></div>' +
+                  '<div class="proposal-field" style="grid-column:1/-1"><span class="proposal-field-label">Entity context</span><span class="proposal-field-value">' + escapeHtml(entitySummary) + '</span></div>' +
+                '</div>' +
+                getProposalEntityChips(proposal) +
+                payloadBlock +
                 (canDecide
-                  ? '<div class="kanban-card-actions">' +
+                  ? '<div class="proposal-card-actions">' +
                       '<button type="button" class="good" data-action="proposal-decision" data-id="' + escapeHtml(String(proposal.id)) + '" data-decision="approved">Approve</button>' +
                       '<button type="button" class="bad" data-action="proposal-reject-open" data-id="' + escapeHtml(String(proposal.id)) + '">Reject</button>' +
                     '</div>'
@@ -3904,23 +4263,14 @@ export function renderDashboardPage(): string {
               '</div>';
           }
 
-          function renderColumn(title, items) {
-            return '' +
-              '<div class="kanban-column">' +
-                '<div class="kanban-column-header">' +
-                  '<span>' + title + '</span>' +
-                  '<span class="kanban-column-count">' + items.length + '</span>' +
-                '</div>' +
-                (items.length > 0
-                  ? items.map(renderKanbanCard).join('')
-                  : '<div class="empty" style="font-size:12px">None</div>') +
-              '</div>';
-          }
-
           $('proposals-list').innerHTML =
-            renderColumn('Pending', pending) +
-            renderColumn('Approved', approved) +
-            renderColumn('Rejected', rejected);
+            '<div class="proposal-stack">' +
+              '<div class="proposal-stack-header">' +
+                '<div><h4>Pending review</h4><div class="proposal-stack-meta">Approve or reject proposals directly from the queue.</div></div>' +
+                '<span class="proposal-stack-count">' + escapeHtml(String(pending.length)) + ' waiting</span>' +
+              '</div>' +
+              pending.map(renderProposalCard).join('') +
+            '</div>';
         }
 
         function renderSessions(sessions) {
@@ -4035,13 +4385,16 @@ export function renderDashboardPage(): string {
           var createdLine = detail.kind === 'proposal'
             ? 'Created: ' + formatDate(detail.data.createdAt || detail.data.created_at)
             : 'Started: ' + formatDate(detail.data.startedAt || detail.data.createdAt);
+          var proposalPayloadInfo = detail.kind === 'proposal' ? getProposalPayloadInfo(detail.data) : null;
+          var proposalConfidence = detail.kind === 'proposal' ? getProposalConfidenceInfo(detail.data, proposalPayloadInfo) : null;
+          var proposalEntitySummary = detail.kind === 'proposal' ? getProposalEntitySummary(detail.data) : '';
           var entitiesBlock = detail.kind === 'proposal' && Array.isArray(detail.data.entities) && detail.data.entities.length > 0
             ? '<div class="detail-section"><h4>Linked entities</h4><pre class="detail-pre">' + escapeHtml(detail.data.entities.map(function (entity) {
-                return '\\u2022 ' + (entity.entityType || 'entity') + ' / ' + (entity.sourceSystem || 'unknown') + ' / ' + (entity.canonicalId || entity.entityId || 'unknown');
+                return '\\u2022 ' + formatProposalEntityLabel(entity);
               }).join('\\n')) + '</pre></div>'
             : '';
-          var payloadBlock = detail.kind === 'proposal' && detail.data.payload_json
-            ? '<div class="detail-section"><h4>Payload</h4><pre class="detail-pre">' + escapeHtml(detail.data.payload_json) + '</pre></div>'
+          var payloadBlock = detail.kind === 'proposal' && proposalPayloadInfo
+            ? '<div class="detail-section"><h4>Payload</h4><pre class="detail-pre">' + escapeHtml(proposalPayloadInfo.pretty) + '</pre></div>'
             : '';
           var traceList = Array.isArray(detail.data.traces) && detail.data.traces.length > 0
             ? detail.data.traces.map(function (trace) {
@@ -4061,6 +4414,15 @@ export function renderDashboardPage(): string {
                   '<div class="list-item-meta">' + escapeHtml(createdLine) + '</div>' +
                 '</div>' +
                 '<pre class="detail-pre">' + escapeHtml(summary) + '</pre>' +
+                (detail.kind === 'proposal'
+                  ? '<div class="proposal-detail-grid" style="margin-top:12px">' +
+                      '<div class="proposal-field"><span class="proposal-field-label">Kind</span><span class="proposal-field-value">' + escapeHtml(detail.data.kind || 'unknown') + '</span></div>' +
+                      '<div class="proposal-field"><span class="proposal-field-label">Action</span><span class="proposal-field-value">' + escapeHtml(detail.data.action || 'action') + '</span></div>' +
+                      '<div class="proposal-field"><span class="proposal-field-label">Confidence</span><span class="proposal-field-value proposal-confidence ' + escapeHtml(proposalConfidence ? proposalConfidence.tone : 'info') + '">' + escapeHtml(proposalConfidence ? proposalConfidence.label : 'Not provided') + '</span></div>' +
+                      '<div class="proposal-field"><span class="proposal-field-label">Source workflow</span><span class="proposal-field-value">' + escapeHtml(detail.data.sourceWorkflow || 'Manual / unknown') + '</span></div>' +
+                      '<div class="proposal-field" style="grid-column:1/-1"><span class="proposal-field-label">Entity context</span><span class="proposal-field-value">' + escapeHtml(proposalEntitySummary) + '</span></div>' +
+                    '</div>'
+                  : '') +
                 (actionButtons ? '<div class="list-item-actions" style="margin-top: 12px">' + actionButtons + '</div>' : '') +
               '</div>' +
               entitiesBlock +
@@ -4786,13 +5148,31 @@ export function renderDashboardPage(): string {
           }
         }
 
-        async function postDecision(id, decision, note) {
+        async function postDecision(id, decision, note, sourceEl) {
           try {
             await apiFetch('/proposals/' + encodeURIComponent(id) + '/decision', {
               method: 'POST',
               body: JSON.stringify({ decision: decision, note: note || undefined })
             });
+            var proposalCard = sourceEl && sourceEl.closest ? sourceEl.closest('.proposal-card') : null;
+            if (proposalCard) {
+              proposalCard.classList.add('is-resolving');
+              proposalCard.classList.add(decision === 'approved' ? 'decision-approved' : 'decision-rejected');
+            }
+            if (state.lastDashboardData && Array.isArray(state.lastDashboardData.proposals)) {
+              state.lastDashboardData.proposals = state.lastDashboardData.proposals.map(function (proposal) {
+                if (String(proposal.id) !== String(id)) {
+                  return proposal;
+                }
+                return Object.assign({}, proposal, {
+                  status: decision,
+                  decisionNote: note || proposal.decisionNote || null,
+                  updatedAt: new Date().toISOString()
+                });
+              });
+            }
             state.proposalRejectId = null;
+            await new Promise(function (resolve) { window.setTimeout(resolve, proposalCard ? 220 : 0); });
             await refreshDashboard();
           } catch (err) {
             appendMessage('system', 'Proposal', err instanceof Error ? err.message : String(err), '');
@@ -5225,37 +5605,41 @@ export function renderDashboardPage(): string {
             if (!(target instanceof HTMLElement)) {
               return;
             }
-            if (target.dataset.action === 'proposal-decision') {
-              postDecision(target.dataset.id, target.dataset.decision);
-              return;
-            }
-            if (target.dataset.action === 'proposal-reject-open') {
+            var actionEl = target.closest ? target.closest('[data-action]') : target;
+            if (actionEl && actionEl.dataset.action === 'proposal-decision') {
               event.preventDefault();
               event.stopPropagation();
-              openRejectComposer(target.dataset.id);
+              postDecision(actionEl.dataset.id, actionEl.dataset.decision, '', actionEl);
               return;
             }
-            if (target.dataset.action === 'proposal-reject-submit') {
+            if (actionEl && actionEl.dataset.action === 'proposal-reject-open') {
               event.preventDefault();
               event.stopPropagation();
-              var input = $('proposal-reject-input-' + target.dataset.id);
-              postDecision(target.dataset.id, 'rejected', input ? input.value.trim() : '');
+              openRejectComposer(actionEl.dataset.id);
               return;
             }
-            if (target.dataset.action === 'proposal-reject-cancel') {
+            if (actionEl && actionEl.dataset.action === 'proposal-reject-submit') {
+              event.preventDefault();
+              event.stopPropagation();
+              var input = $('proposal-reject-input-' + actionEl.dataset.id);
+              postDecision(actionEl.dataset.id, 'rejected', input ? input.value.trim() : '', actionEl);
+              return;
+            }
+            if (actionEl && actionEl.dataset.action === 'proposal-reject-cancel') {
               event.preventDefault();
               event.stopPropagation();
               state.proposalRejectId = null;
               renderProposals(state.lastDashboardData && state.lastDashboardData.proposals ? state.lastDashboardData.proposals : []);
               return;
             }
-            if (target.dataset.action === 'proposal-detail') {
-              loadProposalDetail(target.dataset.id);
+            if (target.closest && target.closest('.proposal-payload')) {
+              event.stopPropagation();
               return;
             }
-            /* Click on list-item to select */
-            var item = target.closest ? target.closest('.list-item') : null;
-            if (item && item.dataset.action === 'proposal-detail') {
+            var item = actionEl && actionEl.dataset.action === 'proposal-detail'
+              ? actionEl
+              : (target.closest ? target.closest('[data-action="proposal-detail"]') : null);
+            if (item) {
               loadProposalDetail(item.dataset.id);
             }
           });
@@ -5305,7 +5689,7 @@ export function renderDashboardPage(): string {
               if (target.dataset.decision === 'rejected') {
                 openRejectComposer(target.dataset.id);
               } else {
-                postDecision(target.dataset.id, target.dataset.decision);
+                postDecision(target.dataset.id, target.dataset.decision, '', target);
               }
             }
           });
@@ -5461,7 +5845,7 @@ export function renderDashboardPage(): string {
               }
               if (event.key === 'a' && state.selectedProposalId) {
                 event.preventDefault();
-                postDecision(state.selectedProposalId, 'approved');
+                postDecision(state.selectedProposalId, 'approved', '', document.querySelector('[data-action="proposal-detail"][data-id="' + state.selectedProposalId + '"]'));
                 return;
               }
               if (event.key === 'r' && state.selectedProposalId) {

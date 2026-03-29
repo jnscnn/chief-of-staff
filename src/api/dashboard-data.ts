@@ -363,9 +363,15 @@ export interface DashboardPeopleDetailData {
 export interface DashboardDecisionHistoryEntry {
   id: number;
   title: string;
+  summary: string;
+  kind: string;
   status: string;
+  decision: "approved" | "rejected";
   timestamp: string;
   outcome: string;
+  sourceWorkflow: string | null;
+  entityContext: string[];
+  executionStatus: "succeeded" | "failed" | "queued" | "not_applicable";
 }
 
 export interface DashboardLivePayload {
@@ -1439,15 +1445,41 @@ export function buildPeopleDetailData(contactId: number): DashboardPeopleDetailD
   };
 }
 
+function summarizeProposalEntityContext(entities: ProposalEntityList | undefined): string[] {
+  if (!Array.isArray(entities) || entities.length === 0) {
+    return [];
+  }
+  return entities.slice(0, 4).map((entity) => {
+    const role = entity.entityRole ? `${entity.entityRole}: ` : "";
+    const label = entity.title ?? entity.summary ?? entity.sourceKey ?? entity.canonicalId;
+    return `${role}${entity.entityType} · ${label}`;
+  });
+}
+
 function buildDecisionHistory(proposals: ProposalList): DashboardDecisionHistoryEntry[] {
   return [...proposals]
-    .filter((proposal) => proposal.status !== "pending")
+    .filter((proposal) => proposal.status === "approved"
+      || proposal.status === "applied"
+      || proposal.status === "failed"
+      || proposal.status === "rejected")
     .map((proposal) => ({
       id: proposal.id,
       title: proposal.title,
+      summary: proposal.summary,
+      kind: proposal.kind,
       status: proposal.status,
+      decision: proposal.status === "rejected" ? "rejected" as const : "approved" as const,
       timestamp: proposal.completedAt ?? proposal.decidedAt ?? proposal.updatedAt ?? proposal.createdAt,
       outcome: proposal.resultNote ?? proposal.decisionNote ?? proposal.status,
+      sourceWorkflow: proposal.sourceWorkflow,
+      entityContext: summarizeProposalEntityContext(proposal.entities),
+      executionStatus: proposal.status === "rejected"
+        ? "not_applicable" as const
+        : proposal.status === "applied"
+          ? "succeeded" as const
+          : proposal.status === "failed"
+            ? "failed" as const
+            : "queued" as const,
     }))
     .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
     .slice(0, 10);

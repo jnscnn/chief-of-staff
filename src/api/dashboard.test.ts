@@ -62,12 +62,14 @@ test("dashboard page includes timeline and activity rendering functions", () => 
   assert.match(page, /function activityVerb/);
 });
 
-test("dashboard proposal cards include urgency badges and outcome indicators", () => {
+test("dashboard proposal cards expose decision controls and proposal detail fields", () => {
   const page = renderDashboardPage();
-  assert.match(page, /urgency-badge/);
-  assert.match(page, /proposalUrgency/);
-  assert.match(page, /outcome-line/);
-  assert.match(page, /sourceWorkflow/);
+  assert.match(page, /proposal-card/);
+  assert.match(page, /proposal-payload/);
+  assert.match(page, /proposal-detail-grid/);
+  assert.match(page, /proposal-decision/);
+  assert.match(page, /proposal-reject-open/);
+  assert.match(page, /\/proposals\/' \+ encodeURIComponent\(id\) \+ '\/decision/);
 });
 
 test("dashboard page renders the multi-view navigation rail", () => {

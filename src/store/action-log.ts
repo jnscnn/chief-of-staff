@@ -137,9 +137,9 @@ export function getUnreviewedActions(since: Date): ActionLogEntry[] {
     FROM autonomous_action_log action
     LEFT JOIN action_review_verdicts verdict
       ON verdict.action_id = action.id
-    WHERE action.created_at >= ?
+    WHERE datetime(action.created_at) >= datetime(?)
       AND verdict.id IS NULL
-    ORDER BY action.created_at ASC, action.id ASC
+    ORDER BY datetime(action.created_at) ASC, action.id ASC
   `).all(since.toISOString()) as Array<{
     id: number;
     type: string;

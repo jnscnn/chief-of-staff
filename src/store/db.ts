@@ -3347,6 +3347,7 @@ export function listAutomationProposals(
           action,
           title,
           summary,
+          details,
           payload_json,
           status,
           source_workflow,
@@ -3354,6 +3355,10 @@ export function listAutomationProposals(
           primary_entity_id,
           linked_entity_ids_json,
           dedup_key,
+          decision_note,
+          result_note,
+          decided_at,
+          applied_at,
           execution_started_at,
           completed_at,
           created_at,
@@ -3370,6 +3375,7 @@ export function listAutomationProposals(
           action,
           title,
           summary,
+          details,
           payload_json,
           status,
           source_workflow,
@@ -3377,6 +3383,10 @@ export function listAutomationProposals(
           primary_entity_id,
           linked_entity_ids_json,
           dedup_key,
+          decision_note,
+          result_note,
+          decided_at,
+          applied_at,
           execution_started_at,
           completed_at,
           created_at,
@@ -3391,6 +3401,7 @@ export function listAutomationProposals(
     action: string;
     title: string;
     summary: string;
+    details: string | null;
     payload_json: string | null;
     status: AutomationProposalStatus;
     source_workflow: string | null;
@@ -3398,6 +3409,10 @@ export function listAutomationProposals(
     primary_entity_id: string | null;
     linked_entity_ids_json: string | null;
     dedup_key: string | null;
+    decision_note: string | null;
+    result_note: string | null;
+    decided_at: string | null;
+    applied_at: string | null;
     execution_started_at: string | null;
     completed_at: string | null;
     created_at: string;
