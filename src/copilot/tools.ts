@@ -740,7 +740,7 @@ function enforceNativeToolBudget(
   return keptTools;
 }
 
-function getWorkerSystemMessage(specialist?: SpecialistDefinition): string {
+async function getWorkerSystemMessage(specialist?: SpecialistDefinition): Promise<string> {
   const specialistBlock = specialist
     ? [
       "## Specialist Assignment",
@@ -753,7 +753,7 @@ function getWorkerSystemMessage(specialist?: SpecialistDefinition): string {
     : undefined;
 
   return [
-    getOrchestratorSystemMessage(undefined, { selfEditEnabled: config.selfEditEnabled }),
+    await getOrchestratorSystemMessage(undefined, { selfEditEnabled: config.selfEditEnabled }),
     "## Worker Session Addendum",
     "You are a Max-managed worker session.",
     "- Inherit the same autonomy profile, permission posture, and chief-of-staff defaults as the orchestrator.",
@@ -781,7 +781,7 @@ async function createManagedWorkerSession(
     configDir: SESSIONS_DIR,
     workingDirectory: workingDir,
     systemMessage: {
-      content: getWorkerSystemMessage(specialist),
+      content: await getWorkerSystemMessage(specialist),
     },
     onPermissionRequest: deps.permissionHandler,
     mcpServers: selectedMcpServers,

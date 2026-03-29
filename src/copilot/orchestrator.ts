@@ -411,7 +411,7 @@ async function createOrResumeSession(): Promise<CopilotSession> {
         configDir: SESSIONS_DIR,
         streaming: true,
         systemMessage: {
-          content: getOrchestratorSystemMessage(memorySummary || undefined, {
+          content: await getOrchestratorSystemMessage(memorySummary || undefined, {
             selfEditEnabled: config.selfEditEnabled,
             coreContext,
           }),
@@ -439,7 +439,7 @@ async function createOrResumeSession(): Promise<CopilotSession> {
     configDir: SESSIONS_DIR,
     streaming: true,
     systemMessage: {
-      content: getOrchestratorSystemMessage(memorySummary || undefined, {
+      content: await getOrchestratorSystemMessage(memorySummary || undefined, {
         selfEditEnabled: config.selfEditEnabled,
         coreContext,
       }),
