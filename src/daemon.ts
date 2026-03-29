@@ -288,6 +288,18 @@ async function runScheduledWorkflowWithHealing(workflow: {
             resultSummary: `Daily meeting prep completed: ${result.meetingCount} meeting(s) prepared.`,
           });
         }
+      } else if (workflow.slug === "daily-note-enrichment") {
+        const { enrichDailyNote } = await import("./obsidian/index.js");
+        const vaultPath = process.env.OBSIDIAN_VAULT_PATH ?? "";
+        const result = await enrichDailyNote(vaultPath);
+        if (runId) {
+          completeWorkflowRun(runId, {
+            completedAt: new Date().toISOString(),
+            resultSummary: result.sectionsUpdated.length > 0
+              ? `Daily note enrichment updated: ${result.sectionsUpdated.join(", ")}.`
+              : "Daily note enrichment found existing user content and made no changes.",
+          });
+        }
       } else if (workflow.slug === "overnight-consolidation") {
         const result = await runOvernightCycle();
         console.log(`[max] Overnight cycle ${result.status}: ${result.summary}`);

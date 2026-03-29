@@ -13,6 +13,7 @@ import {
 } from "./weekly-review.js";
 import { runVaultHealthCheck, type VaultHealthReport } from "./vault-health.js";
 import { prepareDailyMeetingSections, type DailyMeetingPrepResult } from "./daily-meeting-prep.js";
+import { enrichDailyNote, type DailyNoteEnrichmentResult } from "./daily-note-enrichment.js";
 import { postprocessMeetingNotes, type MeetingPostProcessResult } from "./meeting-postprocess.js";
 
 export type { WriteResult, WriteOptions } from "./writer.js";
@@ -20,9 +21,11 @@ export type { MeetingNoteInput } from "./meeting-notes.js";
 export type { WeeklyReviewInput } from "./weekly-review.js";
 export type { VaultHealthReport } from "./vault-health.js";
 export type { DailyMeetingPrepResult } from "./daily-meeting-prep.js";
+export type { DailyNoteEnrichmentResult } from "./daily-note-enrichment.js";
 export type { MeetingPostProcessResult } from "./meeting-postprocess.js";
 export { rollbackNote } from "./writer.js";
 export { prepareDailyMeetingSections } from "./daily-meeting-prep.js";
+export { enrichDailyNote } from "./daily-note-enrichment.js";
 export { postprocessMeetingNotes } from "./meeting-postprocess.js";
 export { writeWeeklyReviewToCurrentDailyNote } from "./weekly-review.js";
 

@@ -986,6 +986,15 @@ export function buildDefaultWorkflows(): ScheduledWorkflowSeed[] {
       enabled: true,
     },
     {
+      slug: "daily-note-enrichment",
+      description: "Populate today's daily note Context, Focus, and Tasks sections with live operating data.",
+      prompt: "",
+      scheduleKind: "daily",
+      hour: 7,
+      minute: 20,
+      enabled: true,
+    },
+    {
       slug: "weekly-review-draft",
       description: "Create the weekly review draft note in Obsidian every Friday afternoon.",
       prompt: buildWeeklyReviewDraftPrompt(),

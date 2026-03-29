@@ -124,6 +124,18 @@ test("meeting note sync prompt only writes notes for attended meetings", () => {
   assert.match(prompt, /skip Training\/Learning sessions/i);
 });
 
+test("default workflows include daily note enrichment after daily meeting prep", () => {
+  const workflows = buildDefaultWorkflows();
+  const meetingPrepIndex = workflows.findIndex((workflow) => workflow.slug === "daily-meeting-prep");
+  const enrichmentIndex = workflows.findIndex((workflow) => workflow.slug === "daily-note-enrichment");
+
+  assert.ok(meetingPrepIndex >= 0, "daily meeting prep workflow should exist");
+  assert.ok(enrichmentIndex >= 0, "daily note enrichment workflow should exist");
+  assert.ok(enrichmentIndex > meetingPrepIndex, "daily note enrichment should run after meeting prep");
+  assert.equal(workflows[enrichmentIndex]?.hour, 7);
+  assert.equal(workflows[enrichmentIndex]?.minute, 20);
+});
+
 test("morning brief prompt mentions workflow health scorecard for degraded automation", () => {
   const prompt = buildMorningBriefPrompt();
   assert.match(prompt, /call `get_workflow_health_scorecard`/i);
