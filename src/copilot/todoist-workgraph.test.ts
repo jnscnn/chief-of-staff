@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeTodoistProposalPayload } from "./todoist-workgraph.js";
+import { normalizeTodoistProposalPayload } from "../tasks/workgraph.js";
 
 test("todoist workgraph normalization injects workflow defaults and extracts canonical refs", () => {
   const normalized = normalizeTodoistProposalPayload({

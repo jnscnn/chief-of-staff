@@ -32,13 +32,13 @@ import {
   summarizeWorkflowRetryLines,
   WORKFLOW_MAX_ATTEMPTS,
 } from "../workflow-runs/retries.js";
-import { normalizeTodoistProposalPayload } from "../copilot/todoist-workgraph.js";
+import { normalizeTodoistProposalPayload } from "../tasks/workgraph.js";
 import {
   buildTodoistTaskEntityMetadata,
   findTodoistTaskEntityMatch,
   parseTodoistWorkgraph,
   type TodoistTaskEntityMatch,
-} from "../todoist/dedup-linking.js";
+} from "../tasks/dedup-linking.js";
 import {
   analyzeCompletionFeedback,
   stageCompletionFeedbackProposals,

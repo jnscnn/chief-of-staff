@@ -6,7 +6,7 @@ import { getDb, getState, setState, listAutomationProposals } from "../store/db.
 import { getRecentReflections } from "../store/session-reflections.js";
 import { getCommitments } from "../store/stakeholder-memory.js";
 import { getContacts, getWorkstreams, type ContactRecord, type WorkstreamRecord } from "../store/work-context.js";
-import { reconcileManagedTodoistTasks } from "../todoist/relevance.js";
+import { reconcileManagedTodoistTasks } from "../tasks/relevance.js";
 import { recordRecall } from "./recall-tracker.js";
 
 const CORE_CONTEXT_BLOCK_KEY = "core_context_block";

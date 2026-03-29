@@ -24,7 +24,7 @@ import {
   parseTodoistTaskLifecycleMetadata,
   reconcileManagedTodoistTasks,
   resolveTodoistTaskLifecycle,
-} from "../todoist/relevance.js";
+} from "../tasks/relevance.js";
 import { scorePriority, type PriorityBand } from "../intelligence/prioritization.js";
 
 type ProposalRecord = ReturnType<typeof listAutomationProposals>[number];

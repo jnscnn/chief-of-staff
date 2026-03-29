@@ -94,7 +94,7 @@ export async function runGraphRefresh(): Promise<import("./change-detection.js")
       const { cacheCalendarEvents: cacheCal } = await import("./calendar.js");
       const { cacheMailMessages: cacheMail } = await import("./mail.js");
       const { runGraphChangeDetection: detectChanges } = await import("./change-detection.js");
-      const { reconcileManagedTodoistTasks } = await import("../todoist/relevance.js");
+      const { reconcileManagedTodoistTasks } = await import("../tasks/relevance.js");
 
       cacheCal(edgeData.calendar);
       cacheMail(edgeData.mail);
@@ -121,7 +121,7 @@ export async function runGraphRefresh(): Promise<import("./change-detection.js")
   const { fetchTodaysEvents: fetchCal, cacheCalendarEvents: cacheCal } = await import("./calendar.js");
   const { fetchRecentMail: fetchMail, cacheMailMessages: cacheMail } = await import("./mail.js");
   const { runGraphChangeDetection: detectChanges } = await import("./change-detection.js");
-  const { reconcileManagedTodoistTasks } = await import("../todoist/relevance.js");
+  const { reconcileManagedTodoistTasks } = await import("../tasks/relevance.js");
 
   const since = new Date(Date.now() - 7 * 24 * 60 * 60_000);
 

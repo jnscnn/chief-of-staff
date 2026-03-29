@@ -33,6 +33,18 @@ const configSchema = z.object({
   CHIEF_OF_STAFF_ACTIVE_HOURS_START: z.string().optional(),
   CHIEF_OF_STAFF_ACTIVE_HOURS_END: z.string().optional(),
   CHIEF_OF_STAFF_GOALS_PATH: z.string().optional(),
+  // Provider-agnostic task config
+  CHIEF_OF_STAFF_TASK_PROVIDER: z.enum(["todo", "planner", "ado", "todoist"]).optional(),
+  CHIEF_OF_STAFF_TASK_CONTAINER_ID: z.string().optional(),
+  CHIEF_OF_STAFF_TASK_CONTAINER_NAME: z.string().optional(),
+  CHIEF_OF_STAFF_TASK_LANES: z.string().optional(),
+  CHIEF_OF_STAFF_TASK_AUTONOMOUS_SCOPES: z.string().optional(),
+  CHIEF_OF_STAFF_TASK_PROPOSAL_REQUIRED_SCOPES: z.string().optional(),
+  CHIEF_OF_STAFF_ADO_ORG: z.string().optional(),
+  CHIEF_OF_STAFF_ADO_PROJECT: z.string().optional(),
+  CHIEF_OF_STAFF_ADO_PAT: z.string().optional(),
+  CHIEF_OF_STAFF_USER_NAME: z.string().optional(),
+  CHIEF_OF_STAFF_PRIORITY_ACCOUNTS: z.string().optional(),
   GRAPH_CLIENT_ID: z.string().min(1).optional(),
   GRAPH_TENANT_ID: z.string().optional(),
   GRAPH_AUTH_MODE: z.enum(["pkce", "edge-session", "auto"]).optional(),
@@ -49,6 +61,16 @@ function parseList(value: string | undefined, fallback: string[]): string[] {
     .filter(Boolean);
 
   return parsed && parsed.length > 0 ? parsed : fallback;
+}
+
+function parseJsonArray(value: string | undefined, fallback: string[]): string[] {
+  if (!value) return fallback;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function parseBooleanFlag(value: string | undefined, key: string, fallback = false): boolean {
@@ -158,12 +180,22 @@ export const chiefOfStaffProfile = {
   todoistSections: parseList(raw.CHIEF_OF_STAFF_TODOIST_SECTIONS, DEFAULT_TODOIST_SECTIONS),
   qmdIndex: raw.CHIEF_OF_STAFF_QMD_INDEX || "jc-microsoft",
   qmdCollections: parseList(raw.CHIEF_OF_STAFF_QMD_COLLECTIONS, DEFAULT_QMD_COLLECTIONS),
-  primaryLanguage: raw.CHIEF_OF_STAFF_PRIMARY_LANGUAGE || "German",
+  primaryLanguage: raw.CHIEF_OF_STAFF_PRIMARY_LANGUAGE || "English",
   secondaryLanguage: raw.CHIEF_OF_STAFF_SECONDARY_LANGUAGE || "English",
   vaultHint: raw.CHIEF_OF_STAFF_VAULT_HINT || "G:\\My Drive\\2 Work\\Obsidian\\jc-microsoft",
   inboxAutoFlagEnabled: parsedInboxAutoFlag,
   followupAgentRoot: raw.CHIEF_OF_STAFF_FOLLOWUP_AGENT_ROOT || join(homedir(), "followup-agent"),
   goalsPath: raw.CHIEF_OF_STAFF_GOALS_PATH || join(MAX_HOME, "goals.yaml"),
+  userName: raw.CHIEF_OF_STAFF_USER_NAME || "",
+  priorityAccounts: parseJsonArray(raw.CHIEF_OF_STAFF_PRIORITY_ACCOUNTS, []),
+  // Provider-agnostic task config with backward compatibility to Todoist
+  taskProvider: (raw.CHIEF_OF_STAFF_TASK_PROVIDER || "todoist") as "todo" | "planner" | "ado" | "todoist",
+  taskContainerId: raw.CHIEF_OF_STAFF_TASK_CONTAINER_ID || raw.CHIEF_OF_STAFF_TODOIST_PROJECT_ID || "6g4X2V2rJgHHXWQv",
+  taskContainerName: raw.CHIEF_OF_STAFF_TASK_CONTAINER_NAME || raw.CHIEF_OF_STAFF_TODOIST_PROJECT || "Microsoft",
+  taskLanes: parseList(
+    raw.CHIEF_OF_STAFF_TASK_LANES || raw.CHIEF_OF_STAFF_TODOIST_SECTIONS,
+    DEFAULT_TODOIST_SECTIONS,
+  ),
   autonomy: {
     todoist: {
       autonomousScopes: parseList(raw.CHIEF_OF_STAFF_TODOIST_AUTONOMOUS_SCOPES, DEFAULT_TODOIST_AUTONOMOUS_SCOPES),

@@ -1,0 +1,14 @@
+feat: Phase 1 — TaskProvider abstraction and todoist→tasks migration
+
+- Create TaskProvider interface with 9 methods (create, update, complete, list, get, reschedule, containers, lanes, capabilities)
+- Create lazy-loading provider registry with 4 registered providers (todo, planner, ado, todoist)
+- Add 4 provider placeholder implementations (src/tasks/providers/)
+- Move src/todoist/ → src/tasks/ (15 files + tests)
+- Move src/copilot/todoist-workgraph.ts → src/tasks/workgraph.ts
+- Update imports across 13+ files
+- Add 11 provider-agnostic config vars (backward compatible)
+- Change default primaryLanguage from German to English
+
+Zero behavior change for existing Todoist users.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>

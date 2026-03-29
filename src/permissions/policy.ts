@@ -17,7 +17,7 @@ import {
 } from "../store/db.js";
 import { chiefOfStaffProfile } from "../config.js";
 import { extname, join, resolve } from "path";
-import { parseStoredTodoistTaskMetadata } from "../todoist/dedup-linking.js";
+import { parseStoredTodoistTaskMetadata } from "../tasks/dedup-linking.js";
 
 const DEFAULT_RULES: Record<PermissionKind, PermissionRuleMode> = {
   shell: "heuristic",

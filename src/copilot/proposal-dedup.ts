@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import type { AutomationProposalKind } from "../store/db.js";
-import { normalizeTodoistProposalPayload } from "./todoist-workgraph.js";
+import { normalizeTodoistProposalPayload } from "../tasks/workgraph.js";
 
 export interface ProposalDedupResolvedEntity {
   canonicalId: string;

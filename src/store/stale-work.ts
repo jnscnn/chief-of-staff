@@ -11,7 +11,7 @@
 import { getDb, setState, listAutomationProposals } from "./db.js";
 import { getCommitments } from "./stakeholder-memory.js";
 import { getAccounts, getContacts } from "./work-context.js";
-import { reconcileManagedTodoistTasks } from "../todoist/relevance.js";
+import { reconcileManagedTodoistTasks } from "../tasks/relevance.js";
 import { scorePriority, type PriorityBand } from "../intelligence/prioritization.js";
 
 export interface StaleManagedTask {

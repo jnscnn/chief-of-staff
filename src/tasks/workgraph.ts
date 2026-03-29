@@ -4,8 +4,8 @@ import {
   classifyMicrosoftTodoistScope,
   normalizeTodoistManagedBy,
   type TodoistManagedBy,
-} from "../todoist/scope.js";
-import { buildTodoistTaskFingerprint } from "../todoist/dedup-linking.js";
+} from "./scope.js";
+import { buildTodoistTaskFingerprint } from "./dedup-linking.js";
 
 const ENTITY_TYPES = ["email", "task", "meeting", "note", "document"] as const;
 const ENTITY_TYPE_SET = new Set<EntityCatalogType>(ENTITY_TYPES);

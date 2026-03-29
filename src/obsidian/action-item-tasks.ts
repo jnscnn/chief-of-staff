@@ -8,11 +8,11 @@ import { upsertCanonicalEntity } from "../store/entities.js";
 import {
   buildTodoistTaskFingerprint,
   parseStoredTodoistTaskMetadata,
-} from "../todoist/dedup-linking.js";
+} from "../tasks/dedup-linking.js";
 import {
   prepareTodoistCreateExecution,
   type TodoistCreateRequest,
-} from "../todoist/executor.js";
+} from "../tasks/executor.js";
 import type { MeetingPostProcessResult } from "./meeting-postprocess.js";
 
 interface ActionItemTaskCandidate {

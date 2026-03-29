@@ -84,12 +84,12 @@ import {
   type CanonicalEntityDescriptor,
 } from "../store/entities.js";
 import { buildAutomationProposalDedupState } from "./proposal-dedup.js";
-import { normalizeTodoistProposalPayload } from "./todoist-workgraph.js";
+import { normalizeTodoistProposalPayload } from "../tasks/workgraph.js";
 import {
   findTodoistTaskEntityMatch,
   parseTodoistWorkgraph,
-} from "../todoist/dedup-linking.js";
-import { backfillMicrosoftTodoistTaskWorkgraph } from "../todoist/backfill.js";
+} from "../tasks/dedup-linking.js";
+import { backfillMicrosoftTodoistTaskWorkgraph } from "../tasks/backfill.js";
 import {
   getAccounts,
   getContacts,
@@ -118,13 +118,13 @@ import {
   prepareTodoistEnrichmentExecution,
   prepareTodoistRescheduleExecution,
   prepareTodoistUpdateExecution,
-} from "../todoist/executor.js";
+} from "../tasks/executor.js";
 import {
   scanForPickupCandidates,
   formatPickupScanSummary,
   batchStagePickupProposals,
   formatBatchStageResult,
-} from "../todoist/pickup-scanner.js";
+} from "../tasks/pickup-scanner.js";
 import { triggerCompletionFeedback } from "../automation/execution.js";
 import {
   toolCreateMeetingNote,

@@ -6,7 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 
 type StoreDbModule = typeof import("../store/db.js");
 type StoreEntitiesModule = typeof import("../store/entities.js");
-type PickupScannerModule = typeof import("../todoist/pickup-scanner.js");
+type PickupScannerModule = typeof import("../tasks/pickup-scanner.js");
 type CompletionFeedbackModule = typeof import("./completion-feedback.js");
 
 let storeDb: StoreDbModule;
@@ -20,7 +20,7 @@ before(async () => {
   process.env.HOME = testHome;
   storeDb = await import("../store/db.js");
   storeEntities = await import("../store/entities.js");
-  pickupScanner = await import("../todoist/pickup-scanner.js");
+  pickupScanner = await import("../tasks/pickup-scanner.js");
   completionFeedback = await import("./completion-feedback.js");
   storeDb.getDb();
 });

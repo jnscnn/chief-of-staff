@@ -1,5 +1,5 @@
 import { chiefOfStaffProfile } from "../config.js";
-import { normalizeTodoistProposalPayload, type NormalizedTodoistProposalWorkgraph } from "../copilot/todoist-workgraph.js";
+import { normalizeTodoistProposalPayload, type NormalizedTodoistProposalWorkgraph } from "./workgraph.js";
 import type { EntityCatalogRecord } from "../store/db.js";
 import { findTodoistTaskEntityMatch, type TodoistTaskEntityMatch } from "./dedup-linking.js";
 import type { TodoistManagedBy, TodoistScopeClass } from "./scope.js";

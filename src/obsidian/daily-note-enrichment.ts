@@ -11,7 +11,7 @@ import {
   parseTodoistTaskLifecycleMetadata,
   reconcileManagedTodoistTasks,
   resolveTodoistTaskLifecycle,
-} from "../todoist/relevance.js";
+} from "../tasks/relevance.js";
 import { safeWriteNote } from "./writer.js";
 
 export interface DailyNoteEnrichmentResult {

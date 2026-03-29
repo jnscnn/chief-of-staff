@@ -235,3 +235,12 @@
 - Background workflow noise in Max is a two-part systems problem: the live DB showed repeated 6-run bursts for `graph-refresh`, `inbox-delta`, `task-sync`, `daily-summary`, and `aging-reminders`, and the notification pipeline forwards most scheduled workflow terminal text to Telegram unless it matches a very short no-delta allowlist. Prompt text like “internal status only” does not make a workflow silent if `runScheduledWorkflow()` still calls proactive notify.
 - The clearest autonomy mismatch to remember is inbox flagging: `system-message.ts` tells the LLM Outlook flagging is autonomous, but the background `inbox-delta` prompt explicitly forbids applying Outlook flags directly and stages proposals instead. In live runtime this shows up as a large pending proposal queue dominated by `create_draft`, `create_task`, and `flag_email`.
 - Meeting-note correctness is still prompt-dependent. The scheduler prompt includes attendance gating using `responseStatus`, but `createOrUpdateMeetingNote()` itself does not verify organizer/RSVP status before writing, so false-positive note creation remains possible whenever the prompt slips.
+
+### Todoist module migration to tasks (2026-01-XX)
+- Moved 15 files from `src/todoist/` to `src/tasks/` and `src/copilot/todoist-workgraph.ts` to `src/tasks/workgraph.ts`.
+- Updated all import statements across 13 files: `api/dashboard-data.ts`, `automation/execution.ts`, `automation/task-sync-loop.test.ts`, `copilot/proposal-dedup.ts`, `copilot/todoist-workgraph.test.ts`, `copilot/tools.ts`, `graph/index.ts`, `memory/core-context.ts`, `obsidian/action-item-tasks.ts`, `obsidian/daily-note-enrichment.ts`, `permissions/policy.ts`, `store/stale-work.ts`, and internal references within moved files.
+- Deleted original `src/todoist/` directory and `src/copilot/todoist-workgraph.ts`.
+- Build passes except for Neo's in-progress provider files (`providers/todo.js`, `providers/planner.js`, `providers/ado.js`) which are expected.
+- Pattern: Always use grep with broad patterns to find ALL imports, not just the documented list. Found 3 additional files beyond design doc list.
+- Pattern: ES module imports require `.js` extensions; internal imports within moved files needed path adjustment from `../todoist/` to `./` or to `./workgraph.js` for the renamed file.
+
