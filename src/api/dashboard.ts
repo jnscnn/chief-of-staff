@@ -41,43 +41,42 @@ export function renderDashboardPage(): string {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Max · Chief of Staff</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230a0e1a'/><text x='50%25' y='22' text-anchor='middle' font-size='18' font-weight='bold' fill='%23f59e0b' font-family='monospace'>M</text></svg>" />
-    <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=Outfit:wght@300;400;500;600&family=Azeret+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <title>Max Dashboard</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2308111f'/><text x='50%25' y='22' text-anchor='middle' font-size='18' font-weight='bold' fill='%2360a5fa' font-family='monospace'>M</text></svg>" />
     <style>
       :root {
         color-scheme: dark;
-        --bg: #0a0e1a;
-        --bg-subtle: #0f1424;
-        --surface: #141926;
-        --surface-raised: #1a2033;
+        --bg: #08111f;
+        --bg-subtle: #0d1728;
+        --surface: #111c31;
+        --surface-raised: #17243a;
         --surface-overlay: rgba(20, 25, 38, 0.95);
         --border: rgba(148, 163, 184, 0.10);
         --border-subtle: rgba(148, 163, 184, 0.06);
-        --border-focus: rgba(245, 158, 11, 0.40);
+        --border-focus: rgba(96, 165, 250, 0.40);
         --text: #e8ecf4;
         --text-secondary: #8b97b0;
         --text-tertiary: #5b6580;
-        --accent: #f59e0b;
-        --accent-muted: rgba(245, 158, 11, 0.18);
-        --accent-strong: #d97706;
-        --accent-glow: rgba(245, 158, 11, 0.08);
-        --good: #14b8a6;
-        --good-muted: rgba(20, 184, 166, 0.15);
-        --warn: #f59e0b;
-        --warn-muted: rgba(245, 158, 11, 0.15);
-        --bad: #ef4444;
-        --bad-muted: rgba(239, 68, 68, 0.12);
-        --info: #6366f1;
-        --info-muted: rgba(99, 102, 241, 0.12);
+        --accent: #60a5fa;
+        --accent-muted: rgba(96, 165, 250, 0.18);
+        --accent-strong: #2563eb;
+        --accent-glow: rgba(96, 165, 250, 0.10);
+        --good: #34d399;
+        --good-muted: rgba(52, 211, 153, 0.15);
+        --warn: #fbbf24;
+        --warn-muted: rgba(251, 191, 36, 0.15);
+        --bad: #fb7185;
+        --bad-muted: rgba(251, 113, 133, 0.14);
+        --info: #a78bfa;
+        --info-muted: rgba(167, 139, 250, 0.12);
         --radius-sm: 8px;
         --radius: 12px;
         --radius-lg: 16px;
         --shadow: 0 4px 24px rgba(0, 0, 0, 0.40);
         --shadow-lg: 0 12px 48px rgba(0, 0, 0, 0.50);
-        --font-display: 'Syne', sans-serif;
-        --font-body: 'Outfit', sans-serif;
-        --font-mono: 'Azeret Mono', monospace;
+        --font-display: 'Syne', 'Segoe UI Variable Display', 'Segoe UI', Inter, system-ui, sans-serif;
+        --font-body: 'Outfit', Inter, 'Segoe UI', system-ui, sans-serif;
+        --font-mono: 'Azeret Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
         --rail-height: 56px;
         --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
         --duration-fast: 120ms;
@@ -1965,19 +1964,19 @@ export function renderDashboardPage(): string {
         border-radius: var(--radius-lg);
         padding: 28px 32px;
         background: linear-gradient(135deg,
-          rgba(245, 158, 11, 0.10) 0%,
+          rgba(96, 165, 250, 0.14) 0%,
           rgba(20, 25, 38, 0.80) 55%,
-          rgba(99, 102, 241, 0.06) 100%);
-        border: 1px solid rgba(245, 158, 11, 0.18);
+          rgba(167, 139, 250, 0.08) 100%);
+        border: 1px solid rgba(96, 165, 250, 0.18);
         overflow: hidden;
-        box-shadow: 0 4px 32px rgba(0,0,0,0.30), 0 0 0 1px rgba(245,158,11,0.06) inset;
+        box-shadow: 0 4px 32px rgba(0,0,0,0.30), 0 0 0 1px rgba(96,165,250,0.06) inset;
       }
       .today-hero::before {
         content: '';
         position: absolute;
         top: -80px; right: -80px;
         width: 260px; height: 260px;
-        background: radial-gradient(circle, rgba(245, 158, 11, 0.10), transparent 70%);
+        background: radial-gradient(circle, rgba(96, 165, 250, 0.12), transparent 70%);
         pointer-events: none;
       }
       .today-hero::after {
@@ -1985,7 +1984,7 @@ export function renderDashboardPage(): string {
         position: absolute;
         bottom: -40px; left: 30%;
         width: 200px; height: 100px;
-        background: radial-gradient(ellipse, rgba(99, 102, 241, 0.07), transparent 70%);
+        background: radial-gradient(ellipse, rgba(167, 139, 250, 0.10), transparent 70%);
         pointer-events: none;
       }
       .hero-inner {
@@ -1997,7 +1996,41 @@ export function renderDashboardPage(): string {
         position: relative;
         z-index: 1;
       }
-      .hero-text { flex-shrink: 0; }
+      .hero-text {
+        flex: 1 1 420px;
+        min-width: 0;
+      }
+      .hero-brand-row {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 10px;
+      }
+      .hero-logo {
+        width: 56px;
+        height: 56px;
+        border-radius: 18px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(160deg, rgba(96, 165, 250, 0.28), rgba(59, 130, 246, 0.08));
+        border: 1px solid rgba(96, 165, 250, 0.28);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), 0 16px 30px rgba(15, 23, 42, 0.34);
+        font-family: var(--font-display);
+        font-size: 24px;
+        font-weight: 800;
+        color: var(--text);
+        letter-spacing: 0.04em;
+      }
+      .hero-kicker {
+        margin-bottom: 6px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
       .hero-greeting {
         font-family: var(--font-display);
         font-size: 38px;
@@ -2010,6 +2043,7 @@ export function renderDashboardPage(): string {
       .hero-meta {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
         font-family: var(--font-mono);
         font-size: 12px;
@@ -2024,6 +2058,39 @@ export function renderDashboardPage(): string {
         animation: statusOkPulse 3s ease-in-out infinite;
         flex-shrink: 0;
       }
+      .hero-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 16px;
+      }
+      .hero-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 34px;
+        padding: 8px 12px;
+        border-radius: 999px;
+        background: rgba(8, 17, 31, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        color: var(--text-secondary);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        line-height: 1;
+        letter-spacing: 0.04em;
+      }
+      .hero-chip::before {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--text-tertiary);
+        flex-shrink: 0;
+      }
+      .hero-chip.good::before { background: var(--good); }
+      .hero-chip.warn::before { background: var(--warn); }
+      .hero-chip.bad::before { background: var(--bad); }
+      .hero-chip.info::before { background: var(--accent); }
       .hero-stats {
         display: flex;
         gap: 14px;
@@ -2078,6 +2145,166 @@ export function renderDashboardPage(): string {
         overflow: hidden;
         text-overflow: ellipsis;
         max-width: 120px;
+      }
+      .dashboard-card {
+        padding: 18px;
+        border-radius: var(--radius-lg);
+        background: linear-gradient(180deg, rgba(17, 28, 49, 0.94), rgba(12, 20, 35, 0.96));
+        border: 1px solid rgba(148, 163, 184, 0.12);
+        box-shadow: 0 22px 42px rgba(3, 7, 18, 0.28);
+      }
+      .section-kpis {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .section-kpi {
+        padding: 14px;
+        border-radius: var(--radius);
+        background: rgba(8, 17, 31, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.12);
+      }
+      .section-kpi-value {
+        font-family: var(--font-display);
+        font-size: 28px;
+        font-weight: 800;
+        line-height: 1;
+        color: var(--text);
+      }
+      .section-kpi-label {
+        margin-top: 6px;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        color: var(--text-tertiary);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .dashboard-list {
+        display: grid;
+        gap: 12px;
+      }
+      .dashboard-list-item {
+        padding: 14px 15px;
+        border-radius: var(--radius);
+        background: rgba(8, 17, 31, 0.68);
+        border: 1px solid rgba(148, 163, 184, 0.10);
+        transition: transform var(--duration-fast) ease, border-color var(--duration) ease, box-shadow var(--duration) ease;
+      }
+      .dashboard-list-item:hover {
+        transform: translateY(-2px);
+        border-color: rgba(96, 165, 250, 0.26);
+        box-shadow: 0 14px 24px rgba(2, 6, 23, 0.22);
+      }
+      .dashboard-list-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .dashboard-list-title {
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .dashboard-list-meta {
+        margin-top: 6px;
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+      .dashboard-list-detail {
+        margin-top: 8px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .badge-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .inline-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 26px;
+        padding: 0 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        background: rgba(15, 23, 42, 0.62);
+        color: var(--text-secondary);
+        font-family: var(--font-mono);
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .inline-badge.good { color: var(--good); border-color: rgba(52, 211, 153, 0.22); background: var(--good-muted); }
+      .inline-badge.warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.22); background: var(--warn-muted); }
+      .inline-badge.bad { color: var(--bad); border-color: rgba(251, 113, 133, 0.22); background: var(--bad-muted); }
+      .inline-badge.info { color: var(--accent); border-color: rgba(96, 165, 250, 0.22); background: var(--accent-muted); }
+      .tier-badge {
+        min-width: 28px;
+        justify-content: center;
+        color: var(--text);
+        border-color: transparent;
+      }
+      .tier-badge.tier-a { background: rgba(251, 113, 133, 0.18); color: #fecdd3; }
+      .tier-badge.tier-b { background: rgba(96, 165, 250, 0.18); color: #bfdbfe; }
+      .tier-badge.tier-c { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+      .mail-preview {
+        display: -webkit-box;
+        margin-top: 8px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .contact-health {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .contact-health-score {
+        width: 52px;
+        height: 52px;
+        border-radius: 16px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(15, 23, 42, 0.82);
+        border: 1px solid rgba(148, 163, 184, 0.12);
+        font-family: var(--font-display);
+        font-size: 20px;
+        font-weight: 800;
+      }
+      .contact-health-score.good { color: var(--good); }
+      .contact-health-score.warn { color: var(--warn); }
+      .contact-health-score.bad { color: var(--bad); }
+      .dashboard-actions {
+        display: grid;
+        gap: 10px;
+      }
+      .dashboard-action-item {
+        padding: 12px 14px;
+        border-radius: var(--radius);
+        border: 1px solid rgba(148, 163, 184, 0.10);
+        background: rgba(8, 17, 31, 0.72);
+      }
+      .dashboard-action-item strong {
+        color: var(--text);
+      }
+      .dashboard-action-type {
+        display: inline-flex;
+        align-items: center;
+        margin-bottom: 8px;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--accent);
       }
 
       /* ── Skeleton loading ── */
@@ -2158,18 +2385,31 @@ export function renderDashboardPage(): string {
           <div class="today-hero">
             <div class="hero-inner">
               <div class="hero-text">
-                <div class="hero-greeting" id="hero-greeting">Good morning, Jonas</div>
+                <div class="hero-brand-row">
+                  <div class="hero-logo">M</div>
+                  <div>
+                    <div class="hero-kicker">Max · Chief of Staff</div>
+                    <div class="hero-greeting" id="hero-greeting">Good morning, Jonas</div>
+                  </div>
+                </div>
                 <div class="hero-meta">
                   <span class="hero-meta-dot"></span>
                   <span id="hero-date-label">Loading...</span>
                   <span>·</span>
                   <span id="hero-status-label">Max is running</span>
                 </div>
+                <div class="hero-chip-row">
+                  <span class="hero-chip info" id="hero-max-status">Status · booting</span>
+                  <span class="hero-chip info" id="hero-uptime-chip">Uptime · —</span>
+                  <span class="hero-chip info" id="hero-model-chip">Model · —</span>
+                  <span class="hero-chip info" id="hero-edge-chip">Edge · —</span>
+                  <span class="hero-chip info" id="hero-refresh-chip">Last refreshed · —</span>
+                </div>
               </div>
               <div class="hero-stats">
                 <div class="hero-stat-card accent-card">
                   <div class="hero-stat-value val-accent" id="hero-proposals-val">—</div>
-                  <div class="hero-stat-label">proposals</div>
+                  <div class="hero-stat-label">decisions waiting</div>
                 </div>
                 <div class="hero-stat-card">
                   <div class="hero-stat-value" id="hero-meetings-val">—</div>
@@ -2185,18 +2425,18 @@ export function renderDashboardPage(): string {
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h2>Today panel</h2>
-                <p>Live day-plan, prep cues, and the executive pulse in one surface.</p>
+                <h2>Executive dashboard</h2>
+                <p>One polished view of meetings, mail, tasks, workflows, relationships, and actions.</p>
               </div>
               <div class="today-date" id="today-date-label">Loading today...</div>
             </div>
             <div class="today-grid">
               <div class="today-stack">
-                <div class="panel" style="padding: 16px">
+                <div class="panel dashboard-card">
                   <div class="panel-header">
                     <div>
-                      <h3>Calendar timeline</h3>
-                      <p>External-heavy meetings are highlighted. Risk markers show overdue commitments.</p>
+                      <h3>Today&apos;s Calendar</h3>
+                      <p>Priority-tiered meetings in Europe/Berlin with live risk context.</p>
                     </div>
                   </div>
                   <div id="today-timeline" class="timeline-blocks">
@@ -2204,35 +2444,35 @@ export function renderDashboardPage(): string {
                   </div>
                 </div>
                 <div class="today-subgrid">
-                  <div class="panel" style="padding: 16px">
+                  <div class="panel dashboard-card">
                     <div class="panel-header">
                       <div>
-                        <h3>Next up</h3>
-                        <p>Countdown, attendee health, and quick prep.</p>
+                        <h3>Email Highlights</h3>
+                        <p>Flagged and high-importance mail that deserves boss-level attention.</p>
                       </div>
                     </div>
                     <div id="today-next-up">
                       <div class="empty">Looking for the next meeting...</div>
                     </div>
                   </div>
-                  <div class="panel" style="padding: 16px">
+                  <div class="panel dashboard-card">
                     <div class="panel-header">
                       <div>
-                        <h3>Overnight activity</h3>
-                        <p>Memory, connection, and vault changes from the last cycle.</p>
+                        <h3>Workflow Status</h3>
+                        <p>Scheduled workflow health, last execution, and the next automation window.</p>
                       </div>
                     </div>
                     <div id="today-overnight-activity">
                       <div class="empty">Loading overnight activity...</div>
                     </div>
                   </div>
-                  <div class="panel" style="padding: 16px">
-                    <div class="panel-header">
-                      <div>
-                        <h3>Compound risks</h3>
-                        <p>Cross-signal risks synthesized from the overnight intelligence pass.</p>
-                      </div>
+                  <div class="panel dashboard-card">
+                  <div class="panel-header">
+                    <div>
+                        <h3>Relationship Health</h3>
+                        <p>Top contacts ranked by health score, staleness, and Compound risks.</p>
                     </div>
+                  </div>
                     <div id="today-compound-risks" class="today-pulse-grid">
                       <div class="empty">Loading compound risks...</div>
                     </div>
@@ -2240,22 +2480,22 @@ export function renderDashboardPage(): string {
                 </div>
               </div>
               <div class="today-stack">
-                <div class="panel" style="padding: 16px">
+                <div class="panel dashboard-card">
                   <div class="panel-header">
                     <div>
-                      <h3>Briefing replay</h3>
-                      <p>Morning briefing pulled from cached overnight state.</p>
+                      <h3>Task Overview</h3>
+                      <p>Today&apos;s Todoist priorities, overdue pressure, and recently completed work.</p>
                     </div>
                   </div>
                   <div id="today-briefing-replay">
                     <div class="empty">Loading briefing...</div>
                   </div>
                 </div>
-                <div class="panel" style="padding: 16px">
+                <div class="panel dashboard-card">
                   <div class="panel-header">
                     <div>
-                      <h3>Quick actions</h3>
-                      <p>Run workflows directly or jump to common tasks.</p>
+                      <h3>Recent Actions</h3>
+                      <p>Autonomous actions Max took recently, with fast controls to re-run core loops.</p>
                     </div>
                   </div>
                   <div id="today-workflow-triggers" class="workflow-triggers">
@@ -2283,8 +2523,8 @@ export function renderDashboardPage(): string {
             <div class="panel">
               <div class="panel-header">
                 <div>
-                  <h3>Executive pulse</h3>
-                  <p>The old Pulse view now lives here as a compact decision and operations summary.</p>
+                  <h3>System pulse</h3>
+                  <p>Operational summary for decisions, runtime posture, and platform readiness.</p>
                 </div>
                 <button id="refresh-dashboard" type="button" class="secondary">Refresh</button>
               </div>
@@ -2295,7 +2535,7 @@ export function renderDashboardPage(): string {
               <div class="panel-header">
                 <div>
                   <h3>Activity feed</h3>
-                  <p>Recent automation, workflow, and decision movement.</p>
+                  <p>Recent movement across automation, actions, decisions, and workflow execution.</p>
                 </div>
               </div>
               <div id="activity-feed" class="activity-feed">
@@ -2858,8 +3098,80 @@ export function renderDashboardPage(): string {
           state.pendingAssistantElement = null;
         }
 
-        function setRefreshLabel() {
-          $('refresh-label').textContent = new Date().toLocaleTimeString();
+        function setRefreshLabel(value) {
+          var stamp = value ? new Date(value) : new Date();
+          $('refresh-label').textContent = stamp.toLocaleTimeString();
+        }
+
+        function formatBerlinTime(value) {
+          if (!value) return 'Unknown';
+          var parsed = new Date(value);
+          if (Number.isNaN(parsed.getTime())) return String(value);
+          return new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Europe/Berlin',
+            hour: '2-digit',
+            minute: '2-digit'
+          }).format(parsed);
+        }
+
+        function formatUptime(seconds) {
+          if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
+            return '—';
+          }
+          var totalMinutes = Math.floor(seconds / 60);
+          var days = Math.floor(totalMinutes / 1440);
+          var hours = Math.floor((totalMinutes % 1440) / 60);
+          var minutes = totalMinutes % 60;
+          if (days > 0) return days + 'd ' + hours + 'h';
+          if (hours > 0) return hours + 'h ' + minutes + 'm';
+          return Math.max(1, minutes) + 'm';
+        }
+
+        function setHeroChip(id, label, tone) {
+          var chip = $(id);
+          if (!chip) return;
+          chip.className = 'hero-chip ' + (tone || 'info');
+          chip.textContent = label;
+        }
+
+        function meetingTier(item, nextUp) {
+          if (!item) return 'C';
+          var score = 0;
+          if (item.hasRisk) score += 2;
+          if (item.externalAttendeeCount > 0) score += 1;
+          if (item.attendeeCount >= 5) score += 1;
+          if (typeof item.averageHealthScore === 'number' && item.averageHealthScore < 70) score += 1;
+          if (nextUp && nextUp.subject === item.subject && nextUp.start === item.start) score += 2;
+          if (score >= 3) return 'A';
+          if (score >= 1) return 'B';
+          return 'C';
+        }
+
+        function toneFromState(value) {
+          if (value === 'good' || value === 'healthy' || value === 'ok') return 'good';
+          if (value === 'warn' || value === 'warning') return 'warn';
+          if (value === 'bad' || value === 'error' || value === 'failed') return 'bad';
+          return 'info';
+        }
+
+        function updateHeroExecutiveSummary(data) {
+          var workers = data && data.status && Array.isArray(data.status.workers) ? data.status.workers : [];
+          var runningWorkers = workers.filter(function (worker) { return worker.status === 'running'; }).length;
+          var unreadCount = data && data.today && data.today.emailSummary ? data.today.emailSummary.unreadCount : 0;
+          var overdueCount = data && data.today && data.today.taskOverview ? data.today.taskOverview.overdueCount : 0;
+          var edgeSession = data && data.status ? data.status.edgeSession : null;
+          var statusText = runningWorkers > 0
+            ? 'Max is actively running ' + runningWorkers + ' worker' + (runningWorkers === 1 ? '' : 's')
+            : 'Max is live and standing by';
+          if (unreadCount > 0 || overdueCount > 0) {
+            statusText += ' · ' + unreadCount + ' unread / ' + overdueCount + ' overdue';
+          }
+          $('hero-status-label').textContent = statusText;
+          setHeroChip('hero-max-status', 'Status · ' + (data && data.autopilot && data.autopilot.currentMode ? data.autopilot.currentMode : 'Live'), runningWorkers > 0 ? 'good' : 'info');
+          setHeroChip('hero-uptime-chip', 'Uptime · ' + formatUptime(data && data.status ? data.status.uptimeSeconds : null), 'info');
+          setHeroChip('hero-model-chip', 'Model · ' + (data && data.model && data.model.model ? data.model.model : 'unknown'), 'info');
+          setHeroChip('hero-edge-chip', 'Edge · ' + (edgeSession && edgeSession.label ? edgeSession.label : 'unknown'), toneFromState(edgeSession && edgeSession.state ? edgeSession.state : 'warning'));
+          setHeroChip('hero-refresh-chip', 'Last refreshed · ' + relativeTime(data && data.generatedAt ? data.generatedAt : new Date().toISOString()), 'info');
         }
 
         /* ── Snapshot & helpers ── */
@@ -3012,8 +3324,8 @@ export function renderDashboardPage(): string {
           proposalsEl.textContent = String(pending);
           proposalsEl.className = 'hero-stat-value' + (pending > 0 ? ' val-accent' : '');
           document.title = pending > 0
-            ? 'Max \u00b7 ' + pending + ' proposal' + (pending === 1 ? '' : 's') + ' pending'
-            : 'Max \u00b7 Chief of Staff';
+            ? 'Max Dashboard \u00b7 ' + pending + ' proposal' + (pending === 1 ? '' : 's') + ' pending'
+            : 'Max Dashboard';
         }
 
         function renderTodayData(today) {
@@ -3021,151 +3333,185 @@ export function renderDashboardPage(): string {
           $('today-date-label').textContent = today && today.dateLabel ? today.dateLabel : 'Today';
           updateHeroFromToday(today);
           renderWorkPulseBadge(today && today.workPulse ? today.workPulse : null);
-
+          var data = state.lastDashboardData || {};
+          var nextUp = today && today.nextUp ? today.nextUp : null;
           var timeline = today && Array.isArray(today.timeline) ? today.timeline : [];
           $('today-timeline').innerHTML = timeline.length > 0
-            ? timeline.map(function (item) {
-                var cardClass = 'timeline-card';
-                if (item.externalAttendeeCount > 0) cardClass += ' external';
-                if (item.hasRisk) cardClass += ' risk';
-                var riskChips = Array.isArray(item.riskMessages) && item.riskMessages.length > 0
-                  ? '<div class="timeline-chip-row">' + item.riskMessages.slice(0, 3).map(function (message) {
-                      return '<span class="severity-pill bad">' + escapeHtml(message) + '</span>';
+            ? '<div class="dashboard-list">' + timeline.map(function (item) {
+                var tier = meetingTier(item, nextUp).toLowerCase();
+                var healthClass = scoreClass(item.averageHealthScore);
+                var attendeeSummary = String(item.attendeeCount || 0) + ' attendees'
+                  + (item.externalAttendeeCount > 0 ? ' · ' + item.externalAttendeeCount + ' external' : '')
+                  + (item.location ? ' · ' + item.location : '');
+                var riskBadges = Array.isArray(item.riskMessages) && item.riskMessages.length > 0
+                  ? '<div class="badge-row">' + item.riskMessages.slice(0, 2).map(function (message) {
+                      return '<span class="inline-badge bad">' + escapeHtml(message) + '</span>';
                     }).join('') + '</div>'
                   : '';
-                var attendeeRow = Array.isArray(item.attendees) && item.attendees.length > 0
-                  ? '<div class="attendee-chip-row">' + item.attendees.slice(0, 4).map(function (attendee) {
-                      var label = attendee.name + (typeof attendee.healthScore === 'number' ? (' \\u00b7 ' + Math.round(attendee.healthScore)) : '');
-                      return '<span class="tiny-chip">' + escapeHtml(label) + '</span>';
+                var attendeeBadges = Array.isArray(item.attendees) && item.attendees.length > 0
+                  ? '<div class="badge-row">' + item.attendees.slice(0, 4).map(function (attendee) {
+                      var label = attendee.name + (typeof attendee.healthScore === 'number' ? ' · ' + Math.round(attendee.healthScore) : '');
+                      return '<span class="inline-badge ' + scoreClass(attendee.healthScore) + '">' + escapeHtml(label) + '</span>';
                     }).join('') + '</div>'
-                  : '';
-                var scoreMarkup = typeof item.averageHealthScore === 'number'
-                  ? '<span class="score-pill ' + scoreClass(item.averageHealthScore) + '">health ' + escapeHtml(String(Math.round(item.averageHealthScore))) + '</span>'
-                  : '<span class="score-pill info">health \\u2014</span>';
-                var joinLink = item.teamsLink
-                  ? '<a href="' + escapeHtml(item.teamsLink) + '" target="_blank" rel="noreferrer">Join Teams</a>'
                   : '';
                 return '' +
-                  '<div class="timeline-block">' +
-                    '<div class="timeline-time">' + escapeHtml(formatTimeOnly(item.start)) + '</div>' +
-                    '<div class="' + cardClass + '">' +
-                      '<div class="timeline-card-header">' +
-                        '<div class="timeline-card-title">' + escapeHtml(item.subject || '(No subject)') + (item.hasRisk ? ' \\u26A0\\uFE0F' : '') + '</div>' +
-                        scoreMarkup +
+                  '<div class="dashboard-list-item">' +
+                    '<div class="dashboard-list-head">' +
+                      '<div>' +
+                        '<div class="dashboard-list-title">' + escapeHtml(item.subject || '(No subject)') + '</div>' +
+                        '<div class="dashboard-list-meta">' + escapeHtml(formatBerlinTime(item.start) + ' Berlin · ' + attendeeSummary) + '</div>' +
                       '</div>' +
-                      '<div class="timeline-meta">' + escapeHtml(String(item.attendeeCount || 0)) + ' attendees' +
-                        (item.externalAttendeeCount > 0 ? ' \\u00b7 ' + escapeHtml(String(item.externalAttendeeCount)) + ' external' : '') +
-                        (item.location ? ' \\u00b7 ' + escapeHtml(item.location) : '') +
+                      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">' +
+                        '<span class="inline-badge tier-badge tier-' + tier + '">Tier ' + tier.toUpperCase() + '</span>' +
+                        '<span class="inline-badge ' + healthClass + '">Health ' + escapeHtml(typeof item.averageHealthScore === 'number' ? String(Math.round(item.averageHealthScore)) : '—') + '</span>' +
                       '</div>' +
-                      attendeeRow +
-                      riskChips +
-                      (joinLink ? '<div class="timeline-meta" style="margin-top:8px">' + joinLink + '</div>' : '') +
                     '</div>' +
+                    attendeeBadges +
+                    riskBadges +
+                    (item.teamsLink ? '<div class="dashboard-list-detail"><a href="' + escapeHtml(item.teamsLink) + '" target="_blank" rel="noreferrer">Open Teams meeting</a></div>' : '') +
                   '</div>';
-              }).join('')
+              }).join('') + '</div>'
             : '<div class="empty">No meetings found in today&apos;s cache.</div>';
 
-          var nextUp = today && today.nextUp ? today.nextUp : null;
-          $('today-next-up').innerHTML = nextUp
-            ? '' +
-              '<div class="next-up-summary"><strong>' + escapeHtml(nextUp.subject) + '</strong> ' + escapeHtml(formatCountdown(nextUp.minutesUntil)) + '</div>' +
-              '<div class="timeline-meta" style="margin-top:6px">' + escapeHtml(formatDate(nextUp.start)) + ' \\u00b7 ' + escapeHtml(String(nextUp.attendeeCount || 0)) + ' attendees</div>' +
-              (nextUp.contextNotes ? '<div class="next-up-summary" style="margin-top:10px">' + escapeHtml(nextUp.contextNotes) + '</div>' : '') +
-              (Array.isArray(nextUp.riskMessages) && nextUp.riskMessages.length > 0
-                ? '<div class="timeline-chip-row">' + nextUp.riskMessages.slice(0, 3).map(function (message) {
-                    return '<span class="severity-pill bad">' + escapeHtml(message) + '</span>';
-                  }).join('') + '</div>'
-                : '') +
-              '<div class="attendee-health-grid">' +
-                (Array.isArray(nextUp.attendees) && nextUp.attendees.length > 0
-                  ? nextUp.attendees.map(function (attendee) {
-                      var score = typeof attendee.healthScore === 'number' ? String(Math.round(attendee.healthScore)) : '\\u2014';
-                      return '' +
-                        '<div class="attendee-health-card">' +
-                          '<div class="timeline-card-header">' +
-                            '<div class="timeline-card-title">' + escapeHtml(attendee.name) + (attendee.external ? ' \\u25E6 ext' : '') + '</div>' +
-                            '<span class="score-pill ' + scoreClass(attendee.healthScore) + '">' + escapeHtml(score) + '</span>' +
+          var emailSummary = today && today.emailSummary ? today.emailSummary : null;
+          var emailHighlights = emailSummary && Array.isArray(emailSummary.highlights) ? emailSummary.highlights : [];
+          $('today-next-up').innerHTML = emailSummary
+            ? '<div class="section-kpis">' +
+                '<div class="section-kpi"><div class="section-kpi-value">' + escapeHtml(String(emailSummary.flaggedCount || 0)) + '</div><div class="section-kpi-label">flagged</div></div>' +
+                '<div class="section-kpi"><div class="section-kpi-value">' + escapeHtml(String(emailSummary.unreadCount || 0)) + '</div><div class="section-kpi-label">unread</div></div>' +
+                '<div class="section-kpi"><div class="section-kpi-value">' + escapeHtml(String(emailSummary.highImportanceCount || 0)) + '</div><div class="section-kpi-label">high importance</div></div>' +
+              '</div>' +
+              (emailHighlights.length > 0
+                ? '<div class="dashboard-list">' + emailHighlights.map(function (mail) {
+                    var badges = [];
+                    if (mail.isFlagged) badges.push('<span class="inline-badge bad">🚩 flagged</span>');
+                    if (mail.isUnread) badges.push('<span class="inline-badge warn">unread</span>');
+                    if (mail.isHighImportance) badges.push('<span class="inline-badge info">high importance</span>');
+                    return '' +
+                      '<div class="dashboard-list-item">' +
+                        '<div class="dashboard-list-head">' +
+                          '<div>' +
+                            '<div class="dashboard-list-title">' + escapeHtml(mail.subject) + '</div>' +
+                            '<div class="dashboard-list-meta">' + escapeHtml(mail.sender) + ' · ' + escapeHtml(relativeTime(mail.receivedAt)) + '</div>' +
                           '</div>' +
-                          '<div class="timeline-meta">' + escapeHtml(attendee.email || 'No email') + '</div>' +
-                          (attendee.overdueCommitments > 0 ? '<div class="timeline-chip-row"><span class="severity-pill bad">' + escapeHtml(String(attendee.overdueCommitments)) + ' overdue commitment' + (attendee.overdueCommitments === 1 ? '' : 's') + '</span></div>' : '') +
+                        '</div>' +
+                        (badges.length > 0 ? '<div class="badge-row">' + badges.join('') + '</div>' : '') +
+                        (mail.preview ? '<div class="mail-preview">' + escapeHtml(mail.preview) + '</div>' : '') +
+                      '</div>';
+                  }).join('') + '</div>'
+                : '<div class="empty">No priority email is cached right now.</div>')
+            : '<div class="empty">Email cache is empty. Run Graph Refresh to load Outlook highlights.</div>';
+
+          var workflows = Array.isArray(data.workflows) ? data.workflows : [];
+          var runs = Array.isArray(data.runs) ? data.runs : [];
+          var runByWorkflow = {};
+          runs.forEach(function (run) {
+            if (!runByWorkflow[run.workflowSlug]) {
+              runByWorkflow[run.workflowSlug] = run;
+            }
+          });
+          var enabledWorkflows = workflows.filter(function (workflow) { return workflow.enabled; });
+          $('today-overnight-activity').innerHTML = enabledWorkflows.length > 0
+            ? '<div class="dashboard-list">' + enabledWorkflows.slice(0, 5).map(function (workflow) {
+                var latestRun = runByWorkflow[workflow.slug];
+                var latestStatus = latestRun ? latestRun.status : 'scheduled';
+                var tone = latestStatus === 'completed' ? 'good'
+                  : latestStatus === 'failed' ? 'bad'
+                  : latestStatus === 'running' ? 'warn'
+                  : 'info';
+                return '' +
+                  '<div class="dashboard-list-item">' +
+                    '<div class="dashboard-list-head">' +
+                      '<div>' +
+                        '<div class="dashboard-list-title">' + escapeHtml(workflow.slug) + '</div>' +
+                        '<div class="dashboard-list-meta">' + escapeHtml(workflow.description || 'Scheduled workflow') + '</div>' +
+                      '</div>' +
+                      '<span class="inline-badge ' + tone + '">' + escapeHtml(latestStatus) + '</span>' +
+                    '</div>' +
+                    '<div class="dashboard-list-detail">Last run · ' + escapeHtml(latestRun ? relativeTime(latestRun.completedAt || latestRun.startedAt || latestRun.createdAt) : 'not yet') + '</div>' +
+                    '<div class="dashboard-list-detail">Next run · ' + escapeHtml(workflow.nextRunAt ? formatDate(workflow.nextRunAt) : 'not scheduled') + '</div>' +
+                  '</div>';
+              }).join('') + '</div>'
+            : '<div class="empty">No scheduled workflows are enabled.</div>';
+
+          var people = data && data.people && Array.isArray(data.people.radar) && data.people.radar.length > 0
+            ? data.people.radar
+            : data && data.context && Array.isArray(data.context.peopleRadar)
+              ? data.context.peopleRadar
+              : [];
+          $('today-compound-risks').innerHTML = people.length > 0
+            ? '<div class="dashboard-list">' + people.slice(0, 5).map(function (person) {
+                var score = typeof person.healthScore === 'number' ? Math.round(person.healthScore) : null;
+                var scoreTone = scoreClass(score);
+                var staleLabel = typeof person.daysSinceLastInteraction === 'number'
+                  ? person.daysSinceLastInteraction + 'd since last touch'
+                  : 'No recent interaction';
+                return '' +
+                  '<div class="dashboard-list-item">' +
+                    '<div class="contact-health">' +
+                      '<div class="contact-health-score ' + scoreTone + '">' + escapeHtml(score !== null ? String(score) : '—') + '</div>' +
+                      '<div style="flex:1">' +
+                        '<div class="dashboard-list-head">' +
+                          '<div>' +
+                            '<div class="dashboard-list-title">' + escapeHtml(person.name) + '</div>' +
+                            '<div class="dashboard-list-meta">' + escapeHtml(person.accountName || person.email || 'Relationship') + '</div>' +
+                          '</div>' +
+                          '<span class="inline-badge ' + toneFromState(person.statusColor) + '">' + escapeHtml(person.status || 'watch') + '</span>' +
+                        '</div>' +
+                        '<div class="dashboard-list-detail">' + escapeHtml(staleLabel) + ' · ' + escapeHtml(String(person.openCommitments || 0)) + ' open commitments</div>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>';
+              }).join('') + '</div>'
+            : '<div class="empty">Relationship signals will appear once contact health is synced.</div>';
+
+          var taskOverview = today && today.taskOverview ? today.taskOverview : null;
+          var topTasks = taskOverview && Array.isArray(taskOverview.topTasks) ? taskOverview.topTasks : [];
+          var recentDone = taskOverview && Array.isArray(taskOverview.recentlyCompleted) ? taskOverview.recentlyCompleted : [];
+          $('today-briefing-replay').innerHTML = taskOverview
+            ? '<div class="section-kpis">' +
+                '<div class="section-kpi"><div class="section-kpi-value">' + escapeHtml(String(taskOverview.todayCount || 0)) + '</div><div class="section-kpi-label">due today</div></div>' +
+                '<div class="section-kpi"><div class="section-kpi-value">' + escapeHtml(String(taskOverview.overdueCount || 0)) + '</div><div class="section-kpi-label">overdue</div></div>' +
+                '<div class="section-kpi"><div class="section-kpi-value">' + escapeHtml(String(recentDone.length || 0)) + '</div><div class="section-kpi-label">recently done</div></div>' +
+              '</div>' +
+              '<div class="dashboard-list">' +
+                (topTasks.length > 0
+                  ? topTasks.map(function (task) {
+                      var tone = task.group === 'overdue' ? 'bad' : task.group === 'today' ? 'warn' : 'info';
+                      return '' +
+                        '<div class="dashboard-list-item">' +
+                          '<div class="dashboard-list-head">' +
+                            '<div>' +
+                              '<div class="dashboard-list-title">' + escapeHtml(task.title) + '</div>' +
+                              '<div class="dashboard-list-meta">' + escapeHtml(task.dueDate || 'No due date') + '</div>' +
+                            '</div>' +
+                            '<span class="inline-badge ' + tone + '">' + escapeHtml(task.group) + '</span>' +
+                          '</div>' +
+                          '<div class="badge-row"><span class="inline-badge info">priority ' + escapeHtml(String(task.priorityScore || task.priority || 1)) + '</span><span class="inline-badge ' + tone + '">' + escapeHtml(String(task.priorityBand || 'normal')) + '</span></div>' +
                         '</div>';
                     }).join('')
-                  : '<div class="empty">No attendee context available yet.</div>') +
+                  : '<div class="empty">No active tasks are currently due.</div>') +
               '</div>' +
-              '<div class="next-up-actions">' +
-                '<button type="button" class="secondary" data-action="today-prompt" data-prompt="' + escapeHtml(nextUp.prepPrompt) + '">Quick prep</button>' +
-                (nextUp.teamsLink ? '<a href="' + escapeHtml(nextUp.teamsLink) + '" target="_blank" rel="noreferrer">Join Teams</a>' : '') +
-              '</div>'
-            : '<div class="empty">No upcoming meeting in the current cache window.</div>';
+              (recentDone.length > 0
+                ? '<div class="badge-row" style="margin-top:14px">' + recentDone.map(function (task) {
+                    var label = task.title + (task.completedAt ? ' · ' + relativeTime(task.completedAt) : '');
+                    return '<span class="inline-badge good">' + escapeHtml(label) + '</span>';
+                  }).join('') + '</div>'
+                : '')
+            : '<div class="empty">No task overview is available yet.</div>';
 
-          var briefing = today && today.briefingReplay ? today.briefingReplay : null;
-          $('today-briefing-replay').innerHTML = briefing
-            ? '<div class="briefing-summary">' + escapeHtml(briefing.summary || 'No briefing summary available.') + '</div>' +
-              '<div class="timeline-meta" style="margin-top:8px">Generated at: ' + escapeHtml(briefing.generatedAt ? formatDate(briefing.generatedAt) : 'Unknown') + '</div>' +
-              '<div class="briefing-sections" style="margin-top:12px">' +
-                (Array.isArray(briefing.sections) && briefing.sections.length > 0
-                  ? briefing.sections.map(function (section, index) {
-                      return '' +
-                        '<details class="expandable"' + (index === 0 ? ' open' : '') + '>' +
-                          '<summary>' + escapeHtml(section.title || 'Section') + '</summary>' +
-                          '<div class="briefing-summary">' + escapeHtml(section.body || '') + '</div>' +
-                        '</details>';
-                    }).join('')
-                  : '<div class="empty">No cached briefing details yet.</div>') +
-              '</div>'
-            : '<div class="empty">No morning briefing has been cached yet.</div>';
-
-          var overnight = today && today.overnightActivity ? today.overnightActivity : null;
-          $('today-overnight-activity').innerHTML = overnight
-            ? '<div class="overnight-summary">' + escapeHtml(overnight.summary || 'No overnight summary available.') + '</div>' +
-              '<div class="overnight-chip-row">' +
-                '<span class="severity-pill info">memory ' + escapeHtml(String(overnight.memoryChanges || 0)) + '</span>' +
-                '<span class="severity-pill info">insights ' + escapeHtml(String(overnight.connectionInsights || 0)) + '</span>' +
-                '<span class="severity-pill info">vault ' + escapeHtml(String(overnight.vaultUpdates || 0)) + '</span>' +
-              '</div>' +
-              '<div class="timeline-meta" style="margin-top:8px">Last run: ' + escapeHtml(overnight.startedAt ? formatDate(overnight.startedAt) : 'Unknown') + (overnight.status ? ' \\u00b7 ' + escapeHtml(overnight.status) : '') + '</div>' +
-              '<details class="expandable" style="margin-top:12px">' +
-                '<summary>Expand activity</summary>' +
-                '<div class="briefing-summary">' +
-                  (Array.isArray(overnight.phaseStatuses) && overnight.phaseStatuses.length > 0
-                    ? overnight.phaseStatuses.map(function (phase) {
-                        return escapeHtml(phase.label + ': ' + phase.status);
-                      }).join('<br />')
-                    : 'No phase detail recorded.') +
-                '</div>' +
-              '</details>'
-            : '<div class="empty">No overnight cycle data available.</div>';
-
-          var compoundRisks = today && Array.isArray(today.compoundRisks) ? today.compoundRisks : [];
-          $('today-compound-risks').innerHTML = compoundRisks.length > 0
-            ? compoundRisks.map(function (risk) {
-                var sourceLabels = Array.isArray(risk.sourceLabels) && risk.sourceLabels.length > 0
-                  ? '<div class="timeline-chip-row">' + risk.sourceLabels.map(function (label) {
-                      return '<span class="tiny-chip">' + escapeHtml(label) + '</span>';
-                    }).join('') + '</div>'
-                  : '';
+          var recentActions = Array.isArray(data.recentActions) ? data.recentActions : [];
+          $('today-quick-actions').innerHTML = recentActions.length > 0
+            ? '<div class="dashboard-actions">' + recentActions.map(function (action) {
                 return '' +
-                  '<div class="risk-card">' +
-                    '<div class="context-item-header">' +
-                      '<div class="context-item-title">' + escapeHtml(risk.title || 'Risk') + '</div>' +
-                      '<span class="severity-pill ' + severityClass((risk.severity || 0) >= 4 ? 'bad' : 'warn') + '">sev ' + escapeHtml(String(risk.severity || 0)) + '</span>' +
-                    '</div>' +
-                    '<div class="context-item-meta">confidence ' + escapeHtml(String(Math.round((risk.confidence || 0) * 100))) + '%</div>' +
-                    '<p>' + escapeHtml(risk.description || '') + '</p>' +
-                    sourceLabels +
+                  '<div class="dashboard-action-item">' +
+                    '<div class="dashboard-action-type">' + escapeHtml(String(action.event || 'action').replace(/_/g, ' ')) + '</div>' +
+                    '<strong>' + escapeHtml(action.title || 'Autonomous action') + '</strong>' +
+                    (action.detail ? '<div class="dashboard-list-detail">' + escapeHtml(action.detail) + '</div>' : '') +
+                    '<div class="dashboard-list-meta">' + escapeHtml(relativeTime(action.timestamp)) + '</div>' +
                   '</div>';
-              }).join('')
-            : '<div class="empty">No active compound risks right now.</div>';
-
-          var quickActions = today && Array.isArray(today.quickActions) ? today.quickActions : [];
-          $('today-quick-actions').innerHTML = quickActions.length > 0
-            ? quickActions.map(function (action) {
-                if (action.prompt) {
-                  return '<button type="button" class="quick-action" data-action="today-prompt" data-prompt="' + escapeHtml(action.prompt) + '">' + escapeHtml(action.label) + '</button>';
-                }
-                return '<button type="button" class="quick-action secondary" data-action="today-view" data-view="' + escapeHtml(action.view || 'today') + '">' + escapeHtml(action.label) + '</button>';
-              }).join('')
-            : '<div class="empty">No quick actions available.</div>';
+              }).join('') + '</div>'
+            : '<div class="empty">No autonomous actions have been logged yet.</div>';
         }
 
         function renderContextData(context) {
@@ -3280,6 +3626,7 @@ export function renderDashboardPage(): string {
             return;
           }
           var pulseData = Object.assign({}, state.lastDashboardData || {}, payload);
+          updateHeroExecutiveSummary(pulseData);
           if (pulseData.proposals || pulseData.runs || pulseData.workflows) {
             renderChiefOfStaffView(pulseData);
             renderOverview(pulseData);
@@ -3323,6 +3670,9 @@ export function renderDashboardPage(): string {
                 refId: latestRun.id
               });
             }
+          }
+          if (Array.isArray(pulseData.recentActions) && pulseData.recentActions.length > 0) {
+            renderActivityFeed(pulseData.recentActions);
           }
           if (Array.isArray(payload.workflows)) {
             renderWorkflows(payload.workflows);
@@ -3755,6 +4105,7 @@ export function renderDashboardPage(): string {
         }
 
         function activityVerb(ev) {
+          if (ev.kind === 'action') return 'Autonomous action';
           if (ev.kind === 'workflow') return 'Workflow ' + ev.event;
           if (ev.kind === 'proposal') return 'Proposal created';
           if (ev.kind === 'decision') return 'Decision: ' + ev.event;
@@ -4271,6 +4622,12 @@ export function renderDashboardPage(): string {
             $('sh-contacts-list').innerHTML = '<div class="empty">Paste the API token to load people data.</div>';
             $('people-contact-detail').innerHTML = '<div class="empty">Paste the API token to inspect a relationship.</div>';
             renderWorkPulseBadge(null);
+            setHeroChip('hero-max-status', 'Status · token required', 'warn');
+            setHeroChip('hero-uptime-chip', 'Uptime · —', 'info');
+            setHeroChip('hero-model-chip', 'Model · —', 'info');
+            setHeroChip('hero-edge-chip', 'Edge · —', 'info');
+            setHeroChip('hero-refresh-chip', 'Last refreshed · —', 'info');
+            $('hero-status-label').textContent = 'Paste the API token to activate the live dashboard.';
             return;
           }
 
@@ -4297,7 +4654,9 @@ export function renderDashboardPage(): string {
             if (timelineData && Array.isArray(timelineData.events)) {
               state.timelineEvents = timelineData.events;
               renderTimeline(timelineData.events);
-              renderActivityFeed(timelineData.events);
+              if (!Array.isArray(data.recentActions) || data.recentActions.length === 0) {
+                renderActivityFeed(timelineData.events);
+              }
             }
             if (state.selectedDetail) {
               if (state.selectedDetail.kind === 'proposal') {
@@ -4306,7 +4665,7 @@ export function renderDashboardPage(): string {
                 loadRunDetail(state.selectedDetail.id);
               }
             }
-            setRefreshLabel();
+            setRefreshLabel(data.generatedAt);
           } catch (err) {
             appendMessage('system', 'Dashboard', err instanceof Error ? err.message : String(err), '');
           }
@@ -5138,7 +5497,7 @@ export function renderDashboardPage(): string {
         connectStream();
         connectDashboardStream();
         refreshDashboard();
-        state.refreshTimer = window.setInterval(refreshDashboard, 15000);
+        state.refreshTimer = window.setInterval(refreshDashboard, 30000);
       })();
     </script>
   </body>

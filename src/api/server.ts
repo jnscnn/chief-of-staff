@@ -14,7 +14,7 @@ import {
   runScheduledWorkflow,
 } from "../copilot/orchestrator.js";
 import { sendPhoto, sendProactiveMessage, sendProactiveMessageWithMeta } from "../telegram/bot.js";
-import { config, persistModel } from "../config.js";
+import { config, graphConfig, persistModel } from "../config.js";
 import { getRouterConfig, updateRouterConfig } from "../copilot/router.js";
 import {
   AUTOMATION_PROPOSAL_STATUSES,
@@ -52,7 +52,7 @@ import {
 } from "../scheduler/index.js";
 import { runOvernightCycle } from "../overnight/index.js";
 import { sendDailyActionReview } from "../automation/daily-action-review.js";
-import { runGraphRefresh } from "../graph/index.js";
+import { isEdgeSessionAvailable, runGraphRefresh } from "../graph/index.js";
 import { processGraphChanges } from "../graph/processing.js";
 import { runHealthRefreshCycle, syncHealthToVault } from "../relationships/index.js";
 import {
@@ -233,10 +233,30 @@ app.get("/dashboard/bootstrap", (_req: Request, res: Response) => {
   const routerConfig = getRouterConfig();
   const lastRoute = getLastRouteResult();
   const snapshot = getLoadedMcpSnapshot();
+  const uptimeSeconds = Math.floor(process.uptime());
+  const edgeAvailable = isEdgeSessionAvailable();
+  const edgeState = !graphConfig.isConfigured
+    ? "warn"
+    : graphConfig.authMode === "edge-session"
+      ? (edgeAvailable ? "good" : "bad")
+      : (edgeAvailable ? "good" : "info");
+  const edgeLabel = !graphConfig.isConfigured
+    ? "Graph offline"
+    : graphConfig.authMode === "edge-session"
+      ? (edgeAvailable ? "Edge session healthy" : "Edge session unavailable")
+      : (edgeAvailable ? "Edge fallback ready" : "PKCE mode");
 
   res.json({
     status: {
       status: "ok",
+      uptimeSeconds,
+      startedAt: new Date(Date.now() - uptimeSeconds * 1000).toISOString(),
+      edgeSession: {
+        authMode: graphConfig.authMode,
+        available: edgeAvailable,
+        state: edgeState,
+        label: edgeLabel,
+      },
       workers: workers.map((worker) => ({
         name: worker.name,
         workingDir: worker.workingDir,

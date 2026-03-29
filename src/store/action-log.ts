@@ -152,6 +152,25 @@ export function getUnreviewedActions(since: Date): ActionLogEntry[] {
   return rows.map(mapActionRow);
 }
 
+export function listRecentActions(limit = 10): ActionLogEntry[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT id, type, description, entity_id, source_context, created_at
+    FROM autonomous_action_log
+    ORDER BY created_at DESC, id DESC
+    LIMIT ?
+  `).all(Math.max(1, Math.min(limit, 50))) as Array<{
+    id: number;
+    type: string;
+    description: string;
+    entity_id: string | null;
+    source_context: string | null;
+    created_at: string;
+  }>;
+
+  return rows.map(mapActionRow);
+}
+
 export function recordActionVerdict(
   actionId: number,
   verdict: ActionReviewVerdict,

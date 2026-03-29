@@ -1,4 +1,5 @@
 import { getCachedCalendarEvents, type CalendarEvent } from "../graph/calendar.js";
+import { getCachedMailMessages, type MailMessage } from "../graph/mail.js";
 import { computeWorkPulse, type WorkPulseResult } from "../intelligence/work-pulse.js";
 import { listHealthSnapshots } from "../intelligence/workstream-health.js";
 import {
@@ -16,6 +17,7 @@ import {
   listScheduledWorkflows,
   listWorkflowRuns,
 } from "../store/db.js";
+import { listRecentActions } from "../store/action-log.js";
 import { getCommitments, getRiskFlags } from "../store/stakeholder-memory.js";
 import { getAccounts, getContacts, getWorkstreams, type ContactRecord } from "../store/work-context.js";
 import {
@@ -173,6 +175,37 @@ export interface DashboardQuickAction {
   view?: "today" | "context" | "decisions" | "comms" | "ops" | "people" | "system";
 }
 
+export interface DashboardEmailHighlight {
+  id: string;
+  sender: string;
+  subject: string;
+  preview: string;
+  receivedAt: string;
+  isUnread: boolean;
+  isFlagged: boolean;
+  isHighImportance: boolean;
+}
+
+export interface DashboardEmailSummary {
+  unreadCount: number;
+  flaggedCount: number;
+  highImportanceCount: number;
+  highlights: DashboardEmailHighlight[];
+}
+
+export interface DashboardCompletedTask {
+  title: string;
+  completedAt: string | null;
+  reason: string | null;
+}
+
+export interface DashboardTaskOverview {
+  todayCount: number;
+  overdueCount: number;
+  topTasks: DashboardTaskItem[];
+  recentlyCompleted: DashboardCompletedTask[];
+}
+
 export interface DashboardNextUp {
   subject: string;
   start: string;
@@ -194,6 +227,8 @@ export interface DashboardTodayData {
   workPulse: DashboardWorkPulse;
   compoundRisks: DashboardCompoundRiskCard[];
   quickActions: DashboardQuickAction[];
+  emailSummary: DashboardEmailSummary;
+  taskOverview: DashboardTaskOverview;
 }
 
 export interface DashboardWorkstreamCard {
@@ -342,6 +377,16 @@ export interface DashboardLivePayload {
   decisionHistory: DashboardDecisionHistoryEntry[];
   runs: WorkflowRunList;
   workflows: ScheduledWorkflowList;
+  recentActions: Array<{
+    id: number;
+    timestamp: string;
+    kind: "action";
+    event: string;
+    title: string;
+    detail: string;
+    refKind: "action";
+    refId: number;
+  }>;
 }
 
 function getLocalDateKey(value: Date): string {
@@ -759,6 +804,81 @@ function buildDashboardTasks(): DashboardTaskItem[] {
       if (right.dueDate) return 1;
       return left.title.localeCompare(right.title);
     });
+}
+
+function rankMailHighlight(message: MailMessage): number {
+  let score = 0;
+  if (message.isFlagged) score += 4;
+  if (message.importance === "high") score += 3;
+  if (!message.isRead) score += 2;
+  return score;
+}
+
+function buildEmailSummary(): DashboardEmailSummary {
+  const messages = getCachedMailMessages() ?? [];
+  const sorted = [...messages].sort((left, right) => {
+    const scoreDiff = rankMailHighlight(right) - rankMailHighlight(left);
+    if (scoreDiff !== 0) return scoreDiff;
+    return new Date(right.receivedAt).getTime() - new Date(left.receivedAt).getTime();
+  });
+
+  return {
+    unreadCount: messages.filter((message) => !message.isRead).length,
+    flaggedCount: messages.filter((message) => message.isFlagged).length,
+    highImportanceCount: messages.filter((message) => message.importance === "high").length,
+    highlights: sorted.slice(0, 5).map((message) => ({
+      id: message.id,
+      sender: message.from.name || message.from.email || "Unknown sender",
+      subject: message.subject || "(No subject)",
+      preview: message.bodyPreview || "",
+      receivedAt: message.receivedAt,
+      isUnread: !message.isRead,
+      isFlagged: message.isFlagged,
+      isHighImportance: message.importance === "high",
+    })),
+  };
+}
+
+function buildTaskOverview(): DashboardTaskOverview {
+  const openTasks = buildDashboardTasks();
+  const records = listEntityCatalogRecords({
+    entityType: "task",
+    sourceSystem: "todoist",
+    limit: 200,
+  });
+
+  const recentlyCompleted = records
+    .flatMap((record) => {
+      const metadata = parseTaskMetadata(record.metadataJson);
+      const lifecycleMetadata = parseTodoistTaskLifecycleMetadata(record.metadataJson);
+      const resolvedLifecycle = resolveTodoistTaskLifecycle(record);
+      const isCompleted = Boolean(
+        metadata.isCompleted
+        || lifecycleMetadata.isCompleted
+        || lifecycleMetadata.isArchived
+        || resolvedLifecycle.isCompleted,
+      );
+      if (!isCompleted) {
+        return [];
+      }
+
+      return [{
+        title: record.title ?? "(untitled)",
+        completedAt: lifecycleMetadata.autoResolvedAt ?? record.updatedAt ?? record.createdAt ?? null,
+        reason: lifecycleMetadata.autoResolvedReason ?? resolvedLifecycle.reason ?? null,
+      }];
+    })
+    .sort((left, right) => (
+      new Date(right.completedAt ?? 0).getTime() - new Date(left.completedAt ?? 0).getTime()
+    ))
+    .slice(0, 4);
+
+  return {
+    todayCount: openTasks.filter((task) => task.group === "today").length,
+    overdueCount: openTasks.filter((task) => task.group === "overdue").length,
+    topTasks: openTasks.slice(0, 5),
+    recentlyCompleted,
+  };
 }
 
 function buildCommitmentSummaryByContact(): Map<number, { open: number; overdue: number; dueToday: number }> {
@@ -1435,6 +1555,8 @@ export function buildTodayPanelData(): DashboardTodayData {
   const overnightActivity = buildOvernightActivity();
   const workPulse = loadWorkPulseData();
   const compoundRisks = loadCompoundRiskCards(3);
+  const emailSummary = buildEmailSummary();
+  const taskOverview = buildTaskOverview();
 
   return {
     dateLabel: new Date().toLocaleDateString("en-US", {
@@ -1449,6 +1571,8 @@ export function buildTodayPanelData(): DashboardTodayData {
     workPulse,
     compoundRisks,
     quickActions: buildTodayQuickActions(nextUp),
+    emailSummary,
+    taskOverview,
   };
 }
 
@@ -1569,5 +1693,15 @@ export function buildDashboardLivePayload(): DashboardLivePayload {
     decisionHistory: buildDecisionHistory(proposals),
     runs: listWorkflowRuns({ limit: 12 }),
     workflows: listScheduledWorkflows(),
+    recentActions: listRecentActions(8).map((action) => ({
+      id: action.id,
+      timestamp: action.createdAt,
+      kind: "action",
+      event: action.type,
+      title: action.description,
+      detail: action.sourceContext ?? "",
+      refKind: "action",
+      refId: action.id,
+    })),
   };
 }
